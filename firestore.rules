@@ -1,0 +1,760 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isNonEmptyStringList(arr, maxLen) {
+      return arr is list && arr.size() >= 1 && arr.size() <= maxLen && arr[0] is string;
+    }
+
+    function isBoundedIntList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is int);
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Entity Validation Blueprints ---
+
+    function isValidUserAccount(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+             data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 30 &&
+             data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 24 &&
+             (!('avatarPhotoB64' in data) || (data.avatarPhotoB64 is string && data.avatarPhotoB64.size() <= 240000)) &&
+             data.accentHex is string && data.accentHex.size() >= 4 && data.accentHex.size() <= 12 &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
+             (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+             (!('circleIds' in data) || isBoundedStringList(data.circleIds, 25)) &&
+             (!('interests' in data) || isBoundedStringList(data.interests, 12)) &&
+             (!('pinnedPostIds' in data) || isBoundedStringList(data.pinnedPostIds, 6)) &&
+             (!('spotifyProfileUrl' in data) || (data.spotifyProfileUrl is string && data.spotifyProfileUrl.size() <= 300)) &&
+             isBoundedStringList(data.musicGenres, 8) &&
+             isBoundedStringList(data.topArtists, 8) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCircle(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 40 &&
+             data.description is string && data.description.size() <= 160 &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidInviteCode(data.inviteCode) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvite(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.circleName is string && data.circleName.size() >= 2 && data.circleName.size() <= 40 &&
+             data.createdByUid is string && isValidId(data.createdByUid) &&
+             data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 50 &&
+             data.active is bool &&
+             data.usesCount is int && data.usesCount >= 0 && data.usesCount <= 50 &&
+             data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 50 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCircleMember(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.circleId is string && isValidId(data.circleId) &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+             data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 30 &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
+             data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 24 &&
+             (!('avatarPhotoB64' in data) || (data.avatarPhotoB64 is string && data.avatarPhotoB64.size() <= 240000)) &&
+             data.accentHex is string && data.accentHex.size() >= 4 && data.accentHex.size() <= 12 &&
+             (!('interests' in data) || isBoundedStringList(data.interests, 12)) &&
+             (!('pinnedPostIds' in data) || isBoundedStringList(data.pinnedPostIds, 6)) &&
+             isBoundedStringList(data.musicGenres, 8) &&
+             isBoundedStringList(data.topArtists, 8) &&
+             (!('nowSpinningTitle' in data) || (data.nowSpinningTitle is string && data.nowSpinningTitle.size() <= 100)) &&
+             (!('nowSpinningArtist' in data) || (data.nowSpinningArtist is string && data.nowSpinningArtist.size() <= 80)) &&
+             (!('nowSpinningUrl' in data) || (data.nowSpinningUrl is string && data.nowSpinningUrl.size() <= 300)) &&
+             (!('nowSpinningArtUrl' in data) || (data.nowSpinningArtUrl is string && data.nowSpinningArtUrl.size() <= 400)) &&
+             (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
+             (!('locationNote' in data) || (data.locationNote is string && data.locationNote.size() <= 120)) &&
+             (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+             (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+             data.locationSharing is bool &&
+             (!('locationUpdatedAt' in data) || isValidTimestamp(data.locationUpdatedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClub(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.creatorId is string && isValidId(data.creatorId) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 40 &&
+             data.description is string && data.description.size() <= 180 &&
+             data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 24 &&
+             data.coverKey is string && data.coverKey in ['vinyl', 'supper', 'film', 'custom'] &&
+             data.accentHex is string && data.accentHex.size() >= 4 && data.accentHex.size() <= 12 &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMoment(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.authorId is string && isValidId(data.authorId) &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+             data.authorEmoji is string && data.authorEmoji.size() >= 1 && data.authorEmoji.size() <= 24 &&
+             data.mediaType is string && data.mediaType in ['PHOTO', 'NOTE', 'MUSIC', 'VOICE'] &&
+             data.caption is string && data.caption.size() <= 300 &&
+             (!('mediaPreviewB64' in data) || (data.mediaPreviewB64 is string && data.mediaPreviewB64.size() <= 280000)) &&
+             (!('audioB64' in data) || (data.audioB64 is string && data.audioB64.size() <= 180000)) &&
+             (!('audioDurationMs' in data) || (data.audioDurationMs is int && data.audioDurationMs >= 0)) &&
+             (!('trackTitle' in data) || (data.trackTitle is string && data.trackTitle.size() <= 100)) &&
+             (!('trackArtist' in data) || (data.trackArtist is string && data.trackArtist.size() <= 80)) &&
+             (!('spotifyUrl' in data) || (data.spotifyUrl is string && data.spotifyUrl.size() <= 300)) &&
+             (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
+             isBoundedStringList(data.viewedByUids, 50) &&
+             isBoundedStringList(data.reactionEntries, 200) &&
+             data.expiresAtEpochMs is int && data.expiresAtEpochMs > 0 &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPost(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.authorId is string && isValidId(data.authorId) &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+             data.authorEmoji is string && data.authorEmoji.size() >= 1 && data.authorEmoji.size() <= 24 &&
+             (!('clubId' in data) || (data.clubId is string && data.clubId.size() <= 128)) &&
+             (!('clubName' in data) || (data.clubName is string && data.clubName.size() <= 40)) &&
+             data.mediaType is string && data.mediaType in ['PHOTO', 'VIDEO', 'MUSIC', 'NOTE'] &&
+             data.caption is string && data.caption.size() <= 500 &&
+             (!('mediaPreviewB64' in data) || (data.mediaPreviewB64 is string && data.mediaPreviewB64.size() <= 350000)) &&
+             (!('localVideoPath' in data) || (data.localVideoPath is string && data.localVideoPath.size() <= 300)) &&
+             (!('originalBytes' in data) || (data.originalBytes is int && data.originalBytes >= 0)) &&
+             (!('compressedBytes' in data) || (data.compressedBytes is int && data.compressedBytes >= 0)) &&
+             (!('mediaResolution' in data) || (data.mediaResolution is string && data.mediaResolution.size() <= 30)) &&
+             (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0)) &&
+             (!('trackTitle' in data) || (data.trackTitle is string && data.trackTitle.size() <= 100)) &&
+             (!('trackArtist' in data) || (data.trackArtist is string && data.trackArtist.size() <= 80)) &&
+             (!('spotifyUrl' in data) || (data.spotifyUrl is string && data.spotifyUrl.size() <= 300)) &&
+             (!('trackArtUrl' in data) || (data.trackArtUrl is string && data.trackArtUrl.size() <= 400)) &&
+             (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
+             (!('insideJokeTag' in data) || (data.insideJokeTag is string && data.insideJokeTag.size() <= 80)) &&
+             (!('stickerKey' in data) || (data.stickerKey is string && data.stickerKey.size() <= 40)) &&
+             (!('quotedPostId' in data) || (data.quotedPostId is string && data.quotedPostId.size() <= 128)) &&
+             (!('quotedPostAuthor' in data) || (data.quotedPostAuthor is string && data.quotedPostAuthor.size() <= 50)) &&
+             (!('quotedPostSnippet' in data) || (data.quotedPostSnippet is string && data.quotedPostSnippet.size() <= 180)) &&
+             isBoundedStringList(data.likedByUids, 50) &&
+             (!('reactionEntries' in data) || isBoundedStringList(data.reactionEntries, 200)) &&
+             data.commentCount is int && data.commentCount >= 0 && data.commentCount <= 5000 &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidComment(data) {
+      return data.postId is string && isValidId(data.postId) &&
+             data.circleId is string && isValidId(data.circleId) &&
+             data.authorId is string && isValidId(data.authorId) &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+             data.authorEmoji is string && data.authorEmoji.size() >= 1 && data.authorEmoji.size() <= 24 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 300 &&
+             (!('commentType' in data) || (data.commentType is string && data.commentType in ['TEXT', 'VOICE', 'STICKER', 'JOKE'])) &&
+             (!('stickerKey' in data) || (data.stickerKey is string && data.stickerKey.size() <= 40)) &&
+             (!('audioB64' in data) || (data.audioB64 is string && data.audioB64.size() <= 180000)) &&
+             (!('audioDurationMs' in data) || (data.audioDurationMs is int && data.audioDurationMs >= 0)) &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCollectionPhoto(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             data.albumTitle is string && data.albumTitle.size() >= 1 && data.albumTitle.size() <= 40 &&
+             data.caption is string && data.caption.size() <= 160 &&
+             data.photoB64 is string && data.photoB64.size() >= 10 && data.photoB64.size() <= 280000 &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidThread(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.threadType is string && data.threadType in ['CLUB', 'DM', 'GROUP'] &&
+             (!('clubId' in data) || (data.clubId is string && data.clubId.size() <= 128)) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 24 &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
+             data.lastSenderName is string && data.lastSenderName.size() <= 50 &&
+             (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMessage(data) {
+      return data.threadId is string && isValidId(data.threadId) &&
+             data.circleId is string && isValidId(data.circleId) &&
+             data.senderId is string && isValidId(data.senderId) &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
+             data.senderEmoji is string && data.senderEmoji.size() >= 1 && data.senderEmoji.size() <= 24 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 800 &&
+             data.messageType is string && data.messageType in ['TEXT', 'MUSIC', 'LOCATION', 'EVENT', 'PHOTO', 'VOICE', 'POLL', 'POST_REPLY', 'PLACE'] &&
+             (!('attachmentTitle' in data) || (data.attachmentTitle is string && data.attachmentTitle.size() <= 100)) &&
+             (!('attachmentSubtitle' in data) || (data.attachmentSubtitle is string && data.attachmentSubtitle.size() <= 120)) &&
+             (!('attachmentUrl' in data) || (data.attachmentUrl is string && data.attachmentUrl.size() <= 300)) &&
+             (!('mediaPreviewB64' in data) || (data.mediaPreviewB64 is string && data.mediaPreviewB64.size() <= 280000)) &&
+             (!('audioB64' in data) || (data.audioB64 is string && data.audioB64.size() <= 180000)) &&
+             (!('audioDurationMs' in data) || (data.audioDurationMs is int && data.audioDurationMs >= 0)) &&
+             (!('replyToMessageId' in data) || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
+             (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 50)) &&
+             (!('replyToSnippet' in data) || (data.replyToSnippet is string && data.replyToSnippet.size() <= 160)) &&
+             (!('reactionEntries' in data) || isBoundedStringList(data.reactionEntries, 150)) &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEvent(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.creatorId is string && isValidId(data.creatorId) &&
+             data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 50 &&
+             (!('clubId' in data) || (data.clubId is string && data.clubId.size() <= 128)) &&
+             (!('clubName' in data) || (data.clubName is string && data.clubName.size() <= 40)) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 60 &&
+             data.description is string && data.description.size() <= 400 &&
+             data.category is string && data.category in ['DINNER', 'CONCERT', 'OUTDOORS', 'MOVIE', 'TRIP', 'HANGOUT'] &&
+             (!('status' in data) || (data.status is string && data.status in ['PROPOSED', 'CONFIRMED'])) &&
+             data.eventDateEpochMs is int && data.eventDateEpochMs > 0 &&
+             (!('proposedDateEpochs' in data) || isBoundedIntList(data.proposedDateEpochs, 8)) &&
+             (!('dateVoteEntries' in data) || isBoundedStringList(data.dateVoteEntries, 250)) &&
+             data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 100 &&
+             (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+             (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+             isBoundedStringList(data.goingUids, 50) &&
+             isBoundedStringList(data.maybeUids, 50) &&
+             isBoundedStringList(data.declinedUids, 50) &&
+             isBoundedStringList(data.checklistItems, 30) &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPoll(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.creatorId is string && isValidId(data.creatorId) &&
+             data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 50 &&
+             data.question is string && data.question.size() >= 2 && data.question.size() <= 140 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             isNonEmptyStringList(data.options, 8) && data.options.size() >= 2 &&
+             data.allowMultiple is bool &&
+             data.deadlineEpochMs is int && data.deadlineEpochMs > 0 &&
+             isBoundedStringList(data.voteEntries, 250) &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPlace(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.creatorId is string && isValidId(data.creatorId) &&
+             data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 50 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+             data.note is string && data.note.size() <= 240 &&
+             data.category is string && data.category in ['FAVORITE', 'RESTAURANT', 'VENUE', 'HOLIDAY', 'WISHLIST'] &&
+             data.addressLabel is string && data.addressLabel.size() <= 100 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             (!('photoB64' in data) || (data.photoB64 is string && data.photoB64.size() <= 280000)) &&
+             isBoundedStringList(data.upvotedByUids, 50) &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBucketItem(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.creatorId is string && isValidId(data.creatorId) &&
+             data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 50 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+             data.description is string && data.description.size() <= 280 &&
+             data.categoryKey is string && data.categoryKey.size() >= 1 && data.categoryKey.size() <= 40 &&
+             isBoundedStringList(data.voteUids, 50) &&
+             data.completed is bool &&
+             (!('completedAtEpochMs' in data) || (data.completedAtEpochMs is int && data.completedAtEpochMs >= 0)) &&
+             (!('completionNote' in data) || (data.completionNote is string && data.completionNote.size() <= 280)) &&
+             (!('completionPhotoB64' in data) || (data.completionPhotoB64 is string && data.completionPhotoB64.size() <= 280000)) &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBucketPhoto(data) {
+      return data.itemId is string && isValidId(data.itemId) &&
+             data.circleId is string && isValidId(data.circleId) &&
+             data.authorId is string && isValidId(data.authorId) &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+             data.caption is string && data.caption.size() <= 160 &&
+             data.photoB64 is string && data.photoB64.size() >= 10 && data.photoB64.size() <= 280000 &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCountdown(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.creatorId is string && isValidId(data.creatorId) &&
+             data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 50 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+             data.category is string && data.category in ['BIRTHDAY', 'HOLIDAY', 'FESTIVAL', 'CONCERT', 'TRIP', 'MILESTONE'] &&
+             data.targetDateEpochMs is int && data.targetDateEpochMs > 0 &&
+             data.note is string && data.note.size() <= 200 &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Owner-only user account preferences
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'handle', 'avatarEmoji', 'accentHex', 'musicGenres', 'topArtists', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'handle', 'avatarEmoji', 'avatarPhotoB64', 'accentHex', 'bio', 'circleId', 'circleIds', 'interests', 'pinnedPostIds', 'musicGenres', 'topArtists', 'spotifyProfileUrl', 'createdAt', 'updatedAt']) &&
+                       isValidUserAccount(incoming());
+      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'avatarEmoji', 'avatarPhotoB64', 'accentHex', 'bio', 'circleId', 'circleIds', 'interests', 'pinnedPostIds', 'musicGenres', 'topArtists', 'spotifyProfileUrl', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Private invite-only circles
+    match /circles/{circleId} {
+      allow get: if isSignedIn() && isValidId(circleId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(circleId) &&
+                       incoming().keys().hasAll(['name', 'description', 'ownerId', 'memberUids', 'inviteCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'description', 'ownerId', 'memberUids', 'inviteCode', 'createdAt', 'updatedAt']) &&
+                       isValidCircle(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberUids == [request.auth.uid];
+      allow update: if isSignedIn() && isValidId(circleId) &&
+                       isValidCircle(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'inviteCode', 'updatedAt'])) ||
+                         (request.auth.uid in existing().memberUids &&
+                          !(request.auth.uid in incoming().memberUids) &&
+                          existing().ownerId != request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+                         (!(request.auth.uid in existing().memberUids) &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                          exists(/databases/$(database)/documents/invites/$(existing().inviteCode)) &&
+                          get(/databases/$(database)/documents/invites/$(existing().inviteCode)).data.active == true &&
+                          get(/databases/$(database)/documents/invites/$(existing().inviteCode)).data.circleId == circleId)
+                       );
+      allow delete: if isSignedIn() && isValidId(circleId) && existing().ownerId == request.auth.uid;
+
+      // 2a. Circle member profiles
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(memberUid) &&
+                      (request.auth.uid == memberUid ||
+                       request.auth.uid in existing().memberUids ||
+                       request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids);
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(memberUid) &&
+                         request.auth.uid == memberUid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().circleId == circleId &&
+                         incoming().keys().hasAll(['userId', 'circleId', 'memberUids', 'displayName', 'handle', 'avatarEmoji', 'accentHex', 'musicGenres', 'topArtists', 'locationSharing', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'circleId', 'memberUids', 'displayName', 'handle', 'bio', 'avatarEmoji', 'avatarPhotoB64', 'accentHex', 'interests', 'pinnedPostIds', 'musicGenres', 'topArtists', 'nowSpinningTitle', 'nowSpinningArtist', 'nowSpinningUrl', 'nowSpinningArtUrl', 'locationLabel', 'locationNote', 'latitude', 'longitude', 'locationSharing', 'locationUpdatedAt', 'createdAt', 'updatedAt']) &&
+                         isValidCircleMember(incoming()) &&
+                         existsAfter(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in getAfter(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(memberUid) &&
+                         isValidCircleMember(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (request.auth.uid == memberUid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'bio', 'avatarEmoji', 'avatarPhotoB64', 'accentHex', 'interests', 'pinnedPostIds', 'musicGenres', 'topArtists', 'nowSpinningTitle', 'nowSpinningArtist', 'nowSpinningUrl', 'nowSpinningArtUrl', 'locationLabel', 'locationNote', 'latitude', 'longitude', 'locationSharing', 'locationUpdatedAt', 'memberUids', 'updatedAt'])) ||
+                           (request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(memberUid) && request.auth.uid == memberUid;
+      }
+
+      // 2b. Private clubs inside the circle
+      match /clubs/{clubId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(clubId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(clubId) &&
+                         incoming().keys().hasAll(['circleId', 'creatorId', 'name', 'description', 'emoji', 'coverKey', 'accentHex', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'creatorId', 'name', 'description', 'emoji', 'coverKey', 'accentHex', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidClub(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().creatorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(clubId) &&
+                         isValidClub(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().creatorId == existing().creatorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (existing().creatorId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'emoji', 'coverKey', 'accentHex', 'memberUids', 'updatedAt'])) ||
+                           (request.auth.uid in existing().memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(clubId) && existing().creatorId == request.auth.uid;
+      }
+
+      // 2c. Moments / Stories
+      match /moments/{momentId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(momentId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(momentId) &&
+                         incoming().keys().hasAll(['circleId', 'authorId', 'authorName', 'authorEmoji', 'mediaType', 'caption', 'viewedByUids', 'reactionEntries', 'expiresAtEpochMs', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'authorId', 'authorName', 'authorEmoji', 'mediaType', 'caption', 'mediaPreviewB64', 'audioB64', 'audioDurationMs', 'trackTitle', 'trackArtist', 'spotifyUrl', 'locationLabel', 'viewedByUids', 'reactionEntries', 'expiresAtEpochMs', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidMoment(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(momentId) &&
+                         isValidMoment(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['viewedByUids', 'reactionEntries', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(momentId) && existing().authorId == request.auth.uid;
+      }
+
+      // 2d. Friends-only posts
+      match /posts/{postId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(postId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(postId) &&
+                         incoming().keys().hasAll(['circleId', 'authorId', 'authorName', 'authorEmoji', 'mediaType', 'caption', 'likedByUids', 'commentCount', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'authorId', 'authorName', 'authorEmoji', 'clubId', 'clubName', 'mediaType', 'caption', 'mediaPreviewB64', 'localVideoPath', 'originalBytes', 'compressedBytes', 'mediaResolution', 'videoDurationMs', 'trackTitle', 'trackArtist', 'spotifyUrl', 'trackArtUrl', 'locationLabel', 'insideJokeTag', 'stickerKey', 'quotedPostId', 'quotedPostAuthor', 'quotedPostSnippet', 'likedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidPost(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(postId) &&
+                         isValidPost(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (existing().authorId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'insideJokeTag', 'stickerKey', 'memberUids', 'updatedAt'])) ||
+                           (request.auth.uid in existing().memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(postId) && existing().authorId == request.auth.uid;
+
+        match /comments/{commentId} {
+          allow get: if isSignedIn() && isValidId(circleId) && isValidId(postId) && isValidId(commentId) && request.auth.uid in existing().memberUids;
+          allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+          allow create: if isSignedIn() && isValidId(circleId) && isValidId(postId) && isValidId(commentId) &&
+                           incoming().keys().hasAll(['postId', 'circleId', 'authorId', 'authorName', 'authorEmoji', 'text', 'memberUids', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['postId', 'circleId', 'authorId', 'authorName', 'authorEmoji', 'text', 'commentType', 'stickerKey', 'audioB64', 'audioDurationMs', 'memberUids', 'createdAt', 'updatedAt']) &&
+                           isValidComment(incoming()) &&
+                           incoming().postId == postId &&
+                           incoming().circleId == circleId &&
+                           incoming().authorId == request.auth.uid &&
+                           request.auth.uid in incoming().memberUids &&
+                           exists(/databases/$(database)/documents/circles/$(circleId)/posts/$(postId)) &&
+                           request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)/posts/$(postId)).data.memberUids;
+          allow update: if false;
+          allow delete: if isSignedIn() && isValidId(circleId) && isValidId(postId) && isValidId(commentId) && existing().authorId == request.auth.uid;
+        }
+      }
+
+      // 2e. Personal photo collections
+      match /collectionPhotos/{photoId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(photoId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(photoId) &&
+                         incoming().keys().hasAll(['circleId', 'ownerId', 'albumTitle', 'caption', 'photoB64', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'ownerId', 'albumTitle', 'caption', 'photoB64', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidCollectionPhoto(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().ownerId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(photoId) &&
+                         isValidCollectionPhoto(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().ownerId == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['albumTitle', 'caption', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(photoId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 2f. Group chat and DM threads
+      match /threads/{threadId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(threadId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(threadId) &&
+                         incoming().keys().hasAll(['circleId', 'threadType', 'title', 'emoji', 'memberUids', 'lastMessageText', 'lastSenderName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'threadType', 'clubId', 'title', 'emoji', 'memberUids', 'lastMessageText', 'lastSenderName', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
+                         isValidThread(incoming()) &&
+                         incoming().circleId == circleId &&
+                         request.auth.uid in incoming().memberUids &&
+                         existsAfter(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in getAfter(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(threadId) &&
+                         isValidThread(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().threadType == existing().threadType &&
+                         incoming().createdAt == existing().createdAt &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderName', 'lastMessageAt', 'memberUids', 'title', 'updatedAt']);
+        allow delete: if false;
+
+        match /messages/{messageId} {
+          allow get: if isSignedIn() && isValidId(circleId) && isValidId(threadId) && isValidId(messageId) && request.auth.uid in existing().memberUids;
+          allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+          allow create: if isSignedIn() && isValidId(circleId) && isValidId(threadId) && isValidId(messageId) &&
+                           incoming().keys().hasAll(['threadId', 'circleId', 'senderId', 'senderName', 'senderEmoji', 'text', 'messageType', 'memberUids', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['threadId', 'circleId', 'senderId', 'senderName', 'senderEmoji', 'text', 'messageType', 'attachmentTitle', 'attachmentSubtitle', 'attachmentUrl', 'mediaPreviewB64', 'audioB64', 'audioDurationMs', 'replyToMessageId', 'replyToSenderName', 'replyToSnippet', 'reactionEntries', 'memberUids', 'createdAt', 'updatedAt']) &&
+                           isValidMessage(incoming()) &&
+                           incoming().threadId == threadId &&
+                           incoming().circleId == circleId &&
+                           incoming().senderId == request.auth.uid &&
+                           request.auth.uid in incoming().memberUids &&
+                           exists(/databases/$(database)/documents/circles/$(circleId)/threads/$(threadId)) &&
+                           request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)/threads/$(threadId)).data.memberUids;
+          allow update: if isSignedIn() && isValidId(circleId) && isValidId(threadId) && isValidId(messageId) &&
+                           isValidMessage(incoming()) &&
+                           incoming().threadId == existing().threadId &&
+                           incoming().circleId == existing().circleId &&
+                           incoming().senderId == existing().senderId &&
+                           incoming().createdAt == existing().createdAt &&
+                           request.auth.uid in existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['reactionEntries', 'updatedAt']);
+          allow delete: if isSignedIn() && isValidId(circleId) && isValidId(threadId) && isValidId(messageId) && existing().senderId == request.auth.uid;
+        }
+      }
+
+      // 2g. Shared calendar events and activities
+      match /events/{eventId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(eventId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(eventId) &&
+                         incoming().keys().hasAll(['circleId', 'creatorId', 'creatorName', 'title', 'description', 'category', 'eventDateEpochMs', 'locationName', 'goingUids', 'maybeUids', 'declinedUids', 'checklistItems', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'creatorId', 'creatorName', 'clubId', 'clubName', 'title', 'description', 'category', 'status', 'eventDateEpochMs', 'proposedDateEpochs', 'dateVoteEntries', 'locationName', 'latitude', 'longitude', 'goingUids', 'maybeUids', 'declinedUids', 'checklistItems', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidEvent(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().creatorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(eventId) &&
+                         isValidEvent(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().creatorId == existing().creatorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (existing().creatorId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'status', 'eventDateEpochMs', 'proposedDateEpochs', 'dateVoteEntries', 'locationName', 'latitude', 'longitude', 'goingUids', 'maybeUids', 'declinedUids', 'checklistItems', 'memberUids', 'updatedAt'])) ||
+                           (request.auth.uid in existing().memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['goingUids', 'maybeUids', 'declinedUids', 'proposedDateEpochs', 'dateVoteEntries', 'checklistItems', 'memberUids', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(eventId) && existing().creatorId == request.auth.uid;
+      }
+
+      // 2h. Group decision polls
+      match /polls/{pollId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(pollId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(pollId) &&
+                         incoming().keys().hasAll(['circleId', 'creatorId', 'creatorName', 'question', 'category', 'options', 'allowMultiple', 'deadlineEpochMs', 'voteEntries', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'creatorId', 'creatorName', 'question', 'category', 'options', 'allowMultiple', 'deadlineEpochMs', 'voteEntries', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidPoll(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().creatorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(pollId) &&
+                         isValidPoll(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().creatorId == existing().creatorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['voteEntries', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(pollId) && existing().creatorId == request.auth.uid;
+      }
+
+      // 2i. Shared map places
+      match /places/{placeId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(placeId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(placeId) &&
+                         incoming().keys().hasAll(['circleId', 'creatorId', 'creatorName', 'title', 'note', 'category', 'addressLabel', 'latitude', 'longitude', 'upvotedByUids', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'creatorId', 'creatorName', 'title', 'note', 'category', 'addressLabel', 'latitude', 'longitude', 'photoB64', 'upvotedByUids', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidPlace(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().creatorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(placeId) &&
+                         isValidPlace(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().creatorId == existing().creatorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (existing().creatorId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'note', 'category', 'addressLabel', 'photoB64', 'upvotedByUids', 'memberUids', 'updatedAt'])) ||
+                           (request.auth.uid in existing().memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['upvotedByUids', 'memberUids', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(placeId) && existing().creatorId == request.auth.uid;
+      }
+
+      // 2j. Group bucket list
+      match /bucketList/{itemId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(itemId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(itemId) &&
+                         incoming().keys().hasAll(['circleId', 'creatorId', 'creatorName', 'title', 'description', 'categoryKey', 'voteUids', 'completed', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'creatorId', 'creatorName', 'title', 'description', 'categoryKey', 'voteUids', 'completed', 'completedAtEpochMs', 'completionNote', 'completionPhotoB64', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidBucketItem(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().creatorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(itemId) &&
+                         isValidBucketItem(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().creatorId == existing().creatorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['voteUids', 'completed', 'completedAtEpochMs', 'completionNote', 'completionPhotoB64', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(itemId) && existing().creatorId == request.auth.uid;
+
+        match /photos/{photoId} {
+          allow get: if isSignedIn() && isValidId(circleId) && isValidId(itemId) && isValidId(photoId) && request.auth.uid in existing().memberUids;
+          allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+          allow create: if isSignedIn() && isValidId(circleId) && isValidId(itemId) && isValidId(photoId) &&
+                           incoming().keys().hasAll(['itemId', 'circleId', 'authorId', 'authorName', 'caption', 'photoB64', 'memberUids', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['itemId', 'circleId', 'authorId', 'authorName', 'caption', 'photoB64', 'memberUids', 'createdAt', 'updatedAt']) &&
+                           isValidBucketPhoto(incoming()) &&
+                           incoming().itemId == itemId &&
+                           incoming().circleId == circleId &&
+                           incoming().authorId == request.auth.uid &&
+                           request.auth.uid in incoming().memberUids &&
+                           exists(/databases/$(database)/documents/circles/$(circleId)/bucketList/$(itemId)) &&
+                           request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)/bucketList/$(itemId)).data.memberUids;
+          allow update: if false;
+          allow delete: if isSignedIn() && isValidId(circleId) && isValidId(itemId) && isValidId(photoId) && existing().authorId == request.auth.uid;
+        }
+      }
+
+      // 2k. Shared countdowns
+      match /countdowns/{countdownId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(countdownId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(countdownId) &&
+                         incoming().keys().hasAll(['circleId', 'creatorId', 'creatorName', 'title', 'category', 'targetDateEpochMs', 'note', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['circleId', 'creatorId', 'creatorName', 'title', 'category', 'targetDateEpochMs', 'note', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidCountdown(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().creatorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/circles/$(circleId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids;
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(countdownId) &&
+                         isValidCountdown(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().creatorId == existing().creatorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().creatorId == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'targetDateEpochMs', 'note', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(countdownId) && existing().creatorId == request.auth.uid;
+      }
+    }
+
+    // 3. Invite codes (get by exact secret code only; list strictly forbidden)
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidInviteCode(inviteCode) &&
+                       incoming().keys().hasAll(['circleId', 'circleName', 'createdByUid', 'createdByName', 'active', 'usesCount', 'maxUses', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['circleId', 'circleName', 'createdByUid', 'createdByName', 'active', 'usesCount', 'maxUses', 'createdAt', 'updatedAt']) &&
+                       isValidInvite(incoming()) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       existsAfter(/databases/$(database)/documents/circles/$(incoming().circleId)) &&
+                       request.auth.uid in getAfter(/databases/$(database)/documents/circles/$(incoming().circleId)).data.memberUids;
+      allow update: if isSignedIn() && isValidInviteCode(inviteCode) &&
+                       isValidInvite(incoming()) &&
+                       incoming().circleId == existing().circleId &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().createdByUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])) ||
+                         (existing().active == true &&
+                          existing().usesCount < existing().maxUses &&
+                          incoming().usesCount == existing().usesCount + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['usesCount', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidInviteCode(inviteCode) && existing().createdByUid == request.auth.uid;
+    }
+  }
+}

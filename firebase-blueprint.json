@@ -1,0 +1,459 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private authenticated user account preferences, multi-circle membership, and profile details.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "handle": { "type": "string" },
+        "avatarEmoji": { "type": "string" },
+        "avatarPhotoB64": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "bio": { "type": "string" },
+        "circleId": { "type": "string" },
+        "circleIds": { "type": "array" },
+        "interests": { "type": "array" },
+        "pinnedPostIds": { "type": "array" },
+        "musicGenres": { "type": "array" },
+        "topArtists": { "type": "array" },
+        "spotifyProfileUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "handle", "avatarEmoji", "accentHex", "musicGenres", "topArtists", "createdAt", "updatedAt"]
+    },
+    "Circle": {
+      "title": "Circle",
+      "description": "Invite-only close-friend circle.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "inviteCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["name", "description", "ownerId", "memberUids", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Secret invite code for joining a private circle.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "circleName": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "usesCount": { "type": "integer" },
+        "maxUses": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "circleName", "createdByUid", "createdByName", "active", "usesCount", "maxUses", "createdAt", "updatedAt"]
+    },
+    "CircleMember": {
+      "title": "CircleMember",
+      "description": "Circle-visible friend profile, photo avatar, interests, pinned posts, music DNA, and shared location pin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "circleId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "displayName": { "type": "string" },
+        "handle": { "type": "string" },
+        "bio": { "type": "string" },
+        "avatarEmoji": { "type": "string" },
+        "avatarPhotoB64": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "interests": { "type": "array" },
+        "pinnedPostIds": { "type": "array" },
+        "musicGenres": { "type": "array" },
+        "topArtists": { "type": "array" },
+        "nowSpinningTitle": { "type": "string" },
+        "nowSpinningArtist": { "type": "string" },
+        "nowSpinningUrl": { "type": "string" },
+        "nowSpinningArtUrl": { "type": "string" },
+        "locationLabel": { "type": "string" },
+        "locationNote": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "locationSharing": { "type": "boolean" },
+        "locationUpdatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "circleId", "memberUids", "displayName", "handle", "avatarEmoji", "accentHex", "musicGenres", "topArtists", "locationSharing", "createdAt", "updatedAt"]
+    },
+    "Club": {
+      "title": "Club",
+      "description": "Private club or interest group inside the friend circle.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "emoji": { "type": "string" },
+        "coverKey": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "creatorId", "name", "description", "emoji", "coverKey", "accentHex", "memberUids", "createdAt", "updatedAt"]
+    },
+    "MomentItem": {
+      "title": "MomentItem",
+      "description": "24-hour or recent ephemeral Moment / Story shared with the circle.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorEmoji": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "NOTE", "MUSIC", "VOICE"] },
+        "caption": { "type": "string" },
+        "mediaPreviewB64": { "type": "string" },
+        "audioB64": { "type": "string" },
+        "audioDurationMs": { "type": "integer" },
+        "trackTitle": { "type": "string" },
+        "trackArtist": { "type": "string" },
+        "spotifyUrl": { "type": "string" },
+        "locationLabel": { "type": "string" },
+        "viewedByUids": { "type": "array" },
+        "reactionEntries": { "type": "array" },
+        "expiresAtEpochMs": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "authorId", "authorName", "authorEmoji", "mediaType", "caption", "viewedByUids", "reactionEntries", "expiresAtEpochMs", "memberUids", "createdAt", "updatedAt"]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "Friends-only photo, video, music, or note post with rich reactions, stickers, inside jokes, and quote posts.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorEmoji": { "type": "string" },
+        "clubId": { "type": "string" },
+        "clubName": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO", "MUSIC", "NOTE"] },
+        "caption": { "type": "string" },
+        "mediaPreviewB64": { "type": "string" },
+        "localVideoPath": { "type": "string" },
+        "originalBytes": { "type": "integer" },
+        "compressedBytes": { "type": "integer" },
+        "mediaResolution": { "type": "string" },
+        "videoDurationMs": { "type": "integer" },
+        "trackTitle": { "type": "string" },
+        "trackArtist": { "type": "string" },
+        "spotifyUrl": { "type": "string" },
+        "trackArtUrl": { "type": "string" },
+        "locationLabel": { "type": "string" },
+        "insideJokeTag": { "type": "string" },
+        "stickerKey": { "type": "string" },
+        "quotedPostId": { "type": "string" },
+        "quotedPostAuthor": { "type": "string" },
+        "quotedPostSnippet": { "type": "string" },
+        "likedByUids": { "type": "array" },
+        "reactionEntries": { "type": "array" },
+        "commentCount": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "authorId", "authorName", "authorEmoji", "mediaType", "caption", "likedByUids", "commentCount", "memberUids", "createdAt", "updatedAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Text, voice, sticker, or inside-joke reply on a friends-only feed post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "circleId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorEmoji": { "type": "string" },
+        "text": { "type": "string" },
+        "commentType": { "type": "string", "enum": ["TEXT", "VOICE", "STICKER", "JOKE"] },
+        "stickerKey": { "type": "string" },
+        "audioB64": { "type": "string" },
+        "audioDurationMs": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["postId", "circleId", "authorId", "authorName", "authorEmoji", "text", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CollectionPhoto": {
+      "title": "CollectionPhoto",
+      "description": "Personal photo collection / album item visible on a member profile.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "albumTitle": { "type": "string" },
+        "caption": { "type": "string" },
+        "photoB64": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "ownerId", "albumTitle", "caption", "photoB64", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Club group chat, custom group chat, or 1-on-1 direct message conversation.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "threadType": { "type": "string", "enum": ["CLUB", "DM", "GROUP"] },
+        "clubId": { "type": "string" },
+        "title": { "type": "string" },
+        "emoji": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "lastMessageText": { "type": "string" },
+        "lastSenderName": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "threadType", "title", "emoji", "memberUids", "lastMessageText", "lastSenderName", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a group chat or DM thread supporting text, photos, voice notes, reactions, replies, and social shares.",
+      "type": "object",
+      "properties": {
+        "threadId": { "type": "string" },
+        "circleId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderEmoji": { "type": "string" },
+        "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "MUSIC", "LOCATION", "EVENT", "PHOTO", "VOICE", "POLL", "POST_REPLY", "PLACE"] },
+        "attachmentTitle": { "type": "string" },
+        "attachmentSubtitle": { "type": "string" },
+        "attachmentUrl": { "type": "string" },
+        "mediaPreviewB64": { "type": "string" },
+        "audioB64": { "type": "string" },
+        "audioDurationMs": { "type": "integer" },
+        "replyToMessageId": { "type": "string" },
+        "replyToSenderName": { "type": "string" },
+        "replyToSnippet": { "type": "string" },
+        "reactionEntries": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["threadId", "circleId", "senderId", "senderName", "senderEmoji", "text", "messageType", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CircleEvent": {
+      "title": "CircleEvent",
+      "description": "Shared calendar event, hangout, or group activity with date voting, RSVPs, and bring-list.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "clubId": { "type": "string" },
+        "clubName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["DINNER", "CONCERT", "OUTDOORS", "MOVIE", "TRIP", "HANGOUT"] },
+        "status": { "type": "string", "enum": ["PROPOSED", "CONFIRMED"] },
+        "eventDateEpochMs": { "type": "integer" },
+        "proposedDateEpochs": { "type": "array" },
+        "dateVoteEntries": { "type": "array" },
+        "locationName": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "goingUids": { "type": "array" },
+        "maybeUids": { "type": "array" },
+        "declinedUids": { "type": "array" },
+        "checklistItems": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "creatorId", "creatorName", "title", "description", "category", "eventDateEpochMs", "locationName", "goingUids", "maybeUids", "declinedUids", "checklistItems", "memberUids", "createdAt", "updatedAt"]
+    },
+    "GroupPoll": {
+      "title": "GroupPoll",
+      "description": "Group decision poll with voting deadline and automatic results.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "question": { "type": "string" },
+        "category": { "type": "string" },
+        "options": { "type": "array" },
+        "allowMultiple": { "type": "boolean" },
+        "deadlineEpochMs": { "type": "integer" },
+        "voteEntries": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "creatorId", "creatorName", "question", "category", "options", "allowMultiple", "deadlineEpochMs", "voteEntries", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CirclePlace": {
+      "title": "CirclePlace",
+      "description": "Pinned favorite spot, restaurant, concert venue, holiday destination, or wishlist location on the shared map.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "title": { "type": "string" },
+        "note": { "type": "string" },
+        "category": { "type": "string", "enum": ["FAVORITE", "RESTAURANT", "VENUE", "HOLIDAY", "WISHLIST"] },
+        "addressLabel": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "photoB64": { "type": "string" },
+        "upvotedByUids": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "creatorId", "creatorName", "title", "note", "category", "addressLabel", "latitude", "longitude", "upvotedByUids", "memberUids", "createdAt", "updatedAt"]
+    },
+    "BucketListItem": {
+      "title": "BucketListItem",
+      "description": "Permanent shared group bucket list item with votes, completion tracking, and after-photos.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "categoryKey": { "type": "string" },
+        "voteUids": { "type": "array" },
+        "completed": { "type": "boolean" },
+        "completedAtEpochMs": { "type": "integer" },
+        "completionNote": { "type": "string" },
+        "completionPhotoB64": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "creatorId", "creatorName", "title", "description", "categoryKey", "voteUids", "completed", "memberUids", "createdAt", "updatedAt"]
+    },
+    "BucketPhoto": {
+      "title": "BucketPhoto",
+      "description": "Photo memory added after completing a bucket list item.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string" },
+        "circleId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "caption": { "type": "string" },
+        "photoB64": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["itemId", "circleId", "authorId", "authorName", "caption", "photoB64", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CircleCountdown": {
+      "title": "CircleCountdown",
+      "description": "Shared countdown to birthdays, holidays, festivals, concerts, trips, and milestones.",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["BIRTHDAY", "HOLIDAY", "FESTIVAL", "CONCERT", "TRIP", "MILESTONE"] },
+        "targetDateEpochMs": { "type": "integer" },
+        "note": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["circleId", "creatorId", "creatorName", "title", "category", "targetDateEpochMs", "note", "memberUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner-only private user preferences and multi-circle pointers."
+    },
+    "/circles/{circleId}": {
+      "schema": { "$ref": "#/entities/Circle" },
+      "description": "Invite-only close-friend circles."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/Invite" },
+      "description": "Exact-code redeemable invites for private circles."
+    },
+    "/circles/{circleId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/CircleMember" },
+      "description": "Circle member profiles, interests, pinned posts, music tastes, and live locations."
+    },
+    "/circles/{circleId}/clubs/{clubId}": {
+      "schema": { "$ref": "#/entities/Club" },
+      "description": "Private clubs inside a circle."
+    },
+    "/circles/{circleId}/moments/{momentId}": {
+      "schema": { "$ref": "#/entities/MomentItem" },
+      "description": "Recent friend moments / stories."
+    },
+    "/circles/{circleId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/FeedPost" },
+      "description": "Friends-only photo, video, music, and note posts."
+    },
+    "/circles/{circleId}/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Text, voice, sticker, and inside-joke replies on circle posts."
+    },
+    "/circles/{circleId}/collectionPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/CollectionPhoto" },
+      "description": "Personal photo collections displayed on member profiles."
+    },
+    "/circles/{circleId}/threads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Club group chats, custom group chats, and 1-on-1 direct message threads."
+    },
+    "/circles/{circleId}/threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time chat messages with voice, photos, replies, and reactions."
+    },
+    "/circles/{circleId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/CircleEvent" },
+      "description": "Shared calendar events, date polls, RSVPs, and planning bring-lists."
+    },
+    "/circles/{circleId}/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/GroupPoll" },
+      "description": "Group decision polls with deadlines and automatic results."
+    },
+    "/circles/{circleId}/places/{placeId}": {
+      "schema": { "$ref": "#/entities/CirclePlace" },
+      "description": "Pinned restaurants, venues, holidays, favorites, and wishlist places."
+    },
+    "/circles/{circleId}/bucketList/{itemId}": {
+      "schema": { "$ref": "#/entities/BucketListItem" },
+      "description": "Permanent shared group bucket list."
+    },
+    "/circles/{circleId}/bucketList/{itemId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/BucketPhoto" },
+      "description": "Completion memory photos for bucket list items."
+    },
+    "/circles/{circleId}/countdowns/{countdownId}": {
+      "schema": { "$ref": "#/entities/CircleCountdown" },
+      "description": "Shared countdowns in the calendar."
+    }
+  }
+}

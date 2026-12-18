@@ -1,0 +1,6 @@
+{
+  "name": "Kith",
+  "description": "An invite-only private social space for close friends with clubs, photo and video feeds, group chats, music sharing, shared locations, and calendar events.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
