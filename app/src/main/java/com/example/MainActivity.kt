@@ -5,6 +5,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -22,6 +29,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
@@ -33,27 +41,31 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Diversity2
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +103,8 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.CircleGateScreen
 import com.example.ui.auth.signOut
 import com.example.ui.components.FriendAvatarBubble
+import com.example.ui.components.KithEmptyState
+import com.example.ui.components.KithLoadingState
 import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.CircleSwitcherSheet
 import com.example.ui.screens.ClubsScreen
@@ -102,6 +116,7 @@ import com.example.ui.screens.PlansSection
 import com.example.ui.screens.ProfileSheet
 import com.example.ui.screens.SettingsSheet
 import com.example.ui.theme.KithTheme
+import com.example.ui.theme.LocalKithReducedMotion
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -215,15 +230,7 @@ private fun KithAuthenticatedRoot(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Opening your private circle…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                KithLoadingState(message = "Opening your private circle…")
             }
         }
 
@@ -234,23 +241,14 @@ private fun KithAuthenticatedRoot(
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Could not load your circle",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                    Text(
-                        text = state.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Button(onClick = { signOut(credentialManager, scope) }) {
-                        Text("Sign Out")
-                    }
-                }
+                KithEmptyState(
+                    icon = Icons.Rounded.CloudOff,
+                    title = "Could not load your circle",
+                    subtitle = state.message,
+                    actionLabel = "Sign Out",
+                    onAction = { signOut(credentialManager, scope) },
+                    modifier = Modifier.widthIn(max = 420.dp)
+                )
             }
         }
 
@@ -384,119 +382,160 @@ private fun KithMainShell(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clickable { showCircleSwitcher = true }
-                                .padding(vertical = 4.dp)
-                                .testTag("circle_switcher_button")
-                        ) {
-                            Column(modifier = Modifier.weight(1f, fill = false)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    TopAppBar(
+                        title = {
+                            Surface(
+                                onClick = { showCircleSwitcher = true },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    0.8.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                ),
+                                modifier = Modifier.testTag("circle_switcher_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
                                     Text(
                                         text = space.circle.name,
-                                        style = MaterialTheme.typography.headlineSmall,
+                                        style = MaterialTheme.typography.titleMedium,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Text(
+                                            text = "${space.members.size}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                        )
+                                    }
                                     Icon(
                                         imageVector = Icons.Rounded.ExpandMore,
                                         contentDescription = "Switch friend circle",
-                                        modifier = Modifier.size(20.dp)
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                Text(
-                                    text = buildString {
-                                        append("${space.members.size} friends")
-                                        if (userCircles.size > 1) append(" • ${userCircles.size} circles")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = { showNotificationsSheet = true },
-                            modifier = Modifier.testTag("notifications_button")
-                        ) {
-                            BadgedBox(
-                                badge = {
-                                    if (activityItems.isNotEmpty()) {
-                                        Badge {
-                                            Text(activityItems.size.coerceAtMost(9).toString())
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { showNotificationsSheet = true },
+                                modifier = Modifier.testTag("notifications_button")
+                            ) {
+                                BadgedBox(
+                                    badge = {
+                                        if (activityItems.isNotEmpty()) {
+                                            Badge(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                            ) {
+                                                Text(activityItems.size.coerceAtMost(9).toString())
+                                            }
                                         }
                                     }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Notifications,
+                                        contentDescription = "Circle notifications"
+                                    )
                                 }
+                            }
+
+                            IconButton(
+                                onClick = { showSettingsSheet = true },
+                                modifier = Modifier.testTag("settings_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Notifications,
-                                    contentDescription = "Circle notifications"
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Settings and themes"
                                 )
                             }
-                        }
 
-                        IconButton(
-                            onClick = { showSettingsSheet = true },
-                            modifier = Modifier.testTag("settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Settings and themes"
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 10.dp)
-                                .size(48.dp)
-                                .clickable { showProfileSheet = true }
-                                .testTag("profile_avatar_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            FriendAvatarBubble(
-                                iconKey = space.currentMember?.avatarEmoji ?: space.userAccount.avatarEmoji,
-                                photoB64 = space.currentMember?.avatarPhotoB64 ?: space.userAccount.avatarPhotoB64,
-                                size = 36.dp,
-                                highlightRing = !space.currentMember?.nowSpinningTitle.isNullOrBlank()
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+                            Box(
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .size(48.dp)
+                                    .clickable { showProfileSheet = true }
+                                    .testTag("profile_avatar_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                FriendAvatarBubble(
+                                    iconKey = space.currentMember?.avatarEmoji ?: space.userAccount.avatarEmoji,
+                                    photoB64 = space.currentMember?.avatarPhotoB64 ?: space.userAccount.avatarPhotoB64,
+                                    size = 36.dp,
+                                    highlightRing = !space.currentMember?.nowSpinningTitle.isNullOrBlank()
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background
+                        )
                     )
-                )
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    )
+                }
             },
             bottomBar = {
                 if (!isWide) {
-                    NavigationBar(
-                        windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
-                        KithTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (tab != KithTab.CHATS) {
-                                        activeChatThreadId = null
-                                        viewModel.closeChatThread()
-                                    }
-                                    currentTab = tab
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = { Text(tab.label) },
-                                modifier = Modifier.testTag(tab.testTag)
+                    Column {
+                        HorizontalDivider(
+                            thickness = 0.6.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        NavigationBar(
+                            windowInsets = WindowInsets.navigationBars,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            tonalElevation = 0.dp
+                        ) {
+                            val navItemColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            KithTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    colors = navItemColors,
+                                    onClick = {
+                                        if (tab != KithTab.CHATS) {
+                                            activeChatThreadId = null
+                                            viewModel.closeChatThread()
+                                        }
+                                        currentTab = tab
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
                         }
                     }
                 }
@@ -509,14 +548,22 @@ private fun KithMainShell(
             ) {
                 if (isWide) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                         modifier = Modifier.fillMaxHeight()
                     ) {
+                        val railColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Spacer(modifier = Modifier.height(12.dp))
                         KithTab.entries.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
+                                colors = railColors,
                                 onClick = {
                                     if (tab != KithTab.CHATS) {
                                         activeChatThreadId = null
@@ -530,11 +577,22 @@ private fun KithMainShell(
                                         contentDescription = tab.label
                                     )
                                 },
-                                label = { Text(tab.label) },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
                     }
+                    VerticalDivider(
+                        thickness = 0.6.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    )
                 }
 
                 Box(
@@ -543,12 +601,19 @@ private fun KithMainShell(
                         .fillMaxHeight(),
                     contentAlignment = Alignment.TopCenter
                 ) {
-                    Box(
+                    val reducedMotion = LocalKithReducedMotion.current
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = {
+                            val dur = if (reducedMotion) 0 else 170
+                            fadeIn(tween(dur)) togetherWith fadeOut(tween(dur))
+                        },
+                        label = "kith_tab_transition",
                         modifier = Modifier
                             .widthIn(max = 720.dp)
                             .fillMaxSize()
-                    ) {
-                        when (currentTab) {
+                    ) { activeTab ->
+                        when (activeTab) {
                             KithTab.FEED -> {
                                 FeedScreen(
                                     space = space,

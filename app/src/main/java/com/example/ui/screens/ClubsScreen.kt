@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,15 +33,11 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -53,9 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -64,6 +64,13 @@ import com.example.data.model.Club
 import com.example.ui.CircleSpaceData
 import com.example.ui.components.Base64Photo
 import com.example.ui.components.FriendAvatarBubble
+import com.example.ui.components.KithEmptyState
+import com.example.ui.components.KithPrimaryButton
+import com.example.ui.components.KithSecondaryButton
+import com.example.ui.components.KithSectionHeader
+import com.example.ui.components.KithSurfaceCard
+import com.example.ui.components.KithTextField
+import com.example.ui.components.KithTonalPill
 import com.example.ui.components.SpotifyTrackCard
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
@@ -98,27 +105,15 @@ fun ClubsScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             item(key = "friends_roster") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "FRIENDS (${space.members.size})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Tap a friend to view profile",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    KithSectionHeader(
+                        title = "Friends",
+                        countBadge = "${space.members.size}"
+                    )
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(space.members, key = { it.userId }) { member ->
@@ -133,43 +128,21 @@ fun ClubsScreen(
             }
 
             item(key = "clubs_heading") {
-                Text(
-                    text = "PRIVATE CLUBS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                KithSectionHeader(
+                    title = "Private Clubs",
+                    countBadge = "${space.clubs.size}"
                 )
             }
 
             if (space.clubs.isEmpty()) {
                 item(key = "empty_clubs") {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(22.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Groups,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text("No Private Clubs Yet", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = "Spin up a club for dinner nights, album swaps, or film rolls with selected friends.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(onClick = { showCreateClub = true }) {
-                                Text("Create a Club")
-                            }
-                        }
-                    }
+                    KithEmptyState(
+                        icon = Icons.Rounded.Groups,
+                        title = "No Private Clubs Yet",
+                        subtitle = "Start a club for dinner nights, album swaps, or film rolls.",
+                        actionLabel = "Create a Club",
+                        onAction = { showCreateClub = true }
+                    )
                 }
             } else {
                 items(space.clubs, key = { it.id }) { club ->
@@ -245,6 +218,7 @@ private fun FriendProfileSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -253,20 +227,25 @@ private fun FriendProfileSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FriendAvatarBubble(
                     iconKey = friend.avatarEmoji,
                     photoB64 = friend.avatarPhotoB64,
-                    size = 62.dp,
+                    size = 64.dp,
                     highlightRing = !friend.nowSpinningTitle.isNullOrBlank()
                 )
                 Spacer(modifier = Modifier.width(14.dp))
-                Column {
-                    Text(friend.displayName, style = MaterialTheme.typography.headlineSmall)
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        friend.handle,
+                        text = friend.displayName,
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = friend.handle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -274,50 +253,53 @@ private fun FriendProfileSheet(
             }
 
             if (friend.bio.isNotBlank()) {
-                Text(friend.bio, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = friend.bio,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
 
             if (friend.interests.isNotEmpty()) {
-                Text("Interests", style = MaterialTheme.typography.titleSmall)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    friend.interests.forEach { tag ->
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = tag,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Interests", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        friend.interests.forEach { tag ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                            ) {
+                                Text(
+                                    text = tag,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
 
             if (friend.musicGenres.isNotEmpty() || friend.topArtists.isNotEmpty()) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                KithSurfaceCard(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentPadding = PaddingValues(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 Icons.Rounded.MusicNote,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Favorite Music", style = MaterialTheme.typography.titleSmall)
+                            Text("Music Taste", style = MaterialTheme.typography.titleSmall)
                         }
                         if (friend.musicGenres.isNotEmpty()) {
                             FlowRow(
@@ -327,7 +309,8 @@ private fun FriendProfileSheet(
                                 friend.musicGenres.forEach { genre ->
                                     Surface(
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surface
+                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                                     ) {
                                         Text(
                                             text = genre,
@@ -340,7 +323,7 @@ private fun FriendProfileSheet(
                         }
                         if (friend.topArtists.isNotEmpty()) {
                             Text(
-                                text = "Top rotation: ${friend.topArtists.joinToString(", ")}",
+                                text = friend.topArtists.joinToString(" • "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -359,32 +342,37 @@ private fun FriendProfileSheet(
             }
 
             if (pinned.isNotEmpty()) {
-                Text("Pinned Posts", style = MaterialTheme.typography.titleSmall)
-                pinned.forEach { post ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pinned Posts", style = MaterialTheme.typography.titleSmall)
+                    pinned.forEach { post ->
+                        KithSurfaceCard(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentPadding = PaddingValues(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Rounded.PushPin, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = post.caption.ifBlank { post.trackTitle ?: post.mediaTypeEnum().label },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Text(
-                                    text = formatRelativeTime(post.createdAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = post.caption.ifBlank { post.trackTitle ?: post.mediaTypeEnum().label },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = formatRelativeTime(post.createdAt),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -392,22 +380,22 @@ private fun FriendProfileSheet(
             }
 
             if (recentMoments.isNotEmpty()) {
-                Text("Recent Moments", style = MaterialTheme.typography.titleSmall)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(recentMoments, key = { it.id }) { m ->
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.width(130.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Recent Moments", style = MaterialTheme.typography.titleSmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(recentMoments, key = { it.id }) { m ->
+                            KithSurfaceCard(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                contentPadding = PaddingValues(10.dp),
+                                modifier = Modifier.width(134.dp)
+                            ) {
                                 if (!m.mediaPreviewB64.isNullOrBlank()) {
                                     Base64Photo(
                                         base64 = m.mediaPreviewB64,
                                         contentDescription = m.caption,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(84.dp)
+                                            .height(88.dp)
                                             .clip(MaterialTheme.shapes.small)
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -425,28 +413,28 @@ private fun FriendProfileSheet(
             }
 
             if (photos.isNotEmpty()) {
-                Text("Photo Collections", style = MaterialTheme.typography.titleSmall)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(photos, key = { it.id }) { photo ->
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.width(130.dp)
-                        ) {
-                            Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Photo Collections", style = MaterialTheme.typography.titleSmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(photos, key = { it.id }) { photo ->
+                            KithSurfaceCard(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.width(136.dp)
+                            ) {
                                 Base64Photo(
                                     base64 = photo.photoB64,
                                     contentDescription = photo.caption,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(100.dp)
+                                        .height(104.dp)
                                 )
                                 Text(
                                     text = photo.albumTitle,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(8.dp)
+                                    modifier = Modifier.padding(10.dp)
                                 )
                             }
                         }
@@ -472,17 +460,12 @@ private fun FriendProfileSheet(
             }
 
             if (friend.userId != currentUserId) {
-                Button(
+                KithPrimaryButton(
+                    text = "Message ${friend.displayName}",
+                    icon = Icons.AutoMirrored.Rounded.Chat,
                     onClick = onStartDm,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Message ${friend.displayName}")
-                }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -494,37 +477,37 @@ private fun FriendRosterCard(
     isMe: Boolean,
     onClick: () -> Unit
 ) {
-    Surface(
+    KithSurfaceCard(
+        onClick = onClick,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .width(120.dp)
-            .clickable(onClick = onClick)
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+        modifier = Modifier.width(116.dp)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FriendAvatarBubble(
                 iconKey = member.avatarEmoji,
                 photoB64 = member.avatarPhotoB64,
-                size = 48.dp,
+                size = 52.dp,
                 highlightRing = !member.nowSpinningTitle.isNullOrBlank()
             )
             Text(
-                text = if (isMe) "${member.displayName} (You)" else member.displayName,
+                text = if (isMe) "You" else member.displayName,
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = member.interests.firstOrNull() ?: member.musicGenres.firstOrNull() ?: member.handle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -544,50 +527,113 @@ private fun ClubCard(
         else -> null
     }
 
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 1.dp,
+    KithSurfaceCard(
+        contentPadding = PaddingValues(0.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column {
-            if (coverRes != null) {
+        if (coverRes != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(142.dp)
+            ) {
                 Image(
                     painter = painterResource(id = coverRes),
                     contentDescription = "${club.name} cover illustration",
                     contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.68f)
+                                )
+                            )
+                        )
+                )
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(128.dp)
-                )
+                        .align(Alignment.BottomStart)
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.22f),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = KithIcons.resolveIcon(club.emoji),
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = club.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.45f)
+                    ) {
+                        Text(
+                            text = "${club.memberUids.size} members",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
+        }
 
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (coverRes == null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = KithIcons.resolveIcon(club.emoji),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = club.name,
                             style = MaterialTheme.typography.titleLarge,
@@ -597,45 +643,42 @@ private fun ClubCard(
                     }
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                        color = MaterialTheme.colorScheme.surfaceContainer
                     ) {
                         Text(
                             text = "${club.memberUids.size} members",
                             style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
+            }
 
-                if (club.description.isNotBlank()) {
-                    Text(
-                        text = club.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            if (club.description.isNotBlank()) {
+                Text(
+                    text = club.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenFeed,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Feed ($postCount)")
-                    }
-                    Button(
-                        onClick = onOpenChat,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Club Chat")
-                    }
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                KithSecondaryButton(
+                    text = "Feed ($postCount)",
+                    icon = Icons.Rounded.PhotoLibrary,
+                    onClick = onOpenFeed,
+                    modifier = Modifier.weight(1f)
+                )
+                KithPrimaryButton(
+                    text = "Club Chat",
+                    icon = Icons.AutoMirrored.Rounded.Chat,
+                    onClick = onOpenChat,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -666,88 +709,94 @@ private fun CreateClubSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("Start a Private Club", style = MaterialTheme.typography.headlineSmall)
 
-            OutlinedTextField(
+            KithTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Club Name (e.g. Film Roll)") },
-                singleLine = true,
+                label = "Club Name (e.g. Film Roll)",
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("club_name_input")
             )
 
-            OutlinedTextField(
+            KithTextField(
                 value = description,
                 onValueChange = { description = it },
-                label = { Text("What's this club about?") },
+                label = "What's this club about?",
+                singleLine = false,
                 maxLines = 3,
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Text("Club Icon", style = MaterialTheme.typography.labelMedium)
+            Text("Club Emblem", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 KithIcons.clubOptions.forEach { opt ->
-                    FilterChip(
+                    KithTonalPill(
+                        text = opt.label,
                         selected = selectedIconKey == opt.key,
-                        onClick = { selectedIconKey = opt.key },
-                        leadingIcon = { Icon(opt.icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(opt.label) }
+                        icon = opt.icon,
+                        onClick = { selectedIconKey = opt.key }
                     )
                 }
             }
 
-            Text("Artwork Style", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Cover Style", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 CLUB_COVERS.forEach { (key, label) ->
-                    FilterChip(
+                    KithTonalPill(
+                        text = label,
                         selected = selectedCover == key,
-                        onClick = { selectedCover = key },
-                        label = { Text(label) }
+                        onClick = { selectedCover = key }
                     )
                 }
             }
 
             if (members.size > 1) {
-                Text("Friends in This Club", style = MaterialTheme.typography.labelMedium)
+                Text("Friends in This Club", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     members.forEach { member ->
                         val isMe = member.userId == currentUserId
                         val checked = isMe || member.userId in selectedUids
-                        FilterChip(
+                        KithTonalPill(
+                            text = member.displayName,
                             selected = checked,
+                            icon = if (checked) Icons.Rounded.Check else null,
                             onClick = {
                                 if (!isMe) {
                                     if (checked) selectedUids.remove(member.userId)
                                     else selectedUids.add(member.userId)
                                 }
-                            },
-                            label = { Text(member.displayName) },
-                            leadingIcon = if (checked) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                            } else null
+                            }
                         )
                     }
                 }
             }
 
-            Button(
+            KithPrimaryButton(
+                text = "Create Private Club",
+                isLoading = isBusy,
+                enabled = !isBusy && name.trim().length >= 2,
                 onClick = {
                     onCreate(
                         name,
@@ -757,17 +806,10 @@ private fun CreateClubSheet(
                         selectedUids.toList()
                     )
                 },
-                enabled = !isBusy && name.trim().length >= 2,
-                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
                     .testTag("create_club_submit_button")
-            ) {
-                Text("Create Private Club")
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            )
         }
     }
 }

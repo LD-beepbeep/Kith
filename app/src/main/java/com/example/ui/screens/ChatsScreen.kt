@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,20 +49,17 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,8 +90,18 @@ import com.example.ui.CircleSpaceData
 import com.example.ui.UiState
 import com.example.ui.components.Base64Photo
 import com.example.ui.components.FriendAvatarBubble
-import com.example.ui.components.formatRelativeTime
+import com.example.ui.components.KithEmptyState
+import com.example.ui.components.KithErrorBanner
+import com.example.ui.components.KithLoadingState
+import com.example.ui.components.KithPillTabBar
+import com.example.ui.components.KithPrimaryButton
+import com.example.ui.components.KithSecondaryButton
+import com.example.ui.components.KithSurfaceCard
+import com.example.ui.components.KithTabOption
+import com.example.ui.components.KithTextField
+import com.example.ui.components.KithTonalPill
 import com.example.ui.components.VoiceClipPill
+import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
 
 private enum class ChatThreadFilter(val label: String) {
@@ -191,89 +200,54 @@ fun ChatsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "chats_action_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                KithSecondaryButton(
+                    text = "Direct",
+                    icon = Icons.Rounded.AddComment,
+                    enabled = otherFriends.isNotEmpty(),
                     onClick = { showNewDmPicker = true },
-                    enabled = otherFriends.isNotEmpty(),
-                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
                         .testTag("new_dm_button")
-                ) {
-                    Icon(Icons.Rounded.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Direct Message")
-                }
-                Button(
-                    onClick = { showNewGroupSheet = true },
+                )
+                KithPrimaryButton(
+                    text = "Group Chat",
+                    icon = Icons.Rounded.GroupAdd,
                     enabled = otherFriends.isNotEmpty(),
-                    shape = MaterialTheme.shapes.medium,
+                    onClick = { showNewGroupSheet = true },
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
                         .testTag("new_group_chat_button")
-                ) {
-                    Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Group Chat")
-                }
+                )
             }
         }
 
         item(key = "chat_filters") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(ChatThreadFilter.entries, key = { it.name }) { itemFilter ->
-                    FilterChip(
-                        selected = filter == itemFilter,
-                        onClick = { filter = itemFilter },
-                        label = { Text(itemFilter.label) }
-                    )
-                }
-            }
+            KithPillTabBar(
+                options = ChatThreadFilter.entries.map { KithTabOption(it, it.label) },
+                selected = filter,
+                onSelect = { filter = it }
+            )
         }
 
         if (filteredThreads.isEmpty()) {
             item(key = "empty_threads") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Forum,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(34.dp)
-                        )
-                        Text(
-                            text = "No Conversations Yet",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = if (otherFriends.isEmpty()) {
-                                "Invite friends into your circle from your Profile to open 1-on-1 DMs and group chats."
-                            } else {
-                                "Start a 1-on-1 DM, create a side group chat, or jump into a club room."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                KithEmptyState(
+                    icon = Icons.Rounded.Forum,
+                    title = "No Conversations Yet",
+                    subtitle = if (otherFriends.isEmpty()) {
+                        "Invite friends from your Profile to start direct messages and group chats."
+                    } else {
+                        "Start a direct message, group chat, or club room."
                     }
-                }
+                )
             }
         } else {
             items(filteredThreads, key = { it.id }) { thread ->
@@ -291,7 +265,10 @@ fun ChatsScreen(
     }
 
     if (showNewDmPicker) {
-        ModalBottomSheet(onDismissRequest = { showNewDmPicker = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showNewDmPicker = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -301,25 +278,20 @@ fun ChatsScreen(
             ) {
                 Text("Start Direct Message", style = MaterialTheme.typography.headlineSmall)
                 otherFriends.forEach { friend ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                showNewDmPicker = false
-                                onStartDm(friend)
-                            }
+                    KithSurfaceCard(
+                        onClick = {
+                            showNewDmPicker = false
+                            onStartDm(friend)
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentPadding = PaddingValues(12.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             FriendAvatarBubble(
                                 iconKey = friend.avatarEmoji,
                                 photoB64 = friend.avatarPhotoB64,
-                                size = 42.dp
+                                size = 44.dp
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -346,6 +318,7 @@ fun ChatsScreen(
 
         ModalBottomSheet(
             onDismissRequest = { showNewGroupSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(
@@ -353,17 +326,16 @@ fun ChatsScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text("New Group Chat", style = MaterialTheme.typography.headlineSmall)
-                OutlinedTextField(
+                KithTextField(
                     value = groupTitle,
                     onValueChange = { groupTitle = it },
-                    label = { Text("Group Name (e.g. Road Trip Crew)") },
-                    singleLine = true,
+                    label = "Group Name (e.g. Road Trip Crew)",
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Icon", style = MaterialTheme.typography.labelMedium)
+                Text("Icon", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -372,8 +344,9 @@ fun ChatsScreen(
                         val selected = selectedIconKey == opt.key
                         Surface(
                             shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                            else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                             modifier = Modifier
                                 .size(48.dp)
                                 .clickable { selectedIconKey = opt.key }
@@ -385,39 +358,35 @@ fun ChatsScreen(
                     }
                 }
 
-                Text("Friends in Group", style = MaterialTheme.typography.labelMedium)
+                Text("Friends in Group", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     otherFriends.forEach { friend ->
                         val checked = friend.userId in selectedMembers
-                        FilterChip(
+                        KithTonalPill(
+                            text = friend.displayName,
                             selected = checked,
+                            icon = if (checked) Icons.Rounded.Check else null,
                             onClick = {
                                 if (checked) selectedMembers.remove(friend.userId)
                                 else selectedMembers.add(friend.userId)
-                            },
-                            leadingIcon = if (checked) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            label = { Text(friend.displayName) }
+                            }
                         )
                     }
                 }
 
-                Button(
+                KithPrimaryButton(
+                    text = "Create Group Chat",
+                    isLoading = isBusy,
+                    enabled = !isBusy && groupTitle.trim().length >= 2,
                     onClick = {
                         onCreateGroupChat(groupTitle.trim(), selectedIconKey, selectedMembers.toList())
                         showNewGroupSheet = false
                     },
-                    enabled = !isBusy && groupTitle.trim().length >= 2,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Text("Create Group Chat")
-                }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -435,26 +404,20 @@ private fun ThreadRowCard(
     val photoB64 = peerMember?.avatarPhotoB64
     val typeLabel = when (type) {
         ChatThreadType.DM -> "Direct"
-        ChatThreadType.GROUP -> "${thread.memberUids.size} members"
+        ChatThreadType.GROUP -> "${thread.memberUids.size}"
         ChatThreadType.CLUB -> "Club"
     }
 
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+    KithSurfaceCard(
+        onClick = onClick,
+        contentPadding = PaddingValues(14.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             FriendAvatarBubble(
                 iconKey = iconKey,
                 photoB64 = photoB64,
-                size = 48.dp,
+                size = 50.dp,
                 containerColor = when (type) {
                     ChatThreadType.CLUB -> MaterialTheme.colorScheme.secondaryContainer
                     ChatThreadType.GROUP -> MaterialTheme.colorScheme.tertiaryContainer
@@ -462,7 +425,7 @@ private fun ThreadRowCard(
                 }
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -477,32 +440,32 @@ private fun ThreadRowCard(
                             text = displayTitle,
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                            color = MaterialTheme.colorScheme.surfaceContainer
                         ) {
                             Text(
                                 text = typeLabel,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = formatRelativeTime(thread.lastMessageAt ?: thread.updatedAt),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = if (thread.lastMessageText.isNotBlank()) {
                         "${thread.lastSenderName}: ${thread.lastMessageText}"
-                    } else "Start the conversation",
+                    } else "Tap to say hello",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -588,14 +551,13 @@ private fun ChatRoomView(
     ) {
         // Header
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
@@ -604,7 +566,7 @@ private fun ChatRoomView(
                 FriendAvatarBubble(
                     iconKey = peerMember?.avatarEmoji ?: thread.emoji,
                     photoB64 = peerMember?.avatarPhotoB64,
-                    size = 38.dp
+                    size = 40.dp
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -622,7 +584,10 @@ private fun ChatRoomView(
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
 
         // Messages List
         Box(
@@ -631,29 +596,37 @@ private fun ChatRoomView(
                 .fillMaxWidth()
         ) {
             when (messagesState) {
-                is UiState.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                is UiState.Error -> Text(
-                    text = messagesState.message,
-                    color = MaterialTheme.colorScheme.error,
+                is UiState.Loading -> KithLoadingState(
+                    message = "Loading conversation…",
+                    modifier = Modifier.align(Alignment.Center)
+                )
+                is UiState.Error -> Box(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(16.dp)
-                )
+                ) {
+                    KithErrorBanner(message = messagesState.message)
+                }
 
                 is UiState.Success -> {
                     val msgs = messagesState.data
                     if (msgs.isEmpty()) {
-                        Text(
-                            text = "Say hello, drop a photo, or record a voice note.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.align(Alignment.Center)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp)
+                        ) {
+                            KithEmptyState(
+                                icon = Icons.Rounded.Forum,
+                                title = "Start the conversation",
+                                subtitle = "Send a message, photo, track, or voice note."
+                            )
+                        }
                     } else {
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(14.dp),
+                            contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(msgs, key = { it.id }) { msg ->
@@ -674,7 +647,7 @@ private fun ChatRoomView(
                                             FriendAvatarBubble(
                                                 iconKey = sender?.avatarEmoji ?: msg.senderEmoji,
                                                 photoB64 = sender?.avatarPhotoB64,
-                                                size = 28.dp
+                                                size = 30.dp
                                             )
                                         }
 
@@ -684,46 +657,48 @@ private fun ChatRoomView(
                                             if (!isMine && thread.typeEnum() != ChatThreadType.DM) {
                                                 Text(
                                                     text = msg.senderName,
-                                                    style = MaterialTheme.typography.labelSmall,
+                                                    style = MaterialTheme.typography.labelMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+                                                    modifier = Modifier.padding(start = 4.dp, bottom = 3.dp)
                                                 )
                                             }
 
                                             Surface(
                                                 shape = RoundedCornerShape(
-                                                    topStart = 18.dp,
-                                                    topEnd = 18.dp,
-                                                    bottomStart = if (isMine) 18.dp else 4.dp,
-                                                    bottomEnd = if (isMine) 4.dp else 18.dp
+                                                    topStart = 20.dp,
+                                                    topEnd = 20.dp,
+                                                    bottomStart = if (isMine) 20.dp else 6.dp,
+                                                    bottomEnd = if (isMine) 6.dp else 20.dp
                                                 ),
                                                 color = if (isMine) MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.surface,
-                                                border = if (isMine) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                else MaterialTheme.colorScheme.surfaceContainerLowest,
+                                                border = if (isMine) null else BorderStroke(
+                                                    0.8.dp,
+                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                                ),
                                                 modifier = Modifier
-                                                    .widthIn(max = 296.dp)
+                                                    .widthIn(max = 300.dp)
                                                     .clickable {
                                                         selectedMessageForActions = if (showActions) null else msg
                                                     }
                                             ) {
                                                 Column(
-                                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
-                                                    // Quoted Reply Preview
                                                     if (!msg.replyToSenderName.isNullOrBlank() && !msg.replyToSnippet.isNullOrBlank()) {
                                                         Surface(
                                                             shape = MaterialTheme.shapes.small,
                                                             color = if (isMine) {
                                                                 MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f)
                                                             } else {
-                                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                                                MaterialTheme.colorScheme.surfaceContainer
                                                             }
                                                         ) {
-                                                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                                                            Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
                                                                 Text(
                                                                     text = "Replying to ${msg.replyToSenderName}",
-                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    style = MaterialTheme.typography.labelMedium,
                                                                     color = if (isMine) MaterialTheme.colorScheme.onPrimary
                                                                     else MaterialTheme.colorScheme.primary
                                                                 )
@@ -739,7 +714,6 @@ private fun ChatRoomView(
                                                         }
                                                     }
 
-                                                    // Rich Attachments
                                                     when (msg.typeEnum()) {
                                                         ChatMessageType.PHOTO -> {
                                                             msg.mediaPreviewB64?.let { b64 ->
@@ -748,7 +722,7 @@ private fun ChatRoomView(
                                                                     contentDescription = "Photo in chat",
                                                                     modifier = Modifier
                                                                         .fillMaxWidth()
-                                                                        .height(175.dp)
+                                                                        .height(180.dp)
                                                                         .clip(MaterialTheme.shapes.medium)
                                                                 )
                                                             }
@@ -857,11 +831,10 @@ private fun ChatRoomView(
                                                 }
                                             }
 
-                                            // Existing reactions pills
                                             if (reactionsMap.isNotEmpty()) {
-                                                Spacer(modifier = Modifier.height(3.dp))
+                                                Spacer(modifier = Modifier.height(4.dp))
                                                 FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
                                                     reactionsMap.forEach { (key, uids) ->
@@ -870,18 +843,18 @@ private fun ChatRoomView(
                                                         Surface(
                                                             shape = CircleShape,
                                                             color = if (reactedByMe) MaterialTheme.colorScheme.primaryContainer
-                                                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                            else MaterialTheme.colorScheme.surfaceContainer,
                                                             border = BorderStroke(
-                                                                1.dp,
-                                                                if (reactedByMe) MaterialTheme.colorScheme.primary
-                                                                else MaterialTheme.colorScheme.outlineVariant
+                                                                0.8.dp,
+                                                                if (reactedByMe) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                                                             ),
-                                                            modifier = Modifier.clickable {
-                                                                onToggleReaction(msg, key)
-                                                            }
+                                                            modifier = Modifier
+                                                                .minimumInteractiveComponentSize()
+                                                                .clickable { onToggleReaction(msg, key) }
                                                         ) {
                                                             Row(
-                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                                                 verticalAlignment = Alignment.CenterVertically,
                                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                             ) {
@@ -889,11 +862,11 @@ private fun ChatRoomView(
                                                                     imageVector = opt.icon,
                                                                     contentDescription = opt.label,
                                                                     tint = MaterialTheme.colorScheme.primary,
-                                                                    modifier = Modifier.size(13.dp)
+                                                                    modifier = Modifier.size(14.dp)
                                                                 )
                                                                 Text(
                                                                     text = "${uids.size}",
-                                                                    style = MaterialTheme.typography.labelSmall
+                                                                    style = MaterialTheme.typography.labelMedium
                                                                 )
                                                             }
                                                         }
@@ -901,13 +874,12 @@ private fun ChatRoomView(
                                                 }
                                             }
 
-                                            // Tap bubble to reveal Reply + Reactions
-                                            if (showActions) {
-                                                Spacer(modifier = Modifier.height(4.dp))
+                                            AnimatedVisibility(visible = showActions) {
                                                 Surface(
                                                     shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier.padding(top = 6.dp)
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
@@ -954,74 +926,74 @@ private fun ChatRoomView(
         }
 
         // Reply Preview Strip
-        replyingTo?.let { target ->
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        AnimatedVisibility(visible = replyingTo != null) {
+            replyingTo?.let { target ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.Reply,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Replying to ${target.senderName}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Reply,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Text(
-                            text = target.text.ifBlank { target.attachmentTitle ?: target.messageType },
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = { replyingTo = null }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel reply")
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Replying to ${target.senderName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = target.text.ifBlank { target.attachmentTitle ?: target.messageType },
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { replyingTo = null }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel reply")
+                        }
                     }
                 }
             }
         }
 
         // Expandable Attachment Tray
-        if (showAttachTray) {
+        AnimatedVisibility(visible = showAttachTray) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
+                        KithSecondaryButton(
+                            text = "Photo",
+                            icon = Icons.Rounded.PhotoCamera,
+                            enabled = !isBusy,
                             onClick = {
                                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
-                            enabled = !isBusy,
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Photo")
-                        }
-                        OutlinedButton(
+                        )
+                        KithSecondaryButton(
+                            text = "Track",
+                            icon = Icons.Rounded.Album,
                             onClick = { showTrackForm = !showTrackForm },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Album, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Track")
-                        }
+                        )
                         if (me?.locationSharing == true && !me.locationLabel.isNullOrBlank()) {
-                            OutlinedButton(
+                            KithSecondaryButton(
+                                text = "Pin",
+                                icon = Icons.Rounded.Place,
                                 onClick = {
                                     onSendMessage(
                                         me.locationNote?.takeIf { it.isNotBlank() } ?: "Around here right now",
@@ -1037,54 +1009,49 @@ private fun ChatRoomView(
                                     showAttachTray = false
                                 },
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.Place, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Pin")
-                            }
+                            )
                         }
                     }
 
-                    if (showTrackForm) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = trackTitle,
-                                onValueChange = { trackTitle = it },
-                                label = { Text("Track") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = trackArtist,
-                                onValueChange = { trackArtist = it },
-                                label = { Text("Artist") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            Button(
-                                onClick = {
-                                    if (trackTitle.isNotBlank()) {
-                                        onSendMessage(
-                                            draft.ifBlank { "Put this on" },
-                                            ChatMessageType.MUSIC,
-                                            trackTitle,
-                                            trackArtist.ifBlank { "Spotify" },
-                                            SpotifyClient.buildSpotifySearchUrl(trackTitle, trackArtist),
-                                            null,
-                                            null,
-                                            replyingTo
-                                        )
-                                        draft = ""
-                                        replyingTo = null
-                                        showTrackForm = false
-                                        showAttachTray = false
+                    AnimatedVisibility(visible = showTrackForm) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                KithTextField(
+                                    value = trackTitle,
+                                    onValueChange = { trackTitle = it },
+                                    label = "Track",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                KithTextField(
+                                    value = trackArtist,
+                                    onValueChange = { trackArtist = it },
+                                    label = "Artist",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                KithPrimaryButton(
+                                    text = "Send Track",
+                                    enabled = trackTitle.isNotBlank(),
+                                    onClick = {
+                                        if (trackTitle.isNotBlank()) {
+                                            onSendMessage(
+                                                draft.ifBlank { "Put this on" },
+                                                ChatMessageType.MUSIC,
+                                                trackTitle,
+                                                trackArtist.ifBlank { "Spotify" },
+                                                SpotifyClient.buildSpotifySearchUrl(trackTitle, trackArtist),
+                                                null,
+                                                null,
+                                                replyingTo
+                                            )
+                                            draft = ""
+                                            replyingTo = null
+                                            showTrackForm = false
+                                            showAttachTray = false
+                                        }
                                     }
-                                },
-                                enabled = trackTitle.isNotBlank()
-                            ) {
-                                Text("Send Track")
+                                )
                             }
                         }
                     }
@@ -1092,87 +1059,107 @@ private fun ChatRoomView(
             }
         }
 
-        // Clean Composer Bar
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Composer Bar
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            IconButton(onClick = { showAttachTray = !showAttachTray }) {
-                Icon(
-                    imageVector = if (showAttachTray) Icons.Rounded.Close else Icons.Rounded.Add,
-                    contentDescription = "Attach photo, track, or location",
-                    tint = if (showAttachTray) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                placeholder = {
-                    Text(if (isRecordingVoice) "Recording voice message…" else "Message…")
-                },
-                maxLines = 3,
-                shape = RoundedCornerShape(22.dp),
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("chat_message_input")
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { showAttachTray = !showAttachTray }) {
+                    Icon(
+                        imageVector = if (showAttachTray) Icons.Rounded.Close else Icons.Rounded.Add,
+                        contentDescription = "Attach photo, track, or location",
+                        tint = if (showAttachTray) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
-            Spacer(modifier = Modifier.width(4.dp))
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = {
+                        Text(if (isRecordingVoice) "Recording voice message…" else "Message…")
+                    },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("chat_message_input")
+                )
 
-            IconButton(
-                onClick = {
-                    if (isRecordingVoice) {
-                        onStopVoiceRecord { clip ->
-                            onSendMessage(
-                                "Voice message",
-                                ChatMessageType.VOICE,
-                                null,
-                                null,
-                                null,
-                                clip.base64,
-                                clip.durationMs,
-                                replyingTo
-                            )
-                            replyingTo = null
+                Spacer(modifier = Modifier.width(4.dp))
+
+                IconButton(
+                    onClick = {
+                        if (isRecordingVoice) {
+                            onStopVoiceRecord { clip ->
+                                onSendMessage(
+                                    "Voice message",
+                                    ChatMessageType.VOICE,
+                                    null,
+                                    null,
+                                    null,
+                                    clip.base64,
+                                    clip.durationMs,
+                                    replyingTo
+                                )
+                                replyingTo = null
+                            }
+                        } else {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) onStartVoiceRecord()
+                            else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
-                    } else {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) onStartVoiceRecord()
-                        else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (isRecordingVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = if (isRecordingVoice) "Stop and send voice note" else "Record voice note",
+                        tint = if (isRecordingVoice) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (draft.isNotBlank() && !isRecordingVoice) MaterialTheme.colorScheme.primary
+                    else Color.Transparent
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (draft.isNotBlank()) {
+                                onSendMessage(draft, ChatMessageType.TEXT, null, null, null, null, null, replyingTo)
+                                draft = ""
+                                replyingTo = null
+                            }
+                        },
+                        enabled = draft.isNotBlank() && !isRecordingVoice,
+                        modifier = Modifier.testTag("chat_send_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Send message",
+                            tint = if (draft.isNotBlank() && !isRecordingVoice) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        )
                     }
                 }
-            ) {
-                Icon(
-                    imageVector = if (isRecordingVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = if (isRecordingVoice) "Stop and send voice note" else "Record voice note",
-                    tint = if (isRecordingVoice) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            IconButton(
-                onClick = {
-                    if (draft.isNotBlank()) {
-                        onSendMessage(draft, ChatMessageType.TEXT, null, null, null, null, null, replyingTo)
-                        draft = ""
-                        replyingTo = null
-                    }
-                },
-                enabled = draft.isNotBlank() && !isRecordingVoice,
-                modifier = Modifier.testTag("chat_send_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                    contentDescription = "Send message",
-                    tint = if (draft.isNotBlank()) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                )
             }
         }
     }
@@ -1180,20 +1167,20 @@ private fun ChatRoomView(
 
 @Composable
 private fun ChatAttachmentCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     subtitle: String?,
     onClick: (() -> Unit)? = null
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
         Row(
-            modifier = Modifier.padding(9.dp),
+            modifier = Modifier.padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1215,7 +1202,7 @@ private fun ChatAttachmentCard(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )

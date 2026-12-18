@@ -7,6 +7,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,7 +35,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -46,9 +51,7 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.Place
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,11 +59,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -100,8 +99,17 @@ import com.example.data.model.RsvpStatus
 import com.example.ui.CircleSpaceData
 import com.example.ui.UiState
 import com.example.ui.components.FriendAvatarBubble
+import com.example.ui.components.KithEmptyState
+import com.example.ui.components.KithPillTabBar
+import com.example.ui.components.KithPrimaryButton
+import com.example.ui.components.KithSecondaryButton
+import com.example.ui.components.KithSurfaceCard
+import com.example.ui.components.KithTabOption
+import com.example.ui.components.KithTextField
+import com.example.ui.components.KithTonalPill
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.theme.KithIcons
+import com.example.ui.theme.LocalKithReducedMotion
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -165,6 +173,7 @@ fun PlansScreen(
     onDeleteCountdown: (CircleCountdown) -> Unit
 ) {
     val context = LocalContext.current
+    val reducedMotion = LocalKithReducedMotion.current
     var section by remember(initialSection) { mutableStateOf(initialSection) }
 
     var monthOffset by remember { mutableIntStateOf(0) }
@@ -204,29 +213,26 @@ fun PlansScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                PlansSection.entries.forEachIndexed { idx, item ->
-                    SegmentedButton(
-                        selected = section == item,
-                        onClick = { section = item },
-                        shape = SegmentedButtonDefaults.itemShape(idx, PlansSection.entries.size)
-                    ) {
-                        Text(
-                            text = item.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                }
-            }
+            KithPillTabBar(
+                options = PlansSection.entries.map { KithTabOption(it, it.label) },
+                selected = section,
+                onSelect = { section = it },
+                scrollable = true,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when (section) {
+            AnimatedContent(
+                targetState = section,
+                transitionSpec = {
+                    val dur = if (reducedMotion) 0 else 160
+                    fadeIn(tween(dur)) togetherWith fadeOut(tween(dur))
+                },
+                label = "plans_section_transition",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) { activeSection ->
+                when (activeSection) {
                     PlansSection.CALENDAR -> {
                         CalendarSectionContent(
                             space = space,
@@ -524,16 +530,11 @@ private fun CalendarSectionContent(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "calendar_card") {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            KithSurfaceCard(
+                contentPadding = PaddingValues(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -552,7 +553,7 @@ private fun CalendarSectionContent(
                         listOf("S", "M", "T", "W", "T", "F", "S").forEach { d ->
                             Text(
                                 text = d,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.weight(1f)
@@ -564,7 +565,7 @@ private fun CalendarSectionContent(
                     val daysInMonth = displayCal.getActualMaximum(Calendar.DAY_OF_MONTH)
                     val rows = (firstDow + daysInMonth + 6) / 7
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         for (r in 0 until rows) {
                             Row(modifier = Modifier.fillMaxWidth()) {
                                 for (c in 0 until 7) {
@@ -584,11 +585,11 @@ private fun CalendarSectionContent(
                                                 shape = CircleShape,
                                                 color = when {
                                                     isSelected -> MaterialTheme.colorScheme.primary
-                                                    hasConfirmed -> MaterialTheme.colorScheme.primaryContainer
-                                                    hasProposed -> MaterialTheme.colorScheme.tertiaryContainer
-                                                    else -> MaterialTheme.colorScheme.surface
+                                                    hasConfirmed -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                                    hasProposed -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+                                                    else -> Color.Transparent
                                                 },
-                                                modifier = Modifier.size(36.dp)
+                                                modifier = Modifier.size(38.dp)
                                             ) {
                                                 Column(
                                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -630,12 +631,12 @@ private fun CalendarSectionContent(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Confirmed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Confirmed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.size(8.dp).background(MaterialTheme.colorScheme.tertiary, CircleShape))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Voting Open", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Voting Open", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -649,10 +650,10 @@ private fun CalendarSectionContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PlansFilter.entries.forEach { filter ->
-                    FilterChip(
+                    KithTonalPill(
+                        text = filter.label,
                         selected = activeFilter == filter,
-                        onClick = { onSelectFilter(filter) },
-                        label = { Text(filter.label) }
+                        onClick = { onSelectFilter(filter) }
                     )
                 }
             }
@@ -660,30 +661,13 @@ private fun CalendarSectionContent(
 
         if (visibleEvents.isEmpty()) {
             item(key = "empty_events") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
-                        Text("Nothing on the Calendar Yet", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Propose an activity with multiple date options for friends to vote on, sync locations, and coordinate bring-lists.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        Button(onClick = onOpenCreateEvent) {
-                            Text("Propose an Activity")
-                        }
-                    }
-                }
+                KithEmptyState(
+                    icon = Icons.Rounded.CalendarMonth,
+                    title = "Nothing on the Calendar",
+                    subtitle = "Propose an activity with date options for friends to vote on.",
+                    actionLabel = "Propose Activity",
+                    onAction = onOpenCreateEvent
+                )
             }
         } else {
             items(visibleEvents, key = { it.id }) { event ->
@@ -721,6 +705,7 @@ private fun EventCard(
     onOpenChecklist: () -> Unit
 ) {
     val context = LocalContext.current
+    val reducedMotion = LocalKithReducedMotion.current
     val cat = event.categoryEnum()
     val status = event.statusEnum()
     val isCreator = event.creatorId == currentUserId
@@ -731,24 +716,18 @@ private fun EventCard(
         else -> null
     }
 
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 1.dp,
+    KithSurfaceCard(
+        contentPadding = PaddingValues(18.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -769,11 +748,11 @@ private fun EventCard(
                     }
                     Surface(
                         shape = CircleShape,
-                        color = if (status == EventStatus.PROPOSED) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.secondaryContainer
+                        color = if (status == EventStatus.PROPOSED) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                        else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -786,7 +765,7 @@ private fun EventCard(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = status.label,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = if (status == EventStatus.PROPOSED) MaterialTheme.colorScheme.onPrimaryContainer
                                 else MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -818,41 +797,42 @@ private fun EventCard(
                 val maxVotes = event.proposedDateEpochs.maxOfOrNull { event.votesForDate(it).size }?.coerceAtLeast(1) ?: 1
                 val leadingEpoch = event.leadingProposedDateEpochMs() ?: event.eventDateEpochMs
 
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                KithSurfaceCard(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentPadding = PaddingValues(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("VOTE ON BEST DATE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("Tap dates you can make", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text("Vote on best date", style = MaterialTheme.typography.labelLarge)
+                            Text("Tap to vote", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
 
                         event.proposedDateEpochs.forEach { optionEpoch ->
                             val voters = event.votesForDate(optionEpoch)
                             val votedByMe = event.hasVotedForDate(optionEpoch, currentUserId)
-                            val fraction = (voters.size.toFloat() / maxVotes.toFloat()).coerceIn(0f, 1f)
+                            val rawFraction = (voters.size.toFloat() / maxVotes.toFloat()).coerceIn(0f, 1f)
+                            val fraction by animateFloatAsState(
+                                targetValue = rawFraction,
+                                animationSpec = tween(if (reducedMotion) 0 else 280),
+                                label = "date_vote_progress"
+                            )
 
                             Surface(
+                                onClick = { onToggleDateVote(optionEpoch) },
                                 shape = MaterialTheme.shapes.medium,
-                                color = if (votedByMe) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                else MaterialTheme.colorScheme.surface,
+                                color = if (votedByMe) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                else MaterialTheme.colorScheme.surfaceContainerLowest,
                                 border = BorderStroke(
-                                    1.dp,
-                                    if (votedByMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    0.8.dp,
+                                    if (votedByMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onToggleDateVote(optionEpoch) }
                                     .testTag("date_vote_option_${optionEpoch}")
                             ) {
                                 Column(
@@ -872,8 +852,8 @@ private fun EventCard(
                                             Text(text = formatEventDateTime(optionEpoch), style = MaterialTheme.typography.labelLarge)
                                         }
                                         Text(
-                                            text = "${voters.size} ${if (voters.size == 1) "vote" else "votes"}",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            text = "${voters.size}",
+                                            style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
@@ -889,20 +869,20 @@ private fun EventCard(
                         }
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onSuggestDate, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Suggest Date")
-                            }
+                            KithSecondaryButton(
+                                text = "Suggest Date",
+                                icon = Icons.Rounded.Add,
+                                onClick = onSuggestDate,
+                                modifier = Modifier.weight(1f)
+                            )
                             if (isCreator) {
-                                Button(
+                                KithPrimaryButton(
+                                    text = "Lock Top Date",
                                     onClick = { onConfirmDate(leadingEpoch) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("lock_winning_date_button")
-                                ) {
-                                    Text("Lock Top Date")
-                                }
+                                )
                             }
                         }
                     }
@@ -910,13 +890,10 @@ private fun EventCard(
             }
 
             Surface(
+                onClick = { LocationHelper.openInMapsApp(context, event.latitude, event.longitude, event.locationName) },
                 shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        LocationHelper.openInMapsApp(context, event.latitude, event.longitude, event.locationName)
-                    }
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -925,7 +902,7 @@ private fun EventCard(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Place, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
                                 text = event.locationName,
@@ -935,16 +912,16 @@ private fun EventCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (event.latitude != null && event.longitude != null) "Coordinates synced • Tap for directions"
+                                text = if (event.latitude != null && event.longitude != null) "Tap for directions"
                                 else "Tap to search in Maps",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     if (isCreator && event.latitude == null) {
                         TextButton(onClick = onSyncEventGps) {
-                            Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Pin GPS")
                         }
@@ -957,49 +934,47 @@ private fun EventCard(
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
+                KithTonalPill(
+                    text = "Going (${event.goingUids.size})",
                     selected = myStatus == RsvpStatus.GOING,
-                    onClick = { onRsvp(RsvpStatus.GOING) },
-                    label = { Text("Going (${event.goingUids.size})") },
-                    leadingIcon = if (myStatus == RsvpStatus.GOING) {
-                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    } else null
+                    icon = if (myStatus == RsvpStatus.GOING) Icons.Rounded.Check else null,
+                    onClick = { onRsvp(RsvpStatus.GOING) }
                 )
-                FilterChip(
+                KithTonalPill(
+                    text = "Maybe (${event.maybeUids.size})",
                     selected = myStatus == RsvpStatus.MAYBE,
-                    onClick = { onRsvp(RsvpStatus.MAYBE) },
-                    label = { Text("Maybe (${event.maybeUids.size})") }
+                    onClick = { onRsvp(RsvpStatus.MAYBE) }
                 )
-                FilterChip(
+                KithTonalPill(
+                    text = "Can't",
                     selected = myStatus == RsvpStatus.DECLINED,
-                    onClick = { onRsvp(RsvpStatus.DECLINED) },
-                    label = { Text("Can't") }
+                    onClick = { onRsvp(RsvpStatus.DECLINED) }
                 )
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = onOpenChecklist) {
-                    Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Bring List (${event.checklistItems.size})")
-                }
-                OutlinedButton(onClick = onSyncMyPinHere) {
-                    Icon(Icons.Rounded.PinDrop, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Sync My Pin")
-                }
-                OutlinedButton(onClick = onOpenOnCircleMap) {
-                    Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Map")
-                }
-                OutlinedButton(onClick = onShareToChat) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share")
-                }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                KithTonalPill(
+                    text = "Bring List (${event.checklistItems.size})",
+                    icon = Icons.Rounded.Checklist,
+                    onClick = onOpenChecklist
+                )
+                KithTonalPill(
+                    text = "Sync Pin",
+                    icon = Icons.Rounded.PinDrop,
+                    onClick = onSyncMyPinHere
+                )
+                KithTonalPill(
+                    text = "Map",
+                    icon = Icons.Rounded.Map,
+                    onClick = onOpenOnCircleMap
+                )
+                KithTonalPill(
+                    text = "Share",
+                    icon = Icons.AutoMirrored.Rounded.Send,
+                    onClick = onShareToChat
+                )
             }
         }
     }
@@ -1075,104 +1050,88 @@ private fun CreateEventSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("Propose an Activity", style = MaterialTheme.typography.headlineSmall)
 
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = isPollMode,
-                    onClick = { isPollMode = true },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2)
-                ) { Text("Vote on Dates") }
-                SegmentedButton(
-                    selected = !isPollMode,
-                    onClick = { isPollMode = false },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2)
-                ) { Text("Set Exact Date") }
-            }
+            KithPillTabBar(
+                options = listOf(
+                    KithTabOption(true, "Vote on Dates"),
+                    KithTabOption(false, "Exact Date")
+                ),
+                selected = isPollMode,
+                onSelect = { isPollMode = it }
+            )
 
-            OutlinedTextField(
+            KithTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Activity Title") },
-                singleLine = true,
+                label = "Activity Title",
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("event_title_input")
             )
 
-            OutlinedTextField(
+            KithTextField(
                 value = locationName,
                 onValueChange = {
                     locationName = it
                     syncedLat = null
                     syncedLng = null
                 },
-                label = { Text("Spot / Neighborhood") },
+                label = "Spot or neighborhood",
                 trailingIcon = {
                     IconButton(onClick = onRequestGpsLocation, enabled = !isBusy) {
                         Icon(Icons.Rounded.MyLocation, contentDescription = "Sync GPS location")
                     }
                 },
-                singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("event_location_input")
             )
 
             if (friendSpots.isNotEmpty()) {
-                Text("Or pick a friend's live pin:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Or pick a friend's pin:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(friendSpots, key = { it.userId }) { friend ->
-                        FilterChip(
+                        KithTonalPill(
+                            text = friend.locationLabel.orEmpty(),
                             selected = locationName == friend.locationLabel,
+                            icon = KithIcons.resolveIcon(friend.avatarEmoji),
                             onClick = {
                                 locationName = friend.locationLabel.orEmpty()
                                 syncedLat = friend.latitude
                                 syncedLng = friend.longitude
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = KithIcons.resolveIcon(friend.avatarEmoji),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text(friend.locationLabel.orEmpty()) }
+                            }
                         )
                     }
                 }
             }
 
-            Text("Category", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Category", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EventCategory.entries.forEach { cat ->
-                    FilterChip(
+                    KithTonalPill(
+                        text = cat.label,
                         selected = selectedCategory == cat,
-                        onClick = { selectedCategory = cat },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = KithIcons.resolveIcon(cat.iconKey),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text(cat.label) }
+                        icon = KithIcons.resolveIcon(cat.iconKey),
+                        onClick = { selectedCategory = cat }
                     )
                 }
             }
 
             if (isPollMode) {
                 Text("Candidate Dates (${pollDates.size}/6)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     pollDates.forEach { epoch ->
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
                             Row(
@@ -1196,7 +1155,9 @@ private fun CreateEventSheet(
                     }
                 }
                 if (pollDates.size < 6) {
-                    OutlinedButton(
+                    KithSecondaryButton(
+                        text = "Add Candidate Date & Time",
+                        icon = Icons.Rounded.Add,
                         onClick = {
                             pickDateTime(context, pollDates.lastOrNull() ?: initialOpt1) { picked ->
                                 if (picked !in pollDates) {
@@ -1205,11 +1166,7 @@ private fun CreateEventSheet(
                                 }
                             }
                         }
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Add Candidate Date & Time")
-                    }
+                    )
                 }
             } else {
                 Row(
@@ -1218,48 +1175,56 @@ private fun CreateEventSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("When", style = MaterialTheme.typography.labelMedium)
+                        Text("When", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(formatEventDateTime(fixedDateEpochMs), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    OutlinedButton(onClick = { pickDateTime(context, fixedDateEpochMs) { fixedDateEpochMs = it } }) {
-                        Text("Pick Date & Time")
-                    }
+                    KithSecondaryButton(
+                        text = "Pick Date & Time",
+                        onClick = { pickDateTime(context, fixedDateEpochMs) { fixedDateEpochMs = it } }
+                    )
                 }
             }
 
-            OutlinedTextField(
+            KithTextField(
                 value = description,
                 onValueChange = { description = it },
-                label = { Text("Details or vibe note (optional)") },
+                label = "Details or note (optional)",
+                singleLine = false,
                 maxLines = 3,
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(
+            KithTextField(
                 value = checklistRaw,
                 onValueChange = { checklistRaw = it },
-                label = { Text("Bring List items (comma-separated)") },
+                label = "Bring List items (comma-separated)",
+                singleLine = false,
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
 
             if (clubs.isNotEmpty()) {
-                Text("For Club (optional)", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = selectedClub == null, onClick = { selectedClub = null }, label = { Text("All Friends") })
+                Text("For Club (optional)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KithTonalPill(
+                        text = "All Friends",
+                        selected = selectedClub == null,
+                        onClick = { selectedClub = null }
+                    )
                     clubs.forEach { club ->
-                        FilterChip(
+                        KithTonalPill(
+                            text = club.name,
                             selected = selectedClub?.id == club.id,
-                            onClick = { selectedClub = club },
-                            leadingIcon = {
-                                Icon(KithIcons.resolveIcon(club.emoji), contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text(club.name) }
+                            icon = KithIcons.resolveIcon(club.emoji),
+                            onClick = { selectedClub = club }
                         )
                     }
                 }
             }
 
-            Button(
+            KithPrimaryButton(
+                text = if (isPollMode) "Launch Date Poll" else "Add to Shared Calendar",
+                isLoading = isBusy,
+                enabled = !isBusy && title.trim().length >= 2 && locationName.trim().isNotEmpty(),
                 onClick = {
                     val items = checklistRaw.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(30)
                     val status = if (isPollMode) EventStatus.PROPOSED else EventStatus.CONFIRMED
@@ -1267,16 +1232,10 @@ private fun CreateEventSheet(
                     val primaryDate = if (isPollMode) (pollDates.firstOrNull() ?: initialOpt1) else fixedDateEpochMs
                     onCreate(selectedClub, title, description, selectedCategory, status, primaryDate, proposedList, locationName, syncedLat, syncedLng, items)
                 },
-                enabled = !isBusy && title.trim().length >= 2 && locationName.trim().isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
                     .testTag("create_event_submit_button")
-            ) {
-                Text(if (isPollMode) "Launch Date Poll" else "Add to Shared Calendar")
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            )
         }
     }
 }
@@ -1289,7 +1248,10 @@ private fun ShareToChatSheet(
     onSelectThread: (ChatThread) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1306,17 +1268,13 @@ private fun ShareToChatSheet(
                 )
             } else {
                 threads.forEach { thread ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectThread(thread) }
+                    KithSurfaceCard(
+                        onClick = { onSelectThread(thread) },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentPadding = PaddingValues(12.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             FriendAvatarBubble(iconKey = thread.emoji, size = 38.dp)
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -1346,16 +1304,20 @@ private fun ChecklistSheet(
 ) {
     var newItemText by remember { mutableStateOf("") }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Bring List • ${event.title}", style = MaterialTheme.typography.headlineSmall)
             Text(
-                text = "Tap an item to claim it with your name, or add something needed.",
+                text = "Tap an item to claim it with your name.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1365,27 +1327,26 @@ private fun ChecklistSheet(
             } else {
                 event.checklistItems.forEachIndexed { idx, item ->
                     val claimedByMe = item.endsWith("• $myName")
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = if (item.contains("•")) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val updated = event.checklistItems.toMutableList()
-                                val baseName = item.substringBefore("•").trim()
-                                updated[idx] = if (claimedByMe) baseName else "$baseName • $myName"
-                                onUpdateChecklist(updated)
-                            }
+                    KithSurfaceCard(
+                        onClick = {
+                            val updated = event.checklistItems.toMutableList()
+                            val baseName = item.substringBefore("•").trim()
+                            updated[idx] = if (claimedByMe) baseName else "$baseName • $myName"
+                            onUpdateChecklist(updated)
+                        },
+                        containerColor = if (item.contains("•")) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(item, style = MaterialTheme.typography.bodyMedium)
+                            Text(item, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Text(
-                                text = if (claimedByMe) "Claimed" else if (item.contains("•")) "Taken" else "Tap to claim",
+                                text = if (claimedByMe) "Claimed" else if (item.contains("•")) "Taken" else "Claim",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -1395,28 +1356,26 @@ private fun ChecklistSheet(
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
+                KithTextField(
                     value = newItemText,
                     onValueChange = { newItemText = it },
-                    placeholder = { Text("Add item (e.g. Film camera)") },
-                    singleLine = true,
+                    label = "Add item (e.g. Film camera)",
                     modifier = Modifier.weight(1f)
                 )
-                Button(
+                KithPrimaryButton(
+                    text = "Add",
+                    enabled = newItemText.isNotBlank(),
                     onClick = {
                         if (newItemText.isNotBlank()) {
                             onUpdateChecklist(event.checklistItems + newItemText.trim())
                             newItemText = ""
                         }
-                    },
-                    enabled = newItemText.isNotBlank()
-                ) { Text("Add") }
+                    }
+                )
             }
         }
     }

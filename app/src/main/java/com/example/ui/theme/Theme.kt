@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -8,12 +9,33 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.data.AppearanceMode
 import com.example.data.CornerStyle
 import com.example.data.KithThemePreset
 import com.example.data.KithUserSettings
+
+val LocalKithReducedMotion = staticCompositionLocalOf { false }
+
+@Composable
+fun rememberIsReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            val scale = Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            )
+            scale == 0f
+        }.getOrDefault(false)
+    }
+}
 
 private fun buildLightColorScheme(preset: KithThemePreset): ColorScheme = when (preset) {
     KithThemePreset.TERRACOTTA -> lightColorScheme(
@@ -100,7 +122,7 @@ private fun buildLightColorScheme(preset: KithThemePreset): ColorScheme = when (
         surfaceContainer = SlateSurface,
         surfaceContainerHigh = SlateHigh,
         outline = SlateOutline,
-        outlineVariant = SlateSurface,
+        outlineVariant = SlateHigh,
         error = CrimsonBerry,
         onError = Color.White,
         errorContainer = SoftRose,
@@ -130,7 +152,7 @@ private fun buildLightColorScheme(preset: KithThemePreset): ColorScheme = when (
         surfaceContainer = SlateSurface,
         surfaceContainerHigh = SlateHigh,
         outline = SlateOutline,
-        outlineVariant = SlateSurface,
+        outlineVariant = SlateHigh,
         error = CrimsonBerry,
         onError = Color.White,
         errorContainer = SoftRose,
@@ -309,9 +331,9 @@ fun buildKithShapes(cornerStyle: CornerStyle): Shapes = when (cornerStyle) {
     CornerStyle.CRISP -> Shapes(
         extraSmall = RoundedCornerShape(4.dp),
         small = RoundedCornerShape(6.dp),
-        medium = RoundedCornerShape(8.dp),
-        large = RoundedCornerShape(12.dp),
-        extraLarge = RoundedCornerShape(16.dp)
+        medium = RoundedCornerShape(10.dp),
+        large = RoundedCornerShape(14.dp),
+        extraLarge = RoundedCornerShape(18.dp)
     )
 }
 
@@ -333,10 +355,14 @@ fun KithTheme(
         buildLightColorScheme(settings.themePreset)
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = KithTypography,
-        shapes = buildKithShapes(settings.cornerStyle),
-        content = content
-    )
+    val reducedMotion = rememberIsReducedMotion()
+
+    CompositionLocalProvider(LocalKithReducedMotion provides reducedMotion) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = KithTypography,
+            shapes = buildKithShapes(settings.cornerStyle),
+            content = content
+        )
+    }
 }

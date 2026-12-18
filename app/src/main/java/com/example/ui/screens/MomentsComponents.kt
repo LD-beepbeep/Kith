@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +20,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -37,20 +40,14 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,8 +58,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -76,6 +76,12 @@ import com.example.data.model.MomentItem
 import com.example.data.model.MomentMediaType
 import com.example.ui.components.Base64Photo
 import com.example.ui.components.FriendAvatarBubble
+import com.example.ui.components.KithPillTabBar
+import com.example.ui.components.KithPrimaryButton
+import com.example.ui.components.KithSecondaryButton
+import com.example.ui.components.KithTabOption
+import com.example.ui.components.KithTextField
+import com.example.ui.components.KithTonalPill
 import com.example.ui.components.SpotifyTrackCard
 import com.example.ui.components.VoiceClipPill
 import com.example.ui.components.formatDurationMs
@@ -97,35 +103,44 @@ fun MomentsStrip(
 
     LazyRow(
         contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "add_moment") {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(72.dp)
+                    .width(68.dp)
                     .clickable(onClick = onAddMoment)
                     .testTag("add_moment_button")
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.size(58.dp)
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                    modifier = Modifier.size(62.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Share a moment",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                            modifier = Modifier.size(50.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Share a moment",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Your Moment",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Share",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -138,27 +153,28 @@ fun MomentsStrip(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(72.dp)
+                    .width(68.dp)
                     .clickable { onOpenMoment(moment) }
             ) {
                 FriendAvatarBubble(
                     iconKey = author?.avatarEmoji ?: moment.authorEmoji,
                     photoB64 = author?.avatarPhotoB64,
-                    size = 58.dp,
+                    size = 62.dp,
                     highlightRing = unviewed,
                     containerColor = if (unviewed) {
                         MaterialTheme.colorScheme.tertiaryContainer
                     } else {
-                        MaterialTheme.colorScheme.surfaceVariant
+                        MaterialTheme.colorScheme.surfaceContainer
                     }
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (moment.authorId == currentUserId) "You" else moment.authorName,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = if (unviewed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -180,14 +196,25 @@ fun MomentViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxSize()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF131513),
+                            Color(0xFF191C19),
+                            Color(0xFF101210)
+                        )
+                    )
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 32.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 // Header
@@ -196,14 +223,24 @@ fun MomentViewerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         FriendAvatarBubble(
                             iconKey = author?.avatarEmoji ?: moment.authorEmoji,
                             photoB64 = author?.avatarPhotoB64,
-                            size = 44.dp
+                            size = 42.dp
                         )
                         Column {
-                            Text(moment.authorName, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = moment.authorName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -211,21 +248,38 @@ fun MomentViewerDialog(
                                 Text(
                                     text = formatRelativeTime(moment.createdAt),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = Color.White.copy(alpha = 0.72f)
                                 )
                                 if (!moment.locationLabel.isNullOrBlank()) {
-                                    Icon(Icons.Rounded.Place, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Icon(
+                                        Icons.Rounded.Place,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(13.dp)
+                                    )
                                     Text(
                                         text = moment.locationLabel,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.secondary
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close moment")
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Close moment",
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
 
@@ -244,10 +298,10 @@ fun MomentViewerDialog(
                             contentDescription = moment.caption,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(340.dp)
+                                .height(380.dp)
                                 .clip(MaterialTheme.shapes.extraLarge)
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
                     }
 
                     if (!moment.audioB64.isNullOrBlank()) {
@@ -274,35 +328,38 @@ fun MomentViewerDialog(
                     if (moment.caption.isNotBlank()) {
                         Surface(
                             shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = Color.White.copy(alpha = 0.1f),
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = moment.caption,
                                 style = MaterialTheme.typography.headlineSmall,
-                                modifier = Modifier.padding(18.dp)
+                                color = Color.White,
+                                modifier = Modifier.padding(20.dp)
                             )
                         }
                     }
                 }
 
                 // Reactions & Views Footer
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         KithIcons.reactionOptions.forEach { reaction ->
                             val entry = "${reaction.key}|$currentUserId"
                             val reacted = entry in moment.reactionEntries
                             val count = moment.reactionEntries.count { it.startsWith("${reaction.key}|") }
-                            FilterChip(
+                            KithTonalPill(
+                                text = if (count > 0) "${reaction.label} $count" else reaction.label,
                                 selected = reacted,
-                                onClick = { onToggleReaction(reaction.key) },
-                                leadingIcon = {
-                                    Icon(reaction.icon, contentDescription = reaction.label, modifier = Modifier.size(16.dp))
-                                },
-                                label = { Text(if (count > 0) "${reaction.label} $count" else reaction.label) }
+                                icon = reaction.icon,
+                                containerColor = if (reacted) MaterialTheme.colorScheme.primary
+                                else Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White,
+                                onClick = { onToggleReaction(reaction.key) }
                             )
                         }
                     }
@@ -314,12 +371,12 @@ fun MomentViewerDialog(
                             Icons.Rounded.Visibility,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = Color.White.copy(alpha = 0.72f)
                         )
                         Text(
                             text = "Seen by ${moment.viewedByUids.size} friend${if (moment.viewedByUids.size == 1) "" else "s"}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = Color.White.copy(alpha = 0.72f)
                         )
                     }
                 }
@@ -383,6 +440,7 @@ fun CreateMomentSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -391,55 +449,59 @@ fun CreateMomentSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Share a 24h Moment", style = MaterialTheme.typography.headlineSmall)
-
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val options = listOf(
-                    MomentMediaType.PHOTO to Icons.Rounded.PhotoCamera,
-                    MomentMediaType.VOICE to Icons.Rounded.Mic,
-                    MomentMediaType.MUSIC to Icons.Rounded.Album,
-                    MomentMediaType.NOTE to Icons.Rounded.EditNote
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Share a Moment", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    text = "Visible to your circle for 24 hours",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                options.forEachIndexed { idx, (mType, icon) ->
-                    SegmentedButton(
-                        selected = type == mType,
-                        onClick = { type = mType },
-                        shape = SegmentedButtonDefaults.itemShape(idx, options.size),
-                        icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    ) {
-                        Text(mType.label)
-                    }
-                }
             }
+
+            KithPillTabBar(
+                options = listOf(
+                    KithTabOption(MomentMediaType.PHOTO, "Photo", Icons.Rounded.PhotoCamera),
+                    KithTabOption(MomentMediaType.VOICE, "Voice", Icons.Rounded.Mic),
+                    KithTabOption(MomentMediaType.MUSIC, "Music", Icons.Rounded.Album),
+                    KithTabOption(MomentMediaType.NOTE, "Note", Icons.Rounded.EditNote)
+                ),
+                selected = type,
+                onSelect = { type = it },
+                scrollable = true
+            )
 
             when (type) {
                 MomentMediaType.PHOTO -> {
-                    OutlinedButton(
+                    KithSecondaryButton(
+                        text = if (compressedMedia != null) "Change Photo" else "Choose Photo",
+                        icon = Icons.Rounded.PhotoCamera,
                         onClick = {
                             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (compressedMedia != null) "Change Photo" else "Choose Photo")
-                    }
+                    )
                     compressedMedia?.previewBase64?.let { b64 ->
                         Base64Photo(
                             base64 = b64,
                             contentDescription = "Moment preview",
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(180.dp)
-                                .clip(MaterialTheme.shapes.medium)
+                                .height(200.dp)
+                                .clip(MaterialTheme.shapes.large)
                         )
                     }
                 }
 
                 MomentMediaType.VOICE -> {
-                    Button(
+                    KithPrimaryButton(
+                        text = when {
+                            isRecordingVoice -> "Tap to Stop Recording"
+                            recordedClip != null -> "Re-record (${formatDurationMs(recordedClip!!.durationMs)})"
+                            else -> "Record Voice Moment"
+                        },
+                        icon = if (isRecordingVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
                         onClick = {
                             if (isRecordingVoice) {
                                 onStopVoiceRecord { recordedClip = it }
@@ -452,21 +514,7 @@ fun CreateMomentSheet(
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            if (isRecordingVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            when {
-                                isRecordingVoice -> "Tap to Stop Recording"
-                                recordedClip != null -> "Re-record (${formatDurationMs(recordedClip!!.durationMs)})"
-                                else -> "Record Quick Voice Moment"
-                            }
-                        )
-                    }
+                    )
                 }
 
                 MomentMediaType.MUSIC -> {
@@ -474,30 +522,28 @@ fun CreateMomentSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
+                        KithTextField(
                             value = spotifyUrl,
                             onValueChange = { spotifyUrl = it },
-                            label = { Text("Spotify Link") },
-                            singleLine = true,
+                            label = "Spotify Link",
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedButton(
-                            onClick = { onResolveSpotify(spotifyUrl) },
-                            enabled = spotifyUrl.isNotBlank() && !isResolvingSpotify
-                        ) { Text(if (isResolvingSpotify) "…" else "Fetch") }
+                        KithSecondaryButton(
+                            text = if (isResolvingSpotify) "…" else "Fetch",
+                            enabled = spotifyUrl.isNotBlank() && !isResolvingSpotify,
+                            onClick = { onResolveSpotify(spotifyUrl) }
+                        )
                     }
-                    OutlinedTextField(
+                    KithTextField(
                         value = trackTitle,
                         onValueChange = { trackTitle = it },
-                        label = { Text("Track Title") },
-                        singleLine = true,
+                        label = "Track Title",
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    KithTextField(
                         value = trackArtist,
                         onValueChange = { trackArtist = it },
-                        label = { Text("Artist") },
-                        singleLine = true,
+                        label = "Artist",
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -505,18 +551,19 @@ fun CreateMomentSheet(
                 MomentMediaType.NOTE -> Unit
             }
 
-            OutlinedTextField(
+            KithTextField(
                 value = caption,
                 onValueChange = { caption = it },
-                label = { Text("Caption or quick thought") },
+                label = "Caption or quick thought",
+                singleLine = false,
                 maxLines = 3,
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(
+            KithTextField(
                 value = locationLabel,
                 onValueChange = { locationLabel = it },
-                label = { Text("Location (optional)") },
-                singleLine = true,
+                label = "Location (optional)",
+                leadingIcon = Icons.Rounded.Place,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -527,7 +574,10 @@ fun CreateMomentSheet(
                 MomentMediaType.NOTE -> caption.isNotBlank()
             }
 
-            Button(
+            KithPrimaryButton(
+                text = "Share Moment",
+                isLoading = isBusy,
+                enabled = ready && !isBusy,
                 onClick = {
                     onPublishMoment(
                         type,
@@ -542,13 +592,8 @@ fun CreateMomentSheet(
                     )
                     onDismiss()
                 },
-                enabled = ready && !isBusy,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                Text("Share Moment")
-            }
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

@@ -5,6 +5,8 @@ import android.net.Uri
 import android.util.Base64
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -35,13 +39,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +63,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.SpotifyClient
 import com.example.ui.theme.KithIcons
+import com.example.ui.theme.LocalKithReducedMotion
 import com.google.firebase.Timestamp
 import java.io.File
 import java.text.SimpleDateFormat
@@ -66,6 +77,7 @@ fun Base64Photo(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
+    val reducedMotion = LocalKithReducedMotion.current
     val imageBitmap: ImageBitmap? = remember(base64) {
         runCatching {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
@@ -74,21 +86,29 @@ fun Base64Photo(
     }
 
     if (imageBitmap != null) {
+        var visible by remember(base64) { mutableStateOf(reducedMotion) }
+        LaunchedEffect(base64) { visible = true }
+        val alpha by animateFloatAsState(
+            targetValue = if (visible) 1f else 0f,
+            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220),
+            label = "photo_fade"
+        )
         Image(
             bitmap = imageBitmap,
             contentDescription = contentDescription,
-            modifier = modifier,
+            modifier = modifier.graphicsLayer { this.alpha = alpha },
             contentScale = contentScale
         )
     } else {
         Box(
-            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+            modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "Preview unavailable",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Icon(
+                imageVector = Icons.Rounded.BrokenImage,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.size(24.dp)
             )
         }
     }
@@ -103,32 +123,49 @@ fun FriendAvatarBubble(
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentTint: Color = MaterialTheme.colorScheme.onPrimaryContainer
 ) {
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-        border = if (highlightRing) {
-            BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        },
-        modifier = Modifier.size(size)
-    ) {
-        if (!photoB64.isNullOrBlank()) {
-            Base64Photo(
-                base64 = photoB64,
-                contentDescription = "Profile photo",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-            )
-        } else {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = KithIcons.resolveIcon(iconKey),
-                    contentDescription = null,
-                    tint = contentTint,
-                    modifier = Modifier.size(size * 0.52f)
+    val ringBrush = Brush.linearGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.tertiary
+        )
+    )
+    val outerModifier = if (highlightRing) {
+        Modifier
+            .size(size)
+            .background(ringBrush, CircleShape)
+            .padding(2.dp)
+            .background(MaterialTheme.colorScheme.surface, CircleShape)
+            .padding(1.5.dp)
+    } else {
+        Modifier.size(size)
+    }
+
+    Box(modifier = outerModifier) {
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            border = if (!highlightRing) {
+                BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
+            } else null,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (!photoB64.isNullOrBlank()) {
+                Base64Photo(
+                    base64 = photoB64,
+                    contentDescription = "Profile photo",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
                 )
+            } else {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = KithIcons.resolveIcon(iconKey),
+                        contentDescription = null,
+                        tint = contentTint,
+                        modifier = Modifier.size(size * 0.48f)
+                    )
+                }
             }
         }
     }
@@ -142,26 +179,30 @@ fun VoiceClipPill(
     isPlaying: Boolean,
     onTogglePlay: (String, String) -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
-    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
+        shape = CircleShape,
+        color = if (isPlaying) MaterialTheme.colorScheme.primaryContainer else containerColor,
+        border = BorderStroke(
+            0.8.dp,
+            if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        ),
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
         Row(
             modifier = Modifier
                 .clickable { onTogglePlay(clipId, audioB64) }
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(34.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -175,13 +216,13 @@ fun VoiceClipPill(
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
                 contentDescription = null,
-                tint = contentColor,
+                tint = if (isPlaying) MaterialTheme.colorScheme.primary else contentColor.copy(alpha = 0.75f),
                 modifier = Modifier.size(20.dp)
             )
             Text(
-                text = if (isPlaying) "Playing • ${formatDurationMs(durationMs)}" else "Voice • ${formatDurationMs(durationMs)}",
-                style = MaterialTheme.typography.labelMedium,
-                color = contentColor
+                text = if (isPlaying) "Playing • ${formatDurationMs(durationMs)}" else formatDurationMs(durationMs),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isPlaying) MaterialTheme.colorScheme.onPrimaryContainer else contentColor
             )
         }
     }
@@ -195,20 +236,20 @@ fun StickerBadge(
     val sticker = remember(stickerKey) { KithIcons.resolveSticker(stickerKey) } ?: return
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f)),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = sticker.icon,
                 contentDescription = sticker.label,
                 tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(18.dp)
             )
             Column {
                 Text(
@@ -218,8 +259,8 @@ fun StickerBadge(
                 )
                 Text(
                     text = sticker.tagline,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.78f)
                 )
             }
         }
@@ -237,8 +278,8 @@ fun SpotifyTrackCard(
     val context = LocalContext.current
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         modifier = modifier
             .fillMaxWidth()
             .clickable {
@@ -258,20 +299,20 @@ fun SpotifyTrackCard(
                     contentDescription = "$title album art",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(10.dp))
                 )
             } else {
                 Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.size(46.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Album,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiary,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -297,19 +338,19 @@ fun SpotifyTrackCard(
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Open",
+                        text = "Listen",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )

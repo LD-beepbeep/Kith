@@ -12,7 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,18 +41,16 @@ import androidx.compose.material.icons.rounded.EditLocationAlt
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PinDrop
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -85,6 +82,11 @@ import com.example.data.model.PlaceCategory
 import com.example.ui.CircleSpaceData
 import com.example.ui.components.Base64Photo
 import com.example.ui.components.FriendAvatarBubble
+import com.example.ui.components.KithPrimaryButton
+import com.example.ui.components.KithSecondaryButton
+import com.example.ui.components.KithSurfaceCard
+import com.example.ui.components.KithTextField
+import com.example.ui.components.KithTonalPill
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
@@ -143,7 +145,6 @@ fun MapScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val me = space.currentMember
 
-    // Configure osmdroid tile cache strictly inside app cacheDir (Play compliant, zero storage permissions)
     remember(context) {
         val baseDir = File(context.cacheDir, "osmdroid").apply { mkdirs() }
         val tileDir = File(baseDir, "tiles").apply { mkdirs() }
@@ -238,81 +239,24 @@ fun MapScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Header Bar: Check-In + Pin Place
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (me?.locationSharing == true && !me.locationLabel.isNullOrBlank()) {
-                            me.locationLabel
-                        } else {
-                            "Location private"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Tap the map to pin a favorite spot",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
-                    onClick = { showCheckInSheet = true },
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("map_check_in_button")
-                ) {
-                    Icon(Icons.Rounded.EditLocationAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Check In")
-                }
-                Button(
-                    onClick = {
-                        val c = mapView.mapCenter
-                        draftPlaceLat = c.latitude
-                        draftPlaceLng = c.longitude
-                        showAddPlaceSheet = true
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("pin_place_button")
-                ) {
-                    Icon(Icons.Rounded.AddLocationAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Pin")
-                }
-            }
-        }
-
-        // Layer Filter Chips
+        // Layer Filter Pills
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(MapFilter.entries, key = { it.name }) { filter ->
-                FilterChip(
+                KithTonalPill(
+                    text = filter.label,
                     selected = activeFilter == filter,
-                    onClick = { activeFilter = filter },
-                    label = { Text(filter.label) }
+                    onClick = { activeFilter = filter }
                 )
             }
         }
 
-        // Real OpenStreetMap (osmdroid) View
+        // Real OpenStreetMap (osmdroid) Canvas with clean floating controls
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -394,81 +338,193 @@ fun MapScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
+                // Top floating status pill
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    shadowElevation = 2.dp,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
                 ) {
-                    Text(
-                        text = "Long-press map to pin a spot",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Place,
+                            contentDescription = null,
+                            tint = if (me?.locationSharing == true) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (me?.locationSharing == true && !me.locationLabel.isNullOrBlank()) {
+                                me.locationLabel
+                            } else {
+                                "Location private"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                // Bottom floating controls bar
+                Row(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                        .clickable {
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            onClick = { if (!isBusy) showCheckInSheet = true },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.95f),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("map_check_in_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.EditLocationAlt,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Check In",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                if (!isBusy) {
+                                    val c = mapView.mapCenter
+                                    draftPlaceLat = c.latitude
+                                    draftPlaceLng = c.longitude
+                                    showAddPlaceSheet = true
+                                }
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("pin_place_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AddLocationAlt,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Pin Spot",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = {
                             mapView.controller.animateTo(initialCenter)
                             mapView.controller.setZoom(12.5)
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.95f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Box(
+                            modifier = Modifier.size(44.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MyLocation,
+                                contentDescription = "Recenter map",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                ) {
-                    Text(
-                        text = "Recenter",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    }
                 }
             }
         }
 
-        // Quick Bottom Carousel of Shared Places & Friends
+        // Bottom Carousel of Shared Places & Friends
         if (filteredPlaces.isNotEmpty() || sharingFriends.isNotEmpty()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 6.dp)
+                contentPadding = PaddingValues(bottom = 4.dp)
             ) {
                 items(filteredPlaces, key = { "place_${it.id}" }) { place ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.clickable {
+                    KithSurfaceCard(
+                        onClick = {
                             mapView.controller.animateTo(GeoPoint(place.latitude, place.longitude))
                             mapView.controller.setZoom(14.5)
                             selectedPlace = place
-                        }
+                        },
+                        shape = MaterialTheme.shapes.medium,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = KithIcons.placeIcon(place.category),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                            if (!place.photoB64.isNullOrBlank()) {
+                                Base64Photo(
+                                    base64 = place.photoB64,
+                                    contentDescription = place.title,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(MaterialTheme.shapes.small)
+                                )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = KithIcons.placeIcon(place.category),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                             Column {
-                                Text(place.title, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                Text(
+                                    text = place.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     text = "${place.categoryEnum().label} • ${place.upvotedByUids.size} upvotes",
                                     style = MaterialTheme.typography.bodySmall,
@@ -480,11 +536,8 @@ fun MapScreen(
                 }
 
                 items(sharingFriends, key = { "friend_${it.userId}" }) { friend ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.clickable {
+                    KithSurfaceCard(
+                        onClick = {
                             val lat = friend.latitude
                             val lng = friend.longitude
                             if (lat != null && lng != null) {
@@ -492,20 +545,25 @@ fun MapScreen(
                                 mapView.controller.setZoom(14.5)
                             }
                             selectedFriend = friend
-                        }
+                        },
+                        shape = MaterialTheme.shapes.medium,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             FriendAvatarBubble(
                                 iconKey = friend.avatarEmoji,
                                 photoB64 = friend.avatarPhotoB64,
-                                size = 32.dp
+                                size = 36.dp
                             )
                             Column {
-                                Text(friend.displayName, style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    text = friend.displayName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1
+                                )
                                 Text(
                                     text = "${friend.locationLabel} • ${formatRelativeTime(friend.locationUpdatedAt)}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -525,13 +583,16 @@ fun MapScreen(
         var spotLabel by remember { mutableStateOf(me?.locationLabel.orEmpty()) }
         var spotNote by remember { mutableStateOf(me?.locationNote.orEmpty()) }
 
-        ModalBottomSheet(onDismissRequest = { showCheckInSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showCheckInSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text("Check In on Circle Map", style = MaterialTheme.typography.headlineSmall)
                 Row(
@@ -551,14 +612,15 @@ fun MapScreen(
                 }
 
                 if (sharingEnabled) {
-                    OutlinedTextField(
+                    KithTextField(
                         value = spotNote,
                         onValueChange = { spotNote = it },
-                        label = { Text("Status note") },
-                        singleLine = true,
+                        label = "Status note",
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Button(
+                    KithPrimaryButton(
+                        text = "Use Current Neighborhood (GPS)",
+                        icon = Icons.Rounded.MyLocation,
                         onClick = {
                             val granted = ContextCompat.checkSelfPermission(
                                 context,
@@ -572,24 +634,19 @@ fun MapScreen(
                                 locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                             }
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                    ) {
-                        Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Use Current Neighborhood (GPS)")
-                    }
-                    OutlinedTextField(
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    KithTextField(
                         value = spotLabel,
                         onValueChange = { spotLabel = it },
-                        label = { Text("Or enter a spot name") },
-                        singleLine = true,
+                        label = "Or enter a spot name",
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
-                OutlinedButton(
+                KithSecondaryButton(
+                    text = if (sharingEnabled) "Save Check-In Pin" else "Hide My Location",
+                    enabled = !sharingEnabled || spotLabel.isNotBlank(),
                     onClick = {
                         onCheckInManual(
                             sharingEnabled,
@@ -600,13 +657,8 @@ fun MapScreen(
                         )
                         showCheckInSheet = false
                     },
-                    enabled = !sharingEnabled || spotLabel.isNotBlank(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Text(if (sharingEnabled) "Save Check-In Pin" else "Hide My Location")
-                }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -625,6 +677,7 @@ fun MapScreen(
 
         ModalBottomSheet(
             onDismissRequest = { showAddPlaceSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(
@@ -633,62 +686,62 @@ fun MapScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text("Pin a Shared Place", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    text = "Coordinates: ${String.format(Locale.US, "%.4f, %.4f", draftPlaceLat, draftPlaceLng)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                OutlinedTextField(
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Pin a Shared Place", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = String.format(Locale.US, "%.4f, %.4f", draftPlaceLat, draftPlaceLng),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                KithTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Place Name") },
-                    singleLine = true,
+                    label = "Place Name",
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Category", style = MaterialTheme.typography.labelMedium)
+                Text("Category", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PlaceCategory.entries.forEach { cat ->
-                        FilterChip(
+                        KithTonalPill(
+                            text = cat.label,
                             selected = category == cat,
-                            onClick = { category = cat },
-                            leadingIcon = {
-                                Icon(KithIcons.placeIcon(cat.name), contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text(cat.label) }
+                            icon = KithIcons.placeIcon(cat.name),
+                            onClick = { category = cat }
                         )
                     }
                 }
-                OutlinedTextField(
+                KithTextField(
                     value = addressLabel,
                     onValueChange = { addressLabel = it },
-                    label = { Text("Neighborhood or City") },
-                    singleLine = true,
+                    label = "Neighborhood or City",
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                KithTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("Why the circle should go") },
+                    label = "Why the circle should go",
+                    singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedButton(
+                KithSecondaryButton(
+                    text = if (photoUri != null) "Photo Attached (Change)" else "Attach Spot Photo (Optional)",
+                    icon = Icons.Rounded.PhotoCamera,
                     onClick = {
                         placePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (photoUri != null) "Photo Attached (Change)" else "Attach Spot Photo (Optional)")
-                }
-                Button(
+                )
+                KithPrimaryButton(
+                    text = "Pin to Circle Map",
+                    isLoading = isBusy,
+                    enabled = !isBusy && title.trim().length >= 2,
                     onClick = {
                         onCreatePlace(
                             title.trim(),
@@ -701,13 +754,8 @@ fun MapScreen(
                         )
                         showAddPlaceSheet = false
                     },
-                    enabled = !isBusy && title.trim().length >= 2,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Text("Pin to Circle Map")
-                }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -716,19 +764,22 @@ fun MapScreen(
     selectedPlace?.let { p ->
         val freshPlace = space.places.firstOrNull { it.id == p.id } ?: p
         val upvoted = currentUserId in freshPlace.upvotedByUids
-        ModalBottomSheet(onDismissRequest = { selectedPlace = null }) {
+        ModalBottomSheet(
+            onDismissRequest = { selectedPlace = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.tertiaryContainer,
-                        modifier = Modifier.size(46.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -753,8 +804,8 @@ fun MapScreen(
                         contentDescription = freshPlace.title,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(180.dp)
-                            .clip(MaterialTheme.shapes.medium)
+                            .height(190.dp)
+                            .clip(MaterialTheme.shapes.large)
                     )
                 }
                 if (freshPlace.note.isNotBlank()) {
@@ -766,16 +817,16 @@ fun MapScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    KithSecondaryButton(
+                        text = if (upvoted) "Upvoted (${freshPlace.upvotedByUids.size})" else "Upvote (${freshPlace.upvotedByUids.size})",
+                        icon = Icons.Rounded.ThumbUp,
                         onClick = { onTogglePlaceUpvote(freshPlace) },
                         modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (upvoted) "Upvoted (${freshPlace.upvotedByUids.size})" else "Upvote (${freshPlace.upvotedByUids.size})")
-                    }
-                    Button(
+                    )
+                    KithPrimaryButton(
+                        text = "Directions",
+                        icon = Icons.Rounded.Directions,
                         onClick = {
                             LocationHelper.openInMapsApp(
                                 context,
@@ -785,29 +836,26 @@ fun MapScreen(
                             )
                         },
                         modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Directions")
-                    }
+                    )
                 }
-                OutlinedButton(
+                KithSecondaryButton(
+                    text = "Share Place to Chat",
+                    icon = Icons.AutoMirrored.Rounded.Send,
                     onClick = {
                         shareTargetPlace = freshPlace
                         selectedPlace = null
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share Place to Chat")
-                }
+                )
             }
         }
     }
 
     shareTargetPlace?.let { place ->
-        ModalBottomSheet(onDismissRequest = { shareTargetPlace = null }) {
+        ModalBottomSheet(
+            onDismissRequest = { shareTargetPlace = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -817,20 +865,18 @@ fun MapScreen(
             ) {
                 Text("Share \"${place.title}\" to Chat", style = MaterialTheme.typography.headlineSmall)
                 space.threads.forEach { thread ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onSharePlaceToThread(thread, place)
-                                shareTargetPlace = null
-                            }
+                    KithSurfaceCard(
+                        onClick = {
+                            onSharePlaceToThread(thread, place)
+                            shareTargetPlace = null
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(KithIcons.resolveIcon(thread.emoji), contentDescription = null)
                             Text(thread.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -844,19 +890,22 @@ fun MapScreen(
 
     // Selected Friend Sheet
     selectedFriend?.let { friend ->
-        ModalBottomSheet(onDismissRequest = { selectedFriend = null }) {
+        ModalBottomSheet(
+            onDismissRequest = { selectedFriend = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FriendAvatarBubble(
                         iconKey = friend.avatarEmoji,
                         photoB64 = friend.avatarPhotoB64,
-                        size = 50.dp
+                        size = 52.dp
                     )
                     Column {
                         Text(friend.displayName, style = MaterialTheme.typography.headlineSmall)
@@ -871,7 +920,9 @@ fun MapScreen(
                     Text("\"${friend.locationNote}\"", style = MaterialTheme.typography.bodyLarge)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
+                    KithSecondaryButton(
+                        text = "Directions",
+                        icon = Icons.Rounded.Directions,
                         onClick = {
                             LocationHelper.openInMapsApp(
                                 context,
@@ -881,23 +932,17 @@ fun MapScreen(
                             )
                         },
                         modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Directions")
-                    }
+                    )
                     if (friend.userId != currentUserId) {
-                        Button(
+                        KithPrimaryButton(
+                            text = "Message",
+                            icon = Icons.AutoMirrored.Rounded.Chat,
                             onClick = {
                                 selectedFriend = null
                                 onStartDm(friend)
                             },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Message")
-                        }
+                        )
                     }
                 }
             }
@@ -907,13 +952,16 @@ fun MapScreen(
     // Selected Event Pin Sheet
     selectedEventPin?.let { ev ->
         val cat = ev.categoryEnum()
-        ModalBottomSheet(onDismissRequest = { selectedEventPin = null }) {
+        ModalBottomSheet(
+            onDismissRequest = { selectedEventPin = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Surface(
@@ -943,39 +991,33 @@ fun MapScreen(
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
+                    KithSecondaryButton(
+                        text = "Directions",
+                        icon = Icons.Rounded.Directions,
                         onClick = {
                             LocationHelper.openInMapsApp(context, ev.latitude, ev.longitude, ev.locationName)
                         },
                         modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Directions")
-                    }
-                    Button(
+                    )
+                    KithPrimaryButton(
+                        text = "Sync My Pin",
+                        icon = Icons.Rounded.PinDrop,
                         onClick = {
                             onSyncPinToEvent(ev)
                             selectedEventPin = null
                         },
                         modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.PinDrop, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Sync My Pin")
-                    }
+                    )
                 }
-                OutlinedButton(
+                KithSecondaryButton(
+                    text = "Open in Plans",
+                    icon = Icons.Rounded.CalendarMonth,
                     onClick = {
                         selectedEventPin = null
                         onOpenPlansTab()
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open in Plans")
-                }
+                )
             }
         }
     }
