@@ -106,16 +106,12 @@ import com.example.ui.components.KithSecondaryButton
 import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
+import com.example.ui.components.LocationSearchField
 import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.components.formatRelativeTime
-import com.example.ui.theme.CharcoalInk
-import com.example.ui.theme.FreePingGreen
 import com.example.ui.theme.KithIcons
-import com.example.ui.theme.SageConfirmed
-import com.example.ui.theme.SunsetTerracotta
-import com.example.ui.theme.WarmCanvas
-import com.example.ui.theme.WarmSandContainer
+import com.example.ui.theme.LocalKithExtendedColors
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -182,6 +178,7 @@ fun MapScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val extColors = LocalKithExtendedColors.current
     val me = space.currentMember
     val isAdmin = space.circle.isAdmin(currentUserId)
 
@@ -248,11 +245,11 @@ fun MapScreen(
         GeoPoint(lat, lng)
     }
 
-    val placePinColor = SunsetTerracotta.toArgb()
-    val eventPinColor = SageConfirmed.toArgb()
-    val homePinColor = CharcoalInk.toArgb()
-    val freeRingColor = FreePingGreen.toArgb()
-    val defaultRingColor = SunsetTerracotta.toArgb()
+    val placePinColor = MaterialTheme.colorScheme.primary.toArgb()
+    val eventPinColor = extColors.sageInk.toArgb()
+    val homePinColor = MaterialTheme.colorScheme.onBackground.toArgb()
+    val freeRingColor = extColors.freeInk.toArgb()
+    val defaultRingColor = MaterialTheme.colorScheme.primary.toArgb()
 
     val mapView = remember {
         MapView(context).apply {
@@ -279,8 +276,10 @@ fun MapScreen(
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
             onCheckInGps(pendingGpsNote)
             showCheckInSheet = false
@@ -311,7 +310,7 @@ fun MapScreen(
         Surface(
             shape = RoundedCornerShape(28.dp),
             border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-            color = WarmSandContainer,
+            color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -440,7 +439,7 @@ fun MapScreen(
                         Icon(
                             imageVector = Icons.Rounded.Place,
                             contentDescription = null,
-                            tint = if (me?.locationSharing == true) FreePingGreen
+                            tint = if (me?.locationSharing == true) extColors.freeInk
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(15.dp)
                         )
@@ -508,7 +507,7 @@ fun MapScreen(
                                 }
                             },
                             shape = CircleShape,
-                            color = CharcoalInk,
+                            color = MaterialTheme.colorScheme.primary,
                             shadowElevation = 3.dp,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -690,10 +689,12 @@ fun MapScreen(
         var sharingEnabled by remember { mutableStateOf(me?.locationSharing ?: !defaultGhostLocation) }
         var spotLabel by remember { mutableStateOf(me?.locationLabel.orEmpty()) }
         var spotNote by remember { mutableStateOf(me?.locationNote.orEmpty()) }
+        var spotLat by remember { mutableStateOf(me?.latitude) }
+        var spotLng by remember { mutableStateOf(me?.longitude) }
 
         ModalBottomSheet(
             onDismissRequest = { showCheckInSheet = false },
-            containerColor = WarmCanvas
+            containerColor = MaterialTheme.colorScheme.background
         ) {
             Column(
                 modifier = Modifier
@@ -735,27 +736,45 @@ fun MapScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     KithPrimaryButton(
-                        text = "Check in with neighborhood",
+                        text = "Check in with exact location",
                         icon = Icons.Rounded.MyLocation,
                         onClick = {
-                            val granted = ContextCompat.checkSelfPermission(
+                            val fineGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_FINE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val coarseGranted = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.ACCESS_COARSE_LOCATION
                             ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
+                            if (fineGranted || coarseGranted) {
                                 onCheckInGps(spotNote)
                                 showCheckInSheet = false
                             } else {
                                 pendingGpsNote = spotNote
-                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    KithTextField(
+                    LocationSearchField(
                         value = spotLabel,
-                        onValueChange = { spotLabel = it },
-                        label = "Or type a neighborhood",
+                        onValueChange = {
+                            spotLabel = it
+                            spotLat = null
+                            spotLng = null
+                        },
+                        onLocationSelected = { resolved ->
+                            spotLabel = resolved.label
+                            spotLat = resolved.latitude
+                            spotLng = resolved.longitude
+                        },
+                        label = "Or search a place or neighborhood",
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -768,8 +787,8 @@ fun MapScreen(
                             sharingEnabled,
                             spotLabel.ifBlank { "Around town" },
                             spotNote,
-                            me?.latitude ?: mapView.mapCenter.latitude,
-                            me?.longitude ?: mapView.mapCenter.longitude
+                            spotLat ?: me?.latitude ?: mapView.mapCenter.latitude,
+                            spotLng ?: me?.longitude ?: mapView.mapCenter.longitude
                         )
                         showCheckInSheet = false
                     },
@@ -795,7 +814,7 @@ fun MapScreen(
 
         ModalBottomSheet(
             onDismissRequest = { showAddPlaceSheet = false },
-            containerColor = WarmCanvas,
+            containerColor = MaterialTheme.colorScheme.background,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(
@@ -833,10 +852,16 @@ fun MapScreen(
                         )
                     }
                 }
-                KithTextField(
+                LocationSearchField(
                     value = addressLabel,
                     onValueChange = { addressLabel = it },
-                    label = "Neighborhood or city",
+                    onLocationSelected = { resolved ->
+                        addressLabel = resolved.label
+                        draftPlaceLat = resolved.latitude
+                        draftPlaceLng = resolved.longitude
+                        if (title.isBlank()) title = resolved.label.substringBefore(",")
+                    },
+                    label = "Search address or neighborhood",
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (category == PlaceCategory.RESTAURANT || category == PlaceCategory.FAVORITE) {
@@ -916,7 +941,7 @@ fun MapScreen(
 
         ModalBottomSheet(
             onDismissRequest = { selectedPlace = null },
-            containerColor = WarmCanvas
+            containerColor = MaterialTheme.colorScheme.background
         ) {
             Column(
                 modifier = Modifier
@@ -990,7 +1015,7 @@ fun MapScreen(
                 if (!freshPlace.recommendedDish.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = WarmSandContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1001,7 +1026,7 @@ fun MapScreen(
                             Icon(
                                 Icons.Rounded.Restaurant,
                                 contentDescription = null,
-                                tint = SunsetTerracotta,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
@@ -1065,7 +1090,7 @@ fun MapScreen(
 
         ModalBottomSheet(
             onDismissRequest = { editingPlace = null },
-            containerColor = WarmCanvas,
+            containerColor = MaterialTheme.colorScheme.background,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(
@@ -1088,7 +1113,13 @@ fun MapScreen(
                         )
                     }
                 }
-                KithTextField(value = address, onValueChange = { address = it }, label = "Neighborhood or city", modifier = Modifier.fillMaxWidth())
+                LocationSearchField(
+                    value = address,
+                    onValueChange = { address = it },
+                    onLocationSelected = { resolved -> address = resolved.label },
+                    label = "Search address or neighborhood",
+                    modifier = Modifier.fillMaxWidth()
+                )
                 KithTextField(value = dish, onValueChange = { dish = it }, label = "Must-try dish or drink", modifier = Modifier.fillMaxWidth())
                 KithTextField(value = note, onValueChange = { note = it }, label = "Note", singleLine = false, maxLines = 3, modifier = Modifier.fillMaxWidth())
                 KithPrimaryButton(
@@ -1126,7 +1157,7 @@ fun MapScreen(
     shareTargetPlace?.let { place ->
         ModalBottomSheet(
             onDismissRequest = { shareTargetPlace = null },
-            containerColor = WarmCanvas
+            containerColor = MaterialTheme.colorScheme.background
         ) {
             Column(
                 modifier = Modifier
@@ -1173,7 +1204,7 @@ fun MapScreen(
 
         ModalBottomSheet(
             onDismissRequest = { selectedFriend = null },
-            containerColor = WarmCanvas
+            containerColor = MaterialTheme.colorScheme.background
         ) {
             Column(
                 modifier = Modifier
@@ -1236,7 +1267,7 @@ fun MapScreen(
                                 freshFriend.homeAddressLabel.orEmpty()
                             )
                         },
-                        containerColor = WarmSandContainer,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         contentPadding = PaddingValues(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1244,7 +1275,7 @@ fun MapScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Home, contentDescription = null, tint = CharcoalInk)
+                            Icon(Icons.Rounded.Home, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Home", style = MaterialTheme.typography.labelLarge)
                                 Text(
@@ -1306,7 +1337,7 @@ fun MapScreen(
         val forecast = weatherByKey["ev_${ev.id}"]
         ModalBottomSheet(
             onDismissRequest = { selectedEventPin = null },
-            containerColor = WarmCanvas
+            containerColor = MaterialTheme.colorScheme.background
         ) {
             Column(
                 modifier = Modifier

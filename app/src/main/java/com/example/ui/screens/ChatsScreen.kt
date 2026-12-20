@@ -107,11 +107,8 @@ import com.example.ui.components.KithTonalPill
 import com.example.ui.components.UnifiedReactRespondSheet
 import com.example.ui.components.VoiceClipPill
 import com.example.ui.components.formatRelativeTime
-import com.example.ui.theme.CharcoalInk
 import com.example.ui.theme.KithIcons
-import com.example.ui.theme.MistySage
-import com.example.ui.theme.SageConfirmed
-import com.example.ui.theme.WarmCanvas
+import com.example.ui.theme.LocalKithExtendedColors
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -362,14 +359,15 @@ fun ChatsScreen(
                                         FreeStatusPill(label = "Free now")
                                     }
                                     if (linkedCount > 0) {
+                                        val extColors = LocalKithExtendedColors.current
                                         Surface(
                                             shape = CircleShape,
-                                            color = MistySage
+                                            color = extColors.sageBg
                                         ) {
                                             Text(
                                                 text = "$linkedCount linked",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = SageConfirmed,
+                                                color = extColors.sageInk,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
                                         }
@@ -386,7 +384,7 @@ fun ChatsScreen(
     if (showNewDmSheet) {
         ModalBottomSheet(
             onDismissRequest = { showNewDmSheet = false },
-            containerColor = WarmCanvas
+            containerColor = MaterialTheme.colorScheme.background
         ) {
             Column(
                 modifier = Modifier
@@ -452,7 +450,7 @@ fun ChatsScreen(
 
         ModalBottomSheet(
             onDismissRequest = { showNewGroupSheet = false },
-            containerColor = WarmCanvas,
+            containerColor = MaterialTheme.colorScheme.background,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(
@@ -632,7 +630,7 @@ private fun ChatRoomView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmCanvas)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
@@ -920,7 +918,7 @@ private fun ChatRoomView(
                             }
                         },
                         shape = CircleShape,
-                        color = if (messageText.isNotBlank()) CharcoalInk else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = if (messageText.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("chat_send_button")
@@ -929,7 +927,7 @@ private fun ChatRoomView(
                             Icon(
                                 Icons.AutoMirrored.Rounded.Send,
                                 contentDescription = "Send message",
-                                tint = if (messageText.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (messageText.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -991,7 +989,7 @@ private fun ChatRoomView(
     if (showSharePicker) {
         ModalBottomSheet(
             onDismissRequest = { showSharePicker = false },
-            containerColor = WarmCanvas
+            containerColor = MaterialTheme.colorScheme.background
         ) {
             Column(
                 modifier = Modifier
@@ -1082,8 +1080,8 @@ private fun MessageBubbleRow(
     onLongPressOrTap: () -> Unit,
     onTapSender: () -> Unit
 ) {
-    val bubbleColor = if (isMine) CharcoalInk else MaterialTheme.colorScheme.surfaceContainerLowest
-    val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
+    val bubbleColor = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest
+    val textColor = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     val reactionsMap = remember(message.reactionEntries) { message.reactionsByKey() }
 
     Column(

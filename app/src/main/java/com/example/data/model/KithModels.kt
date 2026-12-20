@@ -41,14 +41,12 @@ enum class MomentMediaType(val label: String) {
 }
 
 enum class ChatThreadType {
-    CLUB, // Legacy value kept only for reading old docs — treated as GROUP everywhere in UI
     DM,
     GROUP;
 
     companion object {
         fun fromRaw(raw: String?): ChatThreadType = when (raw) {
             "DM" -> DM
-            "GROUP", "CLUB" -> GROUP
             else -> GROUP
         }
     }
@@ -281,8 +279,6 @@ data class FeedPost(
     val threadTitle: String? = null,
     val linkedEventId: String? = null,
     val linkedBucketId: String? = null,
-    val clubId: String? = null,
-    val clubName: String? = null,
     val mediaType: String = PostMediaType.NOTE.name,
     val caption: String = "",
     val mediaPreviewB64: String? = null,

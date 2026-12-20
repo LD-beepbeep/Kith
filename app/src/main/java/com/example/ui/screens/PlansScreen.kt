@@ -90,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.CalendarBusyBlock
+import com.example.data.DeviceCalendarEvent
 import com.example.data.DeviceContextHelper
 import com.example.data.ResolvedLocation
 import com.example.data.WeatherForecast
@@ -116,21 +117,13 @@ import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
+import com.example.ui.components.LocationSearchField
 import com.example.ui.components.MemoryBridgeSheet
 import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatEventDateTime
-import com.example.ui.theme.AmberBento
-import com.example.ui.theme.AmberInk
-import com.example.ui.theme.CharcoalInk
 import com.example.ui.theme.KithIcons
+import com.example.ui.theme.LocalKithExtendedColors
 import com.example.ui.theme.LocalKithReducedMotion
-import com.example.ui.theme.MistBlueBento
-import com.example.ui.theme.MistBlueInk
-import com.example.ui.theme.MistySage
-import com.example.ui.theme.SageConfirmed
-import com.example.ui.theme.SunsetTerracotta
-import com.example.ui.theme.WarmCanvas
-import com.example.ui.theme.WarmSandContainer
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -139,7 +132,7 @@ enum class PlansSection(val label: String) {
     CALENDAR("Calendar"),
     COUNTDOWNS("Countdowns"),
     POLLS("Polls"),
-    BUCKET("Bucket")
+    BUCKET("List")
 }
 
 private enum class PlansFilter(val label: String) {
@@ -155,6 +148,9 @@ fun PlansScreen(
     currentUserId: String,
     weatherByKey: Map<String, WeatherForecast>,
     busyBlocks: List<CalendarBusyBlock>,
+    personalCalendarEvents: List<DeviceCalendarEvent> = emptyList(),
+    showPersonalCalendar: Boolean = false,
+    onSetShowPersonalCalendar: (Boolean) -> Unit = {},
     isBusy: Boolean,
     initialSection: PlansSection = PlansSection.CALENDAR,
     bucketPhotosState: UiState<List<BucketPhoto>>,
@@ -231,21 +227,38 @@ fun PlansScreen(
 
     var pendingGpsAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) pendingGpsAction?.invoke()
         pendingGpsAction = null
     }
 
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onSetShowPersonalCalendar(granted)
+    }
+
     fun runWithCoarseLocation(action: () -> Unit) {
-        val granted = ContextCompat.checkSelfPermission(
+        val fineGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
-        if (granted) action()
+        if (fineGranted || coarseGranted) action()
         else {
             pendingGpsAction = action
-            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
         }
     }
 
@@ -278,6 +291,16 @@ fun PlansScreen(
                             isAdmin = isAdmin,
                             weatherByKey = weatherByKey,
                             busyBlocks = busyBlocks,
+                            personalCalendarEvents = personalCalendarEvents,
+                            showPersonalCalendar = showPersonalCalendar,
+                            onEnablePersonalCalendar = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.READ_CALENDAR
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) onSetShowPersonalCalendar(true)
+                                else calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                            },
                             showMonthGrid = showMonthGrid,
                             onToggleCalendarMode = { showMonthGrid = !showMonthGrid },
                             monthOffset = monthOffset,
@@ -368,8 +391,8 @@ fun PlansScreen(
                     PlansSection.BUCKET -> showCreateBucketItem = true
                 }
             },
-            containerColor = CharcoalInk,
-            contentColor = Color.White,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             shape = CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -551,6 +574,9 @@ private fun CalendarSectionContent(
     isAdmin: Boolean,
     weatherByKey: Map<String, WeatherForecast>,
     busyBlocks: List<CalendarBusyBlock>,
+    personalCalendarEvents: List<DeviceCalendarEvent>,
+    showPersonalCalendar: Boolean,
+    onEnablePersonalCalendar: () -> Unit,
     showMonthGrid: Boolean,
     onToggleCalendarMode: () -> Unit,
     monthOffset: Int,
@@ -575,7 +601,19 @@ private fun CalendarSectionContent(
     onDeleteEvent: (CircleEvent) -> Unit,
     onWrapUpMemory: (CircleEvent) -> Unit
 ) {
-    val busyDayKeys = remember(busyBlocks) { busyBlocks.map { it.dayKey }.toSet() }
+    val extColors = LocalKithExtendedColors.current
+    val busyDayKeys = remember(busyBlocks, personalCalendarEvents) {
+        (busyBlocks.map { it.dayKey } + personalCalendarEvents.map { it.dayKey }).toSet()
+    }
+    val visiblePersonalEvents = remember(personalCalendarEvents, selectedDayKey) {
+        if (selectedDayKey != null) {
+            personalCalendarEvents.filter { it.dayKey == selectedDayKey }.take(12)
+        } else {
+            val now = System.currentTimeMillis()
+            val nextWeek = now + 7L * 86_400_000L
+            personalCalendarEvents.filter { it.endMs >= now && it.startMs <= nextWeek }.take(6)
+        }
+    }
     val confirmedDayKeys = remember(space.events) {
         space.events
             .filter { it.statusEnum() == EventStatus.CONFIRMED && it.eventDateEpochMs > 0L }
@@ -663,7 +701,7 @@ private fun CalendarSectionContent(
                             Surface(
                                 onClick = onToggleCalendarMode,
                                 shape = CircleShape,
-                                color = WarmSandContainer
+                                color = MaterialTheme.colorScheme.surfaceContainer
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -692,7 +730,7 @@ private fun CalendarSectionContent(
                                 Surface(
                                     onClick = { onSelectDayKey(if (selectedDayKey == dKey) null else dKey) },
                                     shape = RoundedCornerShape(18.dp),
-                                    color = if (isSelected) CharcoalInk else WarmSandContainer,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(68.dp)
@@ -705,7 +743,7 @@ private fun CalendarSectionContent(
                                         Text(
                                             text = dowFmt.format(cal.time).take(3),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (isSelected) Color.White.copy(alpha = 0.72f)
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
                                             else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             softWrap = false
@@ -715,7 +753,7 @@ private fun CalendarSectionContent(
                                             text = "${cal.get(Calendar.DAY_OF_MONTH)}",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -724,7 +762,7 @@ private fun CalendarSectionContent(
                                                     modifier = Modifier
                                                         .size(5.dp)
                                                         .background(
-                                                            if (isSelected) MistySage else SageConfirmed,
+                                                            if (isSelected) extColors.sageBg else extColors.sageInk,
                                                             CircleShape
                                                         )
                                                 )
@@ -734,7 +772,7 @@ private fun CalendarSectionContent(
                                                     modifier = Modifier
                                                         .size(5.dp)
                                                         .background(
-                                                            if (isSelected) AmberBento else SunsetTerracotta,
+                                                            if (isSelected) extColors.amberBg else MaterialTheme.colorScheme.primary,
                                                             CircleShape
                                                         )
                                                 )
@@ -744,7 +782,7 @@ private fun CalendarSectionContent(
                                                     modifier = Modifier
                                                         .size(5.dp)
                                                         .background(
-                                                            if (isSelected) MistBlueBento else MistBlueInk,
+                                                            if (isSelected) extColors.mistBg else extColors.mistInk,
                                                             CircleShape
                                                         )
                                                 )
@@ -782,7 +820,7 @@ private fun CalendarSectionContent(
                             Surface(
                                 onClick = onToggleCalendarMode,
                                 shape = CircleShape,
-                                color = WarmSandContainer
+                                color = MaterialTheme.colorScheme.surfaceContainer
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -835,9 +873,9 @@ private fun CalendarSectionContent(
                                                 Surface(
                                                     shape = CircleShape,
                                                     color = when {
-                                                        isSelected -> CharcoalInk
-                                                        hasConfirmed -> MistySage
-                                                        hasProposed -> AmberBento
+                                                        isSelected -> MaterialTheme.colorScheme.primary
+                                                        hasConfirmed -> extColors.sageBg
+                                                        hasProposed -> extColors.amberBg
                                                         else -> Color.Transparent
                                                     },
                                                     modifier = Modifier.size(38.dp)
@@ -849,19 +887,19 @@ private fun CalendarSectionContent(
                                                         Text(
                                                             text = "$day",
                                                             style = MaterialTheme.typography.labelMedium,
-                                                            color = if (isSelected) Color.White
+                                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary
                                                             else MaterialTheme.colorScheme.onSurface
                                                         )
                                                         if ((hasConfirmed || hasProposed || isBusyDay) && !isSelected) {
                                                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                                                 if (hasConfirmed) {
-                                                                    Box(Modifier.size(4.dp).background(SageConfirmed, CircleShape))
+                                                                    Box(Modifier.size(4.dp).background(extColors.sageInk, CircleShape))
                                                                 }
                                                                 if (hasProposed) {
-                                                                    Box(Modifier.size(4.dp).background(SunsetTerracotta, CircleShape))
+                                                                    Box(Modifier.size(4.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                                                                 }
                                                                 if (isBusyDay) {
-                                                                    Box(Modifier.size(4.dp).background(MistBlueInk, CircleShape))
+                                                                    Box(Modifier.size(4.dp).background(extColors.mistInk, CircleShape))
                                                                 }
                                                             }
                                                         }
@@ -882,18 +920,120 @@ private fun CalendarSectionContent(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        LegendDot(color = SageConfirmed, label = "Confirmed")
-                        LegendDot(color = SunsetTerracotta, label = "Voting")
+                        LegendDot(color = extColors.sageInk, label = "Confirmed")
+                        LegendDot(color = MaterialTheme.colorScheme.primary, label = "Voting")
                         if (busyDayKeys.isNotEmpty()) {
-                            LegendDot(color = MistBlueInk, label = "Busy")
+                            LegendDot(color = extColors.mistInk, label = "You")
                         }
                         if (selectedDayKey != null) {
                             Spacer(modifier = Modifier.weight(1f))
                             Text(
                                 text = "Show all",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = SunsetTerracotta,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clickable { onSelectDayKey(null) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Private on-device personal calendar view (never uploaded to Firestore)
+        item(key = "personal_calendar_section") {
+            if (showPersonalCalendar && visiblePersonalEvents.isNotEmpty()) {
+                val timeFmt = remember { SimpleDateFormat("EEE · HH:mm", Locale.getDefault()) }
+                KithSurfaceCard(
+                    containerColor = extColors.mistBg,
+                    borderColor = Color.Transparent,
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (selectedDayKey != null) "Your day" else "Your calendar (next 7 days)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = extColors.mistInk
+                            )
+                            Text(
+                                text = "Only visible to you",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = extColors.mistInk.copy(alpha = 0.78f)
+                            )
+                        }
+                        visiblePersonalEvents.forEach { ev ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(extColors.mistInk, CircleShape)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ev.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = extColors.mistInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val sub = buildString {
+                                        append(if (ev.allDay) "All day" else timeFmt.format(ev.startMs))
+                                        if (!ev.location.isNullOrBlank()) {
+                                            append(" · ")
+                                            append(ev.location)
+                                        }
+                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = extColors.mistInk.copy(alpha = 0.76f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (!showPersonalCalendar) {
+                Surface(
+                    onClick = onEnablePersonalCalendar,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.CalendarMonth,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Show your personal calendar",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                text = "Stays strictly on your phone so you spot free days fast.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -981,6 +1121,7 @@ private fun EventCard(
     onWrapUpMemory: () -> Unit
 ) {
     val context = LocalContext.current
+    val extColors = LocalKithExtendedColors.current
     val reducedMotion = LocalKithReducedMotion.current
     val cat = event.categoryEnum()
     val status = event.statusEnum()
@@ -1008,7 +1149,7 @@ private fun EventCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Surface(shape = CircleShape, color = WarmSandContainer) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1025,7 +1166,7 @@ private fun EventCard(
                     }
                     Surface(
                         shape = CircleShape,
-                        color = if (status == EventStatus.PROPOSED) AmberBento else MistySage
+                        color = if (status == EventStatus.PROPOSED) extColors.amberBg else extColors.sageBg
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1035,13 +1176,13 @@ private fun EventCard(
                             Icon(
                                 imageVector = if (status == EventStatus.PROPOSED) Icons.Rounded.HowToVote else Icons.Rounded.EventAvailable,
                                 contentDescription = null,
-                                tint = if (status == EventStatus.PROPOSED) AmberInk else SageConfirmed,
+                                tint = if (status == EventStatus.PROPOSED) extColors.amberInk else extColors.sageInk,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = if (event.wrappedUp) "Memory" else status.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (status == EventStatus.PROPOSED) AmberInk else SageConfirmed,
+                                color = if (status == EventStatus.PROPOSED) extColors.amberInk else extColors.sageInk,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -1071,7 +1212,7 @@ private fun EventCard(
                     Text(
                         text = event.threadTitle,
                         style = MaterialTheme.typography.labelMedium,
-                        color = SunsetTerracotta
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -1097,14 +1238,14 @@ private fun EventCard(
                 Text(
                     text = formatEventDateTime(dateMs),
                     style = MaterialTheme.typography.labelLarge,
-                    color = SageConfirmed
+                    color = extColors.sageInk
                 )
             }
 
             if (event.wrappedUp && (!event.memoryNote.isNullOrBlank() || !event.memoryPhotoB64.isNullOrBlank())) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = WarmSandContainer,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1133,7 +1274,7 @@ private fun EventCard(
                 val leadingEpoch = event.leadingProposedDateEpochMs() ?: event.eventDateEpochMs
 
                 KithSurfaceCard(
-                    containerColor = WarmSandContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(18.dp),
                     contentPadding = PaddingValues(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1145,7 +1286,7 @@ private fun EventCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Vote on best date", style = MaterialTheme.typography.labelLarge)
-                            Text("Tap to pick", style = MaterialTheme.typography.bodySmall, color = SunsetTerracotta)
+                            Text("Tap to pick", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
 
                         event.proposedDateEpochs.forEach { optionEpoch ->
@@ -1165,7 +1306,7 @@ private fun EventCard(
                                 else MaterialTheme.colorScheme.surfaceContainerLowest,
                                 border = BorderStroke(
                                     0.8.dp,
-                                    if (votedByMe) SunsetTerracotta else MaterialTheme.colorScheme.outlineVariant
+                                    if (votedByMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1182,7 +1323,7 @@ private fun EventCard(
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                             if (votedByMe) {
-                                                Icon(Icons.Rounded.Check, contentDescription = "Voted", tint = SunsetTerracotta, modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Rounded.Check, contentDescription = "Voted", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                                 Spacer(modifier = Modifier.width(6.dp))
                                             }
                                             Text(text = formatEventDateTime(optionEpoch), style = MaterialTheme.typography.labelLarge)
@@ -1190,7 +1331,7 @@ private fun EventCard(
                                         Text(
                                             text = "${voters.size}",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = SunsetTerracotta
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                     LinearProgressIndicator(
@@ -1235,7 +1376,7 @@ private fun EventCard(
                     )
                 },
                 shape = RoundedCornerShape(16.dp),
-                color = WarmSandContainer,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1244,7 +1385,7 @@ private fun EventCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Place, contentDescription = null, tint = SageConfirmed, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Place, contentDescription = null, tint = extColors.sageInk, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
@@ -1406,7 +1547,7 @@ private fun CreateEventSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WarmCanvas,
+        containerColor = MaterialTheme.colorScheme.background,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -1437,22 +1578,29 @@ private fun CreateEventSheet(
                     .testTag("event_title_input")
             )
 
-            KithTextField(
+            LocationSearchField(
                 value = locationName,
                 onValueChange = {
                     locationName = it
                     syncedLat = null
                     syncedLng = null
                 },
-                label = "Spot or neighborhood",
-                trailingIcon = {
-                    IconButton(onClick = onRequestGpsLocation, enabled = !isBusy) {
-                        Icon(Icons.Rounded.MyLocation, contentDescription = "Sync GPS location")
-                    }
+                onLocationSelected = { resolved ->
+                    locationName = resolved.label
+                    syncedLat = resolved.latitude
+                    syncedLng = resolved.longitude
                 },
+                label = "Search spot, venue, or address",
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("event_location_input")
+            )
+            KithSecondaryButton(
+                text = "Use my current location",
+                icon = Icons.Rounded.MyLocation,
+                enabled = !isBusy,
+                onClick = onRequestGpsLocation,
+                modifier = Modifier.fillMaxWidth()
             )
 
             if (friendSpots.isNotEmpty()) {
@@ -1485,7 +1633,7 @@ private fun CreateEventSheet(
             }
 
             if (isPollMode) {
-                Text("Candidate dates (${pollDates.size}/6)", style = MaterialTheme.typography.titleSmall, color = SunsetTerracotta)
+                Text("Candidate dates (${pollDates.size}/6)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     pollDates.forEach { epoch ->
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
@@ -1531,7 +1679,7 @@ private fun CreateEventSheet(
                 ) {
                     Column {
                         Text("When", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(formatEventDateTime(fixedDateEpochMs), style = MaterialTheme.typography.titleSmall, color = SunsetTerracotta)
+                        Text(formatEventDateTime(fixedDateEpochMs), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     }
                     KithSecondaryButton(
                         text = "Pick date & time",
@@ -1609,7 +1757,7 @@ private fun EditEventSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WarmCanvas,
+        containerColor = MaterialTheme.colorScheme.background,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -1622,7 +1770,13 @@ private fun EditEventSheet(
         ) {
             Text("Edit plan", style = MaterialTheme.typography.headlineSmall)
             KithTextField(value = title, onValueChange = { title = it }, label = "Title", modifier = Modifier.fillMaxWidth())
-            KithTextField(value = locationName, onValueChange = { locationName = it }, label = "Location", modifier = Modifier.fillMaxWidth())
+            LocationSearchField(
+                value = locationName,
+                onValueChange = { locationName = it },
+                onLocationSelected = { resolved -> locationName = resolved.label },
+                label = "Search location",
+                modifier = Modifier.fillMaxWidth()
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EventCategory.entries.forEach { cat ->
                     KithTonalPill(
@@ -1654,7 +1808,7 @@ private fun ShareToChatSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WarmCanvas
+        containerColor = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier
@@ -1708,9 +1862,10 @@ private fun ChecklistSheet(
 ) {
     var newItemText by remember { mutableStateOf("") }
 
+    val extColors = LocalKithExtendedColors.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WarmCanvas
+        containerColor = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier
@@ -1738,7 +1893,7 @@ private fun ChecklistSheet(
                             updated[idx] = if (claimedByMe) baseName else "$baseName · $myName"
                             onUpdateChecklist(updated)
                         },
-                        containerColor = if (item.contains("·") || item.contains("•")) MistySage else WarmSandContainer,
+                        containerColor = if (item.contains("·") || item.contains("•")) extColors.sageBg else MaterialTheme.colorScheme.surfaceContainer,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1751,7 +1906,7 @@ private fun ChecklistSheet(
                             Text(
                                 text = if (claimedByMe) "Claimed" else if (item.contains("·") || item.contains("•")) "Taken" else "Claim",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = SageConfirmed
+                                color = extColors.sageInk
                             )
                         }
                     }

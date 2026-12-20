@@ -49,7 +49,11 @@ class KithRepository(
 
     internal fun requireUserId(): String {
         return auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ?: throw IllegalStateException("User must be signed in before accessing Firestore.")
+    }
+
+    suspend fun refreshAuthToken(forceRefresh: Boolean = true) {
+        runCatching { auth.currentUser?.getIdToken(forceRefresh)?.await() }
     }
 
     internal fun <T> Flow<T>.logFirestoreErrors(
@@ -692,6 +696,60 @@ class KithRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCircle(circle: Circle, remainingCircleIds: List<String>): Result<String?> {
+        val path = "circles/${circle.id}"
+        return try {
+            val uid = requireUserId()
+            require(circle.ownerId == uid) { "Only the creator of this circle can delete it." }
+            val nextCircleId = remainingCircleIds.firstOrNull { it != circle.id }
+            val circleRef = db.collection("circles").document(circle.id)
+            val userRef = db.collection("users").document(uid)
+
+            // Best-effort cleanup of the circle's invites & subcollection docs
+            runCatching {
+                val invites = db.collection("invites").whereEqualTo("circleId", circle.id).get().await()
+                invites.documents.chunked(200).forEach { chunk ->
+                    val b = db.batch()
+                    chunk.forEach { b.delete(it.reference) }
+                    b.commit().await()
+                }
+            }
+            val subCollections = listOf(
+                "moments", "posts", "collectionPhotos", "threads",
+                "events", "polls", "places", "bucketList", "countdowns", "members"
+            )
+            for (sub in subCollections) {
+                runCatching {
+                    val snap = circleRef.collection(sub).get().await()
+                    snap.documents.chunked(200).forEach { chunk ->
+                        val b = db.batch()
+                        chunk.forEach { b.delete(it.reference) }
+                        b.commit().await()
+                    }
+                }
+            }
+
+            val updatedCircleIds = remainingCircleIds.filter { it != circle.id }.distinct()
+            val userUpdates = buildMap<String, Any> {
+                put("circleIds", updatedCircleIds)
+                if (nextCircleId != null) put("circleId", nextCircleId)
+                else put("circleId", FieldValue.delete())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            val batch = db.batch()
+            batch.update(userRef, userUpdates)
+            batch.delete(circleRef)
+            batch.commit().await()
+
+            Result.success(nextCircleId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

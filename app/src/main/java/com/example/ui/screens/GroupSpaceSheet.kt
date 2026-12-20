@@ -68,7 +68,6 @@ import com.example.ui.components.KithTonalPill
 import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.theme.KithIcons
-import com.example.ui.theme.WarmCanvas
 
 private enum class SpaceDrawerTab(val label: String) {
     OVERVIEW("Linked"),
@@ -123,7 +122,7 @@ fun GroupSpaceDrawerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WarmCanvas,
+        containerColor = MaterialTheme.colorScheme.background,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -273,7 +272,7 @@ fun GroupSpaceDrawerSheet(
                     }
 
                     if (linkedBucket.isNotEmpty()) {
-                        Text("Bucket list", style = MaterialTheme.typography.titleSmall)
+                        Text("Shared list", style = MaterialTheme.typography.titleSmall)
                         linkedBucket.forEach { b ->
                             KithSurfaceCard(
                                 onClick = {

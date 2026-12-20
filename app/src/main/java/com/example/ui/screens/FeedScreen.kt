@@ -6,6 +6,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,6 +44,8 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -53,6 +60,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -70,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -104,6 +113,7 @@ import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
+import com.example.ui.components.LocationSearchField
 import com.example.ui.components.SpotifyTrackCard
 import com.example.ui.components.UnifiedReactRespondSheet
 import com.example.ui.components.VideoPlayerDialog
@@ -112,15 +122,9 @@ import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.components.formatRelativeTime
-import com.example.ui.theme.AmberBento
-import com.example.ui.theme.AmberInk
-import com.example.ui.theme.CharcoalInk
-import com.example.ui.theme.FreePingContainer
-import com.example.ui.theme.FreePingGreen
 import com.example.ui.theme.KithIcons
-import com.example.ui.theme.MistySage
-import com.example.ui.theme.SageConfirmed
-import com.example.ui.theme.WarmCanvas
+import com.example.ui.theme.LocalKithExtendedColors
+import com.example.ui.theme.LocalKithReducedMotion
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,6 +136,8 @@ fun FeedScreen(
     lastSeenFeedEpochMs: Long,
     compressedMedia: CompressedMediaResult?,
     isCompressingMedia: Boolean,
+    videoUploadProgress: Float? = null,
+    videoUploadLabel: String? = null,
     resolvedSpotify: SpotifyTrackMetadata?,
     isResolvingSpotify: Boolean,
     isRecordingVoice: Boolean,
@@ -204,6 +210,7 @@ fun FeedScreen(
     var shareTargetPost by remember { mutableStateOf<FeedPost?>(null) }
     var playingVideoPost by remember { mutableStateOf<FeedPost?>(null) }
 
+    val extColors = LocalKithExtendedColors.current
     val membersById = remember(space.members) { space.members.associateBy { it.userId } }
     val me = space.currentMember
     val isAdmin = space.circle.isAdmin(currentUserId)
@@ -243,6 +250,64 @@ fun FeedScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Smooth staged progress banner when preparing/uploading a video
+            item(key = "video_progress_banner") {
+                AnimatedVisibility(visible = videoUploadProgress != null) {
+                    val target = (videoUploadProgress ?: 0f).coerceIn(0f, 1f)
+                    val animProg by animateFloatAsState(
+                        targetValue = target,
+                        animationSpec = tween(220),
+                        label = "feed_video_upload_progress"
+                    )
+                    KithSurfaceCard(
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        borderColor = Color.Transparent,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Videocam,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = videoUploadLabel ?: "Preparing video…",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                Text(
+                                    text = "${(animProg * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { animProg },
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Warm Bento Greeting + Free Friends + I'm Free Toggle
             item(key = "greeting_bento") {
                 BentoGreetingCard(
@@ -263,7 +328,7 @@ fun FeedScreen(
                     KithSurfaceCard(
                         onClick = onOpenPlansTab,
                         shape = MaterialTheme.shapes.large,
-                        containerColor = AmberBento,
+                        containerColor = extColors.amberBg,
                         borderColor = Color.Transparent,
                         contentPadding = PaddingValues(16.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -284,20 +349,20 @@ fun FeedScreen(
                                     Icon(
                                         Icons.Rounded.CalendarMonth,
                                         contentDescription = null,
-                                        tint = AmberInk,
+                                        tint = extColors.amberInk,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = "Next plan",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = AmberInk,
+                                        color = extColors.amberInk,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                                 Text(
                                     text = nextEvent.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = CharcoalInk,
+                                    color = extColors.amberInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -305,7 +370,7 @@ fun FeedScreen(
                                 Text(
                                     text = "${if (dateMs > 0L) formatEventDateTime(dateMs) else "Date voting"} · ${nextEvent.locationName}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = CharcoalInk.copy(alpha = 0.72f),
+                                    color = extColors.amberInk.copy(alpha = 0.78f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -337,7 +402,7 @@ fun FeedScreen(
                 )
             }
 
-            // Group Space filter pills (replaces Clubs)
+            // Group Space filter pills
             if (space.groupThreads.isNotEmpty()) {
                 item(key = "group_filter_row") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -367,7 +432,7 @@ fun FeedScreen(
                 item(key = "all_caught_up_banner") {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = MistySage,
+                        color = extColors.sageBg,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -378,13 +443,13 @@ fun FeedScreen(
                             Icon(
                                 Icons.Rounded.CheckCircle,
                                 contentDescription = null,
-                                tint = SageConfirmed,
+                                tint = extColors.sageInk,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = "You're all caught up with ${space.circle.name}",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = SageConfirmed,
+                                color = extColors.sageInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -418,7 +483,7 @@ fun FeedScreen(
                                 Text(
                                     text = "Caught up",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = SageConfirmed
+                                    color = extColors.sageInk
                                 )
                                 HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
                             }
@@ -448,12 +513,12 @@ fun FeedScreen(
 
         FloatingActionButton(
             onClick = { showComposer = true },
-            containerColor = CharcoalInk,
-            contentColor = Color.White,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             shape = CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 94.dp)
+                .padding(end = 20.dp, bottom = 18.dp)
                 .testTag("compose_post_fab")
         ) {
             Icon(Icons.Rounded.Add, contentDescription = "Share post")
@@ -475,6 +540,8 @@ fun FeedScreen(
             groupThreads = space.groupThreads,
             compressedMedia = compressedMedia,
             isCompressingMedia = isCompressingMedia,
+            videoUploadProgress = videoUploadProgress,
+            videoUploadLabel = videoUploadLabel,
             resolvedSpotify = resolvedSpotify,
             isResolvingSpotify = isResolvingSpotify,
             isBusy = isBusy,
@@ -578,9 +645,10 @@ fun FeedScreen(
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    KithTextField(
+                    LocationSearchField(
                         value = loc,
                         onValueChange = { loc = it },
+                        onLocationSelected = { resolved -> loc = resolved.label },
                         label = "Location (optional)",
                         leadingIcon = Icons.Rounded.Place,
                         modifier = Modifier.fillMaxWidth()
@@ -627,7 +695,7 @@ fun FeedScreen(
     shareTargetPost?.let { post ->
         ModalBottomSheet(
             onDismissRequest = { shareTargetPost = null },
-            containerColor = WarmCanvas
+            containerColor = MaterialTheme.colorScheme.background
         ) {
             Column(
                 modifier = Modifier
@@ -688,6 +756,7 @@ private fun BentoGreetingCard(
     onToggleFree: () -> Unit,
     onTapFriend: (CircleMember) -> Unit
 ) {
+    val extColors = LocalKithExtendedColors.current
     val amFree = me?.isFreeNow() == true
     val firstName = me?.displayName?.substringBefore(" ").orEmpty().ifBlank { "Friend" }
 
@@ -728,7 +797,7 @@ private fun BentoGreetingCard(
                 Surface(
                     onClick = onToggleFree,
                     shape = CircleShape,
-                    color = if (amFree) FreePingContainer else CharcoalInk,
+                    color = if (amFree) extColors.freeBg else MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("im_free_toggle_button")
@@ -736,7 +805,7 @@ private fun BentoGreetingCard(
                     Text(
                         text = if (amFree) "Free now" else "I'm free",
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (amFree) FreePingGreen else Color.White,
+                        color = if (amFree) extColors.freeInk else MaterialTheme.colorScheme.onPrimary,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
@@ -750,7 +819,7 @@ private fun BentoGreetingCard(
                         Surface(
                             onClick = { onTapFriend(friend) },
                             shape = CircleShape,
-                            color = FreePingContainer.copy(alpha = 0.65f),
+                            color = extColors.freeBg.copy(alpha = 0.72f),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Row(
@@ -768,7 +837,7 @@ private fun BentoGreetingCard(
                                     Text(
                                         text = friend.displayName,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = CharcoalInk,
+                                        color = extColors.freeInk,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -776,7 +845,7 @@ private fun BentoGreetingCard(
                                         Text(
                                             text = friend.freeStatusNote,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = FreePingGreen,
+                                            color = extColors.freeInk.copy(alpha = 0.85f),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -801,7 +870,7 @@ private fun FreePingSheet(
     var hours by remember { mutableIntStateOf(2) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WarmCanvas
+        containerColor = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier
@@ -932,13 +1001,7 @@ private fun FeedPostCard(
                     }
                 }
 
-                IconButton(onClick = onOpenUnifiedMenu) {
-                    Icon(
-                        Icons.Rounded.MoreHoriz,
-                        contentDescription = "React, reply, or manage post",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                // Top-right stays clean; reactions, reply, and more live distinctly in the bottom bar
             }
 
             // Linked Group Space badge (tapping opens that group chat!)
@@ -1083,44 +1146,103 @@ private fun FeedPostCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
+            val reducedMotion = LocalKithReducedMotion.current
+            val heartUids = remember(reactionsMap, post.likedByUids) {
+                (reactionsMap["heart"].orEmpty() + post.likedByUids).distinct()
+            }
+            val isHearted = currentUserId in heartUids
+            val heartScale by animateFloatAsState(
+                targetValue = if (isHearted) 1.18f else 1f,
+                animationSpec = if (reducedMotion) tween(0) else spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "heart_pop_scale"
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    onClick = onOpenUnifiedMenu,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    // 1. Quick Heart toggle with animated pop
+                    Surface(
+                        onClick = { onToggleReaction("heart") },
+                        shape = CircleShape,
+                        color = if (isHearted) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("post_heart_button")
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.Comment,
-                            contentDescription = "React or respond",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = if (post.commentCount > 0) "React & reply (${post.commentCount})" else "React & reply",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isHearted) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (isHearted) "Unlike post" else "Like post",
+                                tint = if (isHearted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .scale(heartScale)
+                            )
+                            Text(
+                                text = if (heartUids.isNotEmpty()) "${heartUids.size}" else "Like",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isHearted) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    // 2. Direct Reply button (opens Comments sheet)
+                    Surface(
+                        onClick = onOpenComments,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("post_reply_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.Comment,
+                                contentDescription = "Reply to post",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = if (post.commentCount > 0) "${post.commentCount}" else "Reply",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
 
-                IconButton(onClick = onOpenComments) {
+                // 3. More actions (extra reactions, share to chat, pin, edit, delete)
+                IconButton(
+                    onClick = onOpenUnifiedMenu,
+                    modifier = Modifier.testTag("post_more_button")
+                ) {
                     Icon(
-                        Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Open replies",
+                        Icons.Rounded.MoreHoriz,
+                        contentDescription = "More reactions and post options",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -1134,6 +1256,8 @@ private fun PostComposerSheet(
     groupThreads: List<ChatThread>,
     compressedMedia: CompressedMediaResult?,
     isCompressingMedia: Boolean,
+    videoUploadProgress: Float?,
+    videoUploadLabel: String?,
     resolvedSpotify: SpotifyTrackMetadata?,
     isResolvingSpotify: Boolean,
     isBusy: Boolean,
@@ -1180,7 +1304,7 @@ private fun PostComposerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WarmCanvas,
+        containerColor = MaterialTheme.colorScheme.background,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -1250,6 +1374,46 @@ private fun PostComposerSheet(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (isCompressingMedia || videoUploadProgress != null) {
+                        val target = (videoUploadProgress ?: 0.15f).coerceIn(0f, 1f)
+                        val animProg by animateFloatAsState(
+                            targetValue = target,
+                            animationSpec = tween(220),
+                            label = "composer_video_progress"
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = videoUploadLabel ?: "Preparing video…",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Text(
+                                        text = "${(animProg * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { animProg },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                )
+                            }
+                        }
+                    }
                     compressedMedia?.previewBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
                         Base64Photo(
                             base64 = b64,
@@ -1315,9 +1479,10 @@ private fun PostComposerSheet(
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth()
             )
-            KithTextField(
+            LocationSearchField(
                 value = locationLabel,
                 onValueChange = { locationLabel = it },
+                onLocationSelected = { resolved -> locationLabel = resolved.label },
                 label = "Location (optional)",
                 leadingIcon = Icons.Rounded.Place,
                 modifier = Modifier.fillMaxWidth()
@@ -1375,7 +1540,7 @@ private fun CommentsBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = WarmCanvas,
+        containerColor = MaterialTheme.colorScheme.background,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(

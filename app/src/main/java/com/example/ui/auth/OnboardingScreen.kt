@@ -67,7 +67,7 @@ import com.example.ui.components.KithSecondaryButton
 import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
-import com.example.ui.theme.WarmCanvas
+import com.example.ui.components.LocationSearchField
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,6 +80,8 @@ fun OnboardingScreen(
         interests: List<String>,
         genres: List<String>,
         homeLabel: String?,
+        homeLat: Double?,
+        homeLng: Double?,
         shareHome: Boolean,
         shareBattery: Boolean
     ) -> Unit,
@@ -96,6 +98,8 @@ fun OnboardingScreen(
     var genres by remember { mutableStateOf((me?.musicGenres ?: space.userAccount.musicGenres).toList()) }
     var customGenre by remember { mutableStateOf("") }
     var homeLabel by remember { mutableStateOf((me?.homeAddressLabel ?: space.userAccount.homeAddressLabel).orEmpty()) }
+    var homeLat by remember { mutableStateOf(me?.homeLat ?: space.userAccount.homeLat) }
+    var homeLng by remember { mutableStateOf(me?.homeLng ?: space.userAccount.homeLng) }
     var shareHome by remember { mutableStateOf(me?.shareHomeAddress ?: space.userAccount.shareHomeAddress) }
     var shareBattery by remember { mutableStateOf(initialShareBattery) }
     var showCalendarBusy by remember { mutableStateOf(initialShowCalendarBusy) }
@@ -107,8 +111,11 @@ fun OnboardingScreen(
     ) { granted -> notifGranted = granted }
 
     val locationLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> locationGranted = granted }
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        locationGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    }
 
     val calendarLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -123,7 +130,7 @@ fun OnboardingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmCanvas)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -148,7 +155,16 @@ fun OnboardingScreen(
                     )
                     TextButton(
                         onClick = {
-                            onSaveProfileBasics(bio.trim(), interests, genres, homeLabel.ifBlank { null }, shareHome, shareBattery)
+                            onSaveProfileBasics(
+                                bio.trim(),
+                                interests,
+                                genres,
+                                homeLabel.ifBlank { null },
+                                homeLat,
+                                homeLng,
+                                shareHome,
+                                shareBattery
+                            )
                             onFinish()
                         },
                         modifier = Modifier.testTag("onboarding_skip_button")
@@ -183,7 +199,7 @@ fun OnboardingScreen(
                         0 -> OnboardingStepCard(
                             icon = Icons.Rounded.Groups,
                             title = "Welcome to ${space.circle.name}",
-                            subtitle = "Your private circle has ${space.members.size} member${if (space.members.size == 1) "" else "s"}. You can already see shared moments, feed posts, polls, plans, saved spots, and the bucket list."
+                            subtitle = "Your private circle has ${space.members.size} member${if (space.members.size == 1) "" else "s"}. You can already see shared moments, feed posts, polls, plans, saved spots, and the shared list."
                         ) {
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
@@ -305,11 +321,20 @@ fun OnboardingScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            KithTextField(
+                            LocationSearchField(
                                 value = homeLabel,
-                                onValueChange = { homeLabel = it },
+                                onValueChange = {
+                                    homeLabel = it
+                                    homeLat = null
+                                    homeLng = null
+                                },
+                                onLocationSelected = { resolved ->
+                                    homeLabel = resolved.label
+                                    homeLat = resolved.latitude
+                                    homeLng = resolved.longitude
+                                },
                                 label = "Home address (optional)",
-                                placeholder = "Street or neighborhood for one-tap Navigate",
+                                placeholder = "Search street or neighborhood",
                                 leadingIcon = Icons.Rounded.Home,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -324,13 +349,18 @@ fun OnboardingScreen(
                         3 -> OnboardingStepCard(
                             icon = Icons.Rounded.LocationOn,
                             title = "Check-ins & battery",
-                            subtitle = "Location check-ins stay city-level when you tap Check In. Battery sharing is completely optional and shows when it was last updated."
+                            subtitle = "Allow exact location so map pins and your home sit in the right spot. Battery sharing is completely optional and shows when it was last updated."
                         ) {
                             KithSecondaryButton(
-                                text = if (locationGranted) "City location ready" else "Allow city-level location",
+                                text = if (locationGranted) "Location ready" else "Allow exact location",
                                 icon = if (locationGranted) Icons.Rounded.Check else Icons.Rounded.LocationOn,
                                 onClick = {
-                                    locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                    locationLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -346,10 +376,10 @@ fun OnboardingScreen(
                         else -> OnboardingStepCard(
                             icon = Icons.Rounded.CalendarMonth,
                             title = "Plan without conflicts",
-                            subtitle = "Optionally show private \"Busy\" blocks from your device calendar so voting on hangout dates is effortless."
+                            subtitle = "Optionally view your personal device calendar inside Plans and show private busy dots so picking hangout dates is effortless."
                         ) {
                             KithSecondaryButton(
-                                text = if (showCalendarBusy) "Calendar busy preview on" else "Allow read-only busy preview",
+                                text = if (showCalendarBusy) "Calendar view enabled" else "Allow calendar access",
                                 icon = if (showCalendarBusy) Icons.Rounded.Check else Icons.Rounded.CalendarMonth,
                                 onClick = {
                                     calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
@@ -357,7 +387,7 @@ fun OnboardingScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text(
-                                text = "Event titles from your personal calendar are never read or uploaded to Kith.",
+                                text = "Your personal calendar events stay only on your device and are never uploaded or shared with your circle.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -388,6 +418,8 @@ fun OnboardingScreen(
                                 interests,
                                 genres,
                                 homeLabel.ifBlank { null },
+                                homeLat,
+                                homeLng,
                                 shareHome,
                                 shareBattery
                             )

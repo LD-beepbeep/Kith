@@ -18,6 +18,7 @@ data class KithUserSettings(
     val shareBattery: Boolean = false,
     val defaultGhostLocation: Boolean = false,
     val showCalendarBusy: Boolean = false,
+    val showPersonalCalendar: Boolean = true,
     val shareNowSpinning: Boolean = true,
     val notifyMessages: Boolean = true,
     val notifyFreePings: Boolean = true,
@@ -28,7 +29,9 @@ data class KithUserSettings(
     val mediaDataSaver: Boolean = false,
     val lastSeenFeedEpochMs: Long = 0L,
     val customInterests: List<String> = emptyList(),
-    val customGenres: List<String> = emptyList()
+    val customGenres: List<String> = emptyList(),
+    val themeId: String = "warm_sand",
+    val navBarStyle: String = "auto"
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -37,6 +40,7 @@ class SettingsPreferences(private val context: Context) {
         val SHARE_BATTERY = booleanPreferencesKey("share_battery")
         val DEFAULT_GHOST_LOCATION = booleanPreferencesKey("default_ghost_location")
         val SHOW_CALENDAR_BUSY = booleanPreferencesKey("show_calendar_busy")
+        val SHOW_PERSONAL_CALENDAR = booleanPreferencesKey("show_personal_calendar")
         val SHARE_NOW_SPINNING = booleanPreferencesKey("share_now_spinning")
         val NOTIFY_MESSAGES = booleanPreferencesKey("notify_messages")
         val NOTIFY_FREE_PINGS = booleanPreferencesKey("notify_free_pings")
@@ -48,6 +52,8 @@ class SettingsPreferences(private val context: Context) {
         val LAST_SEEN_FEED_MS = longPreferencesKey("last_seen_feed_ms")
         val CUSTOM_INTERESTS = stringPreferencesKey("custom_interests_csv")
         val CUSTOM_GENRES = stringPreferencesKey("custom_genres_csv")
+        val THEME_ID = stringPreferencesKey("theme_id")
+        val NAV_BAR_STYLE = stringPreferencesKey("nav_bar_style")
     }
 
     val settingsFlow: Flow<KithUserSettings> = context.kithSettingsDataStore.data.map { prefs ->
@@ -56,6 +62,7 @@ class SettingsPreferences(private val context: Context) {
             shareBattery = prefs[Keys.SHARE_BATTERY] ?: false,
             defaultGhostLocation = prefs[Keys.DEFAULT_GHOST_LOCATION] ?: false,
             showCalendarBusy = prefs[Keys.SHOW_CALENDAR_BUSY] ?: false,
+            showPersonalCalendar = prefs[Keys.SHOW_PERSONAL_CALENDAR] ?: true,
             shareNowSpinning = prefs[Keys.SHARE_NOW_SPINNING] ?: true,
             notifyMessages = prefs[Keys.NOTIFY_MESSAGES] ?: true,
             notifyFreePings = prefs[Keys.NOTIFY_FREE_PINGS] ?: true,
@@ -66,7 +73,9 @@ class SettingsPreferences(private val context: Context) {
             mediaDataSaver = prefs[Keys.MEDIA_DATA_SAVER] ?: false,
             lastSeenFeedEpochMs = prefs[Keys.LAST_SEEN_FEED_MS] ?: 0L,
             customInterests = decodeList(prefs[Keys.CUSTOM_INTERESTS]),
-            customGenres = decodeList(prefs[Keys.CUSTOM_GENRES])
+            customGenres = decodeList(prefs[Keys.CUSTOM_GENRES]),
+            themeId = prefs[Keys.THEME_ID] ?: "warm_sand",
+            navBarStyle = prefs[Keys.NAV_BAR_STYLE] ?: "auto"
         )
     }
 
@@ -84,6 +93,18 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun setShowCalendarBusy(enabled: Boolean) {
         context.kithSettingsDataStore.edit { it[Keys.SHOW_CALENDAR_BUSY] = enabled }
+    }
+
+    suspend fun setShowPersonalCalendar(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.SHOW_PERSONAL_CALENDAR] = enabled }
+    }
+
+    suspend fun setThemeId(themeId: String) {
+        context.kithSettingsDataStore.edit { it[Keys.THEME_ID] = themeId }
+    }
+
+    suspend fun setNavBarStyle(style: String) {
+        context.kithSettingsDataStore.edit { it[Keys.NAV_BAR_STYLE] = style }
     }
 
     suspend fun setShareNowSpinning(enabled: Boolean) {

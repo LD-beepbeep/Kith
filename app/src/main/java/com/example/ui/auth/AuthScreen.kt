@@ -18,16 +18,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,13 +51,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.ui.components.KithErrorBanner
+import com.example.ui.components.KithPillTabBar
 import com.example.ui.components.KithPrimaryButton
+import com.example.ui.components.KithSecondaryButton
+import com.example.ui.components.KithTabOption
+import com.example.ui.components.KithTextField
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AuthScreen(onAuthSuccess: () -> Unit) {
     val context = LocalContext.current
@@ -56,6 +75,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
     var isCheckingAutoSignIn by remember { mutableStateOf(true) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showEmailSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -92,7 +112,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 .widthIn(max = 500.dp)
                 .fillMaxSize()
                 .align(Alignment.Center)
-                .padding(horizontal = 28.dp, vertical = 28.dp),
+                .padding(horizontal = 28.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -135,13 +155,13 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         contentDescription = "Friends hanging out together",
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(248.dp)
+                            .height(220.dp)
                             .clip(MaterialTheme.shapes.extraLarge),
                         contentScale = ContentScale.Crop
                     )
                 }
 
-                Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
                 Text(
                     text = "Kith",
@@ -150,7 +170,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
                     text = "A calm, private place for your close circle.\nMoments, plans, music, and favorite spots.",
@@ -163,7 +183,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AnimatedVisibility(visible = errorMessage != null) {
                     errorMessage?.let { msg ->
@@ -202,15 +222,224 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(52.dp)
                         .testTag("google_sign_in_button")
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    KithSecondaryButton(
+                        text = "GitHub",
+                        icon = Icons.Rounded.Code,
+                        enabled = !isSigningIn && !isCheckingAutoSignIn,
+                        onClick = {
+                            errorMessage = null
+                            isSigningIn = true
+                            onGitHubSignInClicked(
+                                context = context,
+                                onAuthSuccess = {
+                                    isSigningIn = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isSigningIn = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isSigningIn = false
+                                }
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("github_sign_in_button")
+                    )
+                    KithSecondaryButton(
+                        text = "Email",
+                        icon = Icons.Rounded.Email,
+                        enabled = !isSigningIn && !isCheckingAutoSignIn,
+                        onClick = {
+                            errorMessage = null
+                            showEmailSheet = true
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("email_sign_in_button")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
 
                 Text(
                     text = "No strangers. No public follower counts.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+
+    if (showEmailSheet) {
+        var mode by remember { mutableIntStateOf(0) } // 0 = Sign in, 1 = Create account
+        var name by remember { mutableStateOf("") }
+        var email by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+        var showPassword by remember { mutableStateOf(false) }
+        var sheetError by remember { mutableStateOf<String?>(null) }
+        var sheetNotice by remember { mutableStateOf<String?>(null) }
+        var sheetBusy by remember { mutableStateOf(false) }
+
+        ModalBottomSheet(
+            onDismissRequest = { if (!sheetBusy) showEmailSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (mode == 0) "Sign in with email" else "Create your account",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                KithPillTabBar(
+                    options = listOf(
+                        KithTabOption(0, "Sign in"),
+                        KithTabOption(1, "Create account")
+                    ),
+                    selected = mode,
+                    onSelect = {
+                        mode = it
+                        sheetError = null
+                        sheetNotice = null
+                    }
+                )
+                if (sheetError != null) {
+                    KithErrorBanner(message = sheetError.orEmpty())
+                }
+                if (sheetNotice != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = sheetNotice.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                if (mode == 1) {
+                    KithTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = "Your name",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                KithTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = "Email address",
+                    leadingIcon = Icons.Rounded.Email,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_email_input")
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "Hide password" else "Show password"
+                            )
+                        }
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_password_input")
+                )
+                if (mode == 0) {
+                    TextButton(
+                        onClick = {
+                            sheetError = null
+                            sheetNotice = null
+                            sendPasswordReset(
+                                email = email,
+                                onSuccess = { sheetNotice = it },
+                                onError = { sheetError = it },
+                                scope = scope
+                            )
+                        },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Forgot password?")
+                    }
+                }
+                KithPrimaryButton(
+                    text = if (mode == 0) "Sign in" else "Create account",
+                    isLoading = sheetBusy,
+                    enabled = !sheetBusy && email.contains("@") && password.length >= 6,
+                    onClick = {
+                        sheetError = null
+                        sheetNotice = null
+                        sheetBusy = true
+                        if (mode == 0) {
+                            signInWithEmailPassword(
+                                email = email,
+                                password = password,
+                                onAuthSuccess = {
+                                    sheetBusy = false
+                                    showEmailSheet = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    sheetBusy = false
+                                    sheetError = msg
+                                },
+                                scope = scope
+                            )
+                        } else {
+                            signUpWithEmailPassword(
+                                displayName = name,
+                                email = email,
+                                password = password,
+                                onAuthSuccess = {
+                                    sheetBusy = false
+                                    showEmailSheet = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    sheetBusy = false
+                                    sheetError = msg
+                                },
+                                scope = scope
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("email_auth_submit_button")
                 )
             }
         }

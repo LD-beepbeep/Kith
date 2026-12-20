@@ -179,8 +179,6 @@ service cloud.firestore {
              (!('threadTitle' in data) || (data.threadTitle is string && data.threadTitle.size() <= 60)) &&
              (!('linkedEventId' in data) || (data.linkedEventId is string && data.linkedEventId.size() <= 128)) &&
              (!('linkedBucketId' in data) || (data.linkedBucketId is string && data.linkedBucketId.size() <= 128)) &&
-             (!('clubId' in data) || (data.clubId is string && data.clubId.size() <= 128)) &&
-             (!('clubName' in data) || (data.clubName is string && data.clubName.size() <= 60)) &&
              data.mediaType is string && data.mediaType in ['PHOTO', 'VIDEO', 'MUSIC', 'NOTE'] &&
              data.caption is string && data.caption.size() <= 600 &&
              (!('mediaPreviewB64' in data) || (data.mediaPreviewB64 is string && data.mediaPreviewB64.size() <= 350000)) &&
@@ -227,7 +225,7 @@ service cloud.firestore {
 
     function isValidThread(data) {
       return data.circleId is string && isValidId(data.circleId) &&
-             data.threadType is string && data.threadType in ['CLUB', 'DM', 'GROUP'] &&
+             data.threadType is string && data.threadType in ['DM', 'GROUP'] &&
              (!('creatorId' in data) || (data.creatorId is string && data.creatorId.size() <= 128)) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
              (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
@@ -572,7 +570,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'emoji', 'coverPhotoB64', 'pinnedMessageIds', 'memberUids', 'lastMessageText', 'lastSenderName', 'lastMessageAt', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(circleId) && isValidId(threadId) &&
                          (request.auth.uid in existing().memberUids &&
-                          (existing().threadType == 'GROUP' || existing().threadType == 'CLUB') &&
+                          existing().threadType == 'GROUP' &&
                           (!('creatorId' in existing()) || existing().creatorId == request.auth.uid || isCircleAdmin(circleId)));
 
         match /messages/{messageId} {

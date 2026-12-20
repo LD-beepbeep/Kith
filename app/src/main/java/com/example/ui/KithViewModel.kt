@@ -9,6 +9,7 @@ import com.example.data.ActivityNotification
 import com.example.data.CalendarBusyBlock
 import com.example.data.CompressedMediaResult
 import com.example.data.CompressionPreset
+import com.example.data.DeviceCalendarEvent
 import com.example.data.DeviceContextHelper
 import com.example.data.KithNotificationHelper
 import com.example.data.KithPlanningRepository
@@ -52,6 +53,7 @@ import com.example.widget.KithWidgetSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -62,6 +64,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -139,8 +142,33 @@ class KithViewModel(
             initialValue = emptyList()
         )
 
+    private val _gateRetryNonce = MutableStateFlow(0)
+
+    fun retryLoadCircle() {
+        viewModelScope.launch {
+            repository.refreshAuthToken(forceRefresh = true)
+            _gateRetryNonce.value += 1
+        }
+    }
+
+    private fun isPermissionDeniedError(error: Throwable): Boolean {
+        val fs = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        return fs?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+    }
+
     private fun <T> Flow<T>.toSafeUiState(label: String): Flow<UiState<T>> =
-        map<T, UiState<T>> { UiState.Success(it) }
+        retryWhen { cause, attempt ->
+            if (attempt < 2L && isPermissionDeniedError(cause)) {
+                repository.refreshAuthToken(forceRefresh = true)
+                delay(450L * (attempt + 1))
+                true
+            } else {
+                false
+            }
+        }
+            .map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -152,8 +180,11 @@ class KithViewModel(
             }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val gateState: StateFlow<GateState> = repository.observeUserAccount(currentUserId)
-        .toSafeUiState("account")
+    val gateState: StateFlow<GateState> = _gateRetryNonce
+        .flatMapLatest {
+            repository.observeUserAccount(currentUserId)
+                .toSafeUiState("account")
+        }
         .flatMapLatest { accountState ->
             when (accountState) {
                 is UiState.Loading -> flowOf(GateState.Loading)
@@ -185,7 +216,7 @@ class KithViewModel(
         val eventsFlow = planningRepository.observeEvents(circleId, currentUserId).toSafeUiState("events")
         val pollsFlow = planningRepository.observePolls(circleId, currentUserId).toSafeUiState("polls")
         val placesFlow = planningRepository.observePlaces(circleId, currentUserId).toSafeUiState("places")
-        val bucketFlow = planningRepository.observeBucketList(circleId, currentUserId).toSafeUiState("bucket list")
+        val bucketFlow = planningRepository.observeBucketList(circleId, currentUserId).toSafeUiState("shared list")
         val countdownsFlow = planningRepository.observeCountdowns(circleId, currentUserId).toSafeUiState("countdowns")
 
         return combine(
@@ -274,6 +305,9 @@ class KithViewModel(
     private val _busyBlocks = MutableStateFlow<List<CalendarBusyBlock>>(emptyList())
     val busyBlocks: StateFlow<List<CalendarBusyBlock>> = _busyBlocks.asStateFlow()
 
+    private val _personalCalendarEvents = MutableStateFlow<List<DeviceCalendarEvent>>(emptyList())
+    val personalCalendarEvents: StateFlow<List<DeviceCalendarEvent>> = _personalCalendarEvents.asStateFlow()
+
     private val baselineCircleIds = mutableSetOf<String>()
     private val knownMomentIds = mutableSetOf<String>()
     private val knownPollIds = mutableSetOf<String>()
@@ -299,6 +333,9 @@ class KithViewModel(
                         }
                         if (cfg.showCalendarBusy) {
                             refreshCalendarBusyBlocks()
+                        }
+                        if (cfg.showPersonalCalendar) {
+                            refreshPersonalCalendarEvents()
                         }
                     }
 
@@ -363,7 +400,7 @@ class KithViewModel(
                         space.bucketList.firstOrNull { it.id !in knownBucketIds && it.creatorId != currentUserId }?.let { b ->
                             notificationHelper.maybeNotify(
                                 cfg, NotificationCategory.BUCKET_LIST, b.id.hashCode(),
-                                "New bucket list idea",
+                                "New shared list idea",
                                 b.title,
                                 openTab = "plans"
                             )
@@ -440,6 +477,24 @@ class KithViewModel(
         } else {
             "Tap to propose a plan with your circle"
         }
+        val now = System.currentTimeMillis()
+        val nextCountdown = space.countdowns
+            .filter { it.targetDateEpochMs >= now - 86_400_000L }
+            .minByOrNull { it.targetDateEpochMs }
+        val countdownBadge = when {
+            nextCountdown != null -> {
+                val d = nextCountdown.daysRemaining(now)
+                if (d == 0L) "Today" else "${d}d"
+            }
+            nextEv != null -> {
+                val t = nextEv.eventDateEpochMs.takeIf { it > 0L } ?: nextEv.leadingProposedDateEpochMs() ?: 0L
+                if (t > now) {
+                    val d = ((t - now) / 86_400_000L)
+                    if (d == 0L) "Today" else "${d}d"
+                } else ""
+            }
+            else -> ""
+        }
         val freeLabel = when (freeList.size) {
             0 -> "No one marked free yet"
             1 -> "${freeList.first().displayName} is free"
@@ -452,6 +507,7 @@ class KithViewModel(
                 planTitle = nextEv?.title ?: "No upcoming plan yet",
                 planMeta = planMeta,
                 weatherBadge = weather,
+                countdownBadge = countdownBadge,
                 freeLabel = freeLabel,
                 firstFreeUid = freeList.firstOrNull()?.userId
             )
@@ -461,8 +517,17 @@ class KithViewModel(
     fun refreshCalendarBusyBlocks() {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            val end = now + 14L * 86_400_000L
+            val end = now + 30L * 86_400_000L
             _busyBlocks.value = DeviceContextHelper.loadBusyBlocks(appContext, now - 86_400_000L, end)
+        }
+    }
+
+    fun refreshPersonalCalendarEvents() {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val start = now - 14L * 86_400_000L
+            val end = now + 60L * 86_400_000L
+            _personalCalendarEvents.value = DeviceContextHelper.loadPersonalCalendarEvents(appContext, start, end)
         }
     }
 
@@ -529,6 +594,15 @@ class KithViewModel(
 
     private val _isCompressingMedia = MutableStateFlow(false)
     val isCompressingMedia: StateFlow<Boolean> = _isCompressingMedia.asStateFlow()
+
+    private val _videoUploadProgress = MutableStateFlow<Float?>(null)
+    val videoUploadProgress: StateFlow<Float?> = _videoUploadProgress.asStateFlow()
+
+    private val _videoUploadLabel = MutableStateFlow<String?>(null)
+    val videoUploadLabel: StateFlow<String?> = _videoUploadLabel.asStateFlow()
+
+    private val _pendingOnboardingCircleId = MutableStateFlow<String?>(null)
+    val pendingOnboardingCircleId: StateFlow<String?> = _pendingOnboardingCircleId.asStateFlow()
 
     private val _resolvedSpotifyTrack = MutableStateFlow<SpotifyTrackMetadata?>(null)
     val resolvedSpotifyTrack: StateFlow<SpotifyTrackMetadata?> = _resolvedSpotifyTrack.asStateFlow()
@@ -598,6 +672,19 @@ class KithViewModel(
         if (enabled) refreshCalendarBusyBlocks() else _busyBlocks.value = emptyList()
     }
 
+    fun setShowPersonalCalendar(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setShowPersonalCalendar(enabled)
+        if (enabled) refreshPersonalCalendarEvents() else _personalCalendarEvents.value = emptyList()
+    }
+
+    fun setThemeId(themeId: String) = viewModelScope.launch {
+        settingsPreferences.setThemeId(themeId)
+    }
+
+    fun setNavBarStyle(style: String) = viewModelScope.launch {
+        settingsPreferences.setNavBarStyle(style)
+    }
+
     fun setShareNowSpinning(enabled: Boolean) = viewModelScope.launch {
         settingsPreferences.setShareNowSpinning(enabled)
     }
@@ -615,6 +702,7 @@ class KithViewModel(
     }
 
     fun completeOnboarding(circleId: String?) = viewModelScope.launch {
+        _pendingOnboardingCircleId.value = null
         settingsPreferences.setOnboardingCompleted(true)
         repository.markOnboardingDone()
         if (circleId != null && settings.value.shareBattery) {
@@ -705,12 +793,32 @@ class KithViewModel(
                 topArtists = artists,
                 seedStarterGroups = seedStarterSpaces
             )
-            res.onSuccess {
+            res.onSuccess { newCircleId ->
+                // Trigger creator onboarding flow whenever a brand new circle is created
+                _pendingOnboardingCircleId.value = newCircleId
                 _actionMessage.value = "Created $circleName"
                 onSuccess()
             }.onFailure {
                 _gateError.value = it.localizedMessage ?: "Failed to create circle."
             }
+            _isBusy.value = false
+        }
+    }
+
+    fun deleteCircle(space: CircleSpaceData, allCircleIds: List<String>, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _activeThreadId.value = null
+            _selectedPostForComments.value = null
+            _selectedBucketForPhotos.value = null
+            repository.deleteCircle(space.circle, allCircleIds)
+                .onSuccess {
+                    _actionMessage.value = "Deleted ${space.circle.name}"
+                    onDeleted()
+                }
+                .onFailure {
+                    _actionMessage.value = it.localizedMessage ?: "Could not delete circle."
+                }
             _isBusy.value = false
         }
     }
@@ -764,9 +872,41 @@ class KithViewModel(
     fun compressSelectedVideo(context: Context, uri: Uri) {
         viewModelScope.launch {
             _isCompressingMedia.value = true
+            _videoUploadProgress.value = 0.08f
+            _videoUploadLabel.value = "Preparing video…"
+
+            val progressJob = launch {
+                val stages = listOf(
+                    0.22f to "Optimizing video…",
+                    0.46f to "Optimizing video…",
+                    0.68f to "Finishing up…",
+                    0.86f to "Almost ready…"
+                )
+                for ((pct, label) in stages) {
+                    delay(450L)
+                    if (_isCompressingMedia.value) {
+                        _videoUploadProgress.value = pct
+                        _videoUploadLabel.value = label
+                    }
+                }
+            }
+
             runCatching { MediaCompressor.compressAndResizeVideo(context, uri, activePreset()) }
-                .onSuccess { _compressedMedia.value = it }
-                .onFailure { _actionMessage.value = "Could not prepare selected video." }
+                .onSuccess {
+                    progressJob.cancel()
+                    _videoUploadProgress.value = 1f
+                    _videoUploadLabel.value = "Ready to post"
+                    _compressedMedia.value = it
+                    delay(350L)
+                    _videoUploadProgress.value = null
+                    _videoUploadLabel.value = null
+                }
+                .onFailure {
+                    progressJob.cancel()
+                    _videoUploadProgress.value = null
+                    _videoUploadLabel.value = null
+                    _actionMessage.value = "Could not prepare selected video."
+                }
             _isCompressingMedia.value = false
         }
     }
@@ -1249,7 +1389,7 @@ class KithViewModel(
     fun checkInWithGps(context: Context, circleId: String, note: String) {
         viewModelScope.launch {
             _isBusy.value = true
-            LocationHelper.fetchCoarseLocation(context).fold(
+            LocationHelper.fetchExactLocation(context).fold(
                 onSuccess = { resolved ->
                     repository.updateMyLocation(
                         circleId = circleId,
@@ -1374,7 +1514,7 @@ class KithViewModel(
     fun resolveGpsForProposal(context: Context) {
         viewModelScope.launch {
             _isBusy.value = true
-            LocationHelper.fetchCoarseLocation(context).fold(
+            LocationHelper.fetchExactLocation(context).fold(
                 onSuccess = { resolved ->
                     _syncedProposalLocation.value = resolved
                     _actionMessage.value = "Synced spot: ${resolved.label}"
@@ -1538,7 +1678,7 @@ class KithViewModel(
     fun syncEventLocationWithGps(context: Context, circleId: String, event: CircleEvent) {
         viewModelScope.launch {
             _isBusy.value = true
-            LocationHelper.fetchCoarseLocation(context).fold(
+            LocationHelper.fetchExactLocation(context).fold(
                 onSuccess = { resolved ->
                     planningRepository.syncEventLocation(
                         circleId = circleId,
@@ -1674,7 +1814,7 @@ class KithViewModel(
                 linkedThread = linkedThread,
                 circleMemberUids = space.circle.memberUids
             ).onSuccess {
-                _actionMessage.value = "Added to bucket list"
+                _actionMessage.value = "Added to list"
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "Could not add idea."
             }
@@ -1733,7 +1873,7 @@ class KithViewModel(
                         text = note.ifBlank { "Checked off: ${item.title}" },
                         messageType = ChatMessageType.MEMORY,
                         attachmentTitle = item.title,
-                        attachmentSubtitle = "Bucket list completed",
+                        attachmentSubtitle = "List item completed",
                         mediaPreviewB64 = compressed?.previewBase64
                     )
                 }
@@ -1743,7 +1883,7 @@ class KithViewModel(
                         authorName = me.displayName,
                         authorEmoji = me.avatarEmoji,
                         mediaType = if (compressed != null) PostMediaType.PHOTO else PostMediaType.NOTE,
-                        caption = note.ifBlank { "Checked off \"${item.title}\" from the bucket list" },
+                        caption = note.ifBlank { "Checked off \"${item.title}\" from the list" },
                         compressedMedia = compressed,
                         trackTitle = null,
                         trackArtist = null,
@@ -1857,6 +1997,13 @@ class KithViewModel(
     ) {
         viewModelScope.launch {
             _isBusy.value = true
+            // Auto-geocode home address so friend homes pin accurately on the map
+            val resolvedHome = if ((homeLat == null || homeLng == null || (homeLat == 0.0 && homeLng == 0.0)) && !homeAddressLabel.isNullOrBlank()) {
+                LocationHelper.geocodeSingle(appContext, homeAddressLabel)
+            } else null
+            val finalHomeLat = homeLat?.takeIf { it != 0.0 } ?: resolvedHome?.latitude
+            val finalHomeLng = homeLng?.takeIf { it != 0.0 } ?: resolvedHome?.longitude
+
             repository.updateProfileAndMusicDna(
                 circleId = space.circle.id,
                 displayName = displayName,
@@ -1873,8 +2020,8 @@ class KithViewModel(
                 nowSpinningUrl = nowSpinningUrl,
                 nowSpinningArtUrl = nowSpinningArtUrl,
                 homeAddressLabel = homeAddressLabel,
-                homeLat = homeLat,
-                homeLng = homeLng,
+                homeLat = finalHomeLat,
+                homeLng = finalHomeLng,
                 shareHomeAddress = shareHomeAddress,
                 shareBattery = shareBattery
             ).onSuccess {

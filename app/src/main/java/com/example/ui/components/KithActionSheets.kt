@@ -58,9 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.ui.theme.CharcoalInk
 import com.example.ui.theme.KithIcons
-import com.example.ui.theme.WarmCanvas
+import com.example.ui.theme.LocalKithExtendedColors
 
 data class FloatingNavItem<T>(
     val value: T,
@@ -78,6 +77,12 @@ fun <T> FloatingDarkNavBar(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ext = LocalKithExtendedColors.current
+    val navBg by animateColorAsState(
+        targetValue = ext.navBarContainer,
+        animationSpec = tween(220),
+        label = "nav_bar_container"
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -87,7 +92,10 @@ fun <T> FloatingDarkNavBar(
     ) {
         Surface(
             shape = CircleShape,
-            color = CharcoalInk,
+            color = navBg,
+            border = if (ext.navBarBorder != Color.Transparent) {
+                BorderStroke(0.8.dp, ext.navBarBorder)
+            } else null,
             shadowElevation = 10.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -103,12 +111,12 @@ fun <T> FloatingDarkNavBar(
                 items.forEach { item ->
                     val isSelected = item.value == selected
                     val bg by animateColorAsState(
-                        targetValue = if (isSelected) Color.White else Color.Transparent,
+                        targetValue = if (isSelected) ext.navBarActiveBg else Color.Transparent,
                         animationSpec = tween(180),
                         label = "nav_pill_bg"
                     )
                     val tint by animateColorAsState(
-                        targetValue = if (isSelected) CharcoalInk else Color.White.copy(alpha = 0.72f),
+                        targetValue = if (isSelected) ext.navBarActiveContent else ext.navBarInactiveContent,
                         animationSpec = tween(180),
                         label = "nav_pill_tint"
                     )
@@ -138,7 +146,7 @@ fun <T> FloatingDarkNavBar(
                                 Text(
                                     text = item.label,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = CharcoalInk,
+                                    color = tint,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -180,7 +188,7 @@ fun UnifiedReactRespondSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = WarmCanvas
+        containerColor = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier
@@ -357,7 +365,7 @@ fun MemoryBridgeSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = WarmCanvas
+        containerColor = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier

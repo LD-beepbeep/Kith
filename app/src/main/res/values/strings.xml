@@ -6,4 +6,7 @@
     <string name="widget_no_plan_sub">Tap to plan something with your circle</string>
     <string name="widget_free_default">No one marked free yet</string>
     <string name="widget_open_label">Open</string>
+    <string name="widget_action_feed">Feed</string>
+    <string name="widget_action_map">Map</string>
+    <string name="widget_action_plans">Plans</string>
 </resources>

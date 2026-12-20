@@ -89,7 +89,7 @@ fun CircleGateScreen(
         iconKey: String,
         genres: List<String>,
         artists: List<String>,
-        seedStarterClubs: Boolean
+        seedStarterGroup: Boolean
     ) -> Unit,
     onBackOrSignOut: () -> Unit
 ) {
@@ -100,7 +100,7 @@ fun CircleGateScreen(
     var inviteCode by remember { mutableStateOf("") }
     var circleName by remember { mutableStateOf("") }
     var circleDescription by remember { mutableStateOf("Just our close circle.") }
-    var seedClubs by remember { mutableStateOf(true) }
+    var seedStarterGroup by remember { mutableStateOf(true) }
 
     var displayName by remember { mutableStateOf(defaultName) }
     var handle by remember {
@@ -237,14 +237,14 @@ fun CircleGateScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { seedClubs = !seedClubs }
+                                    .clickable { seedStarterGroup = !seedStarterGroup }
                             ) {
                                 Checkbox(
-                                    checked = seedClubs,
-                                    onCheckedChange = { seedClubs = it }
+                                    checked = seedStarterGroup,
+                                    onCheckedChange = { seedStarterGroup = it }
                                 )
                                 Text(
-                                    text = "Include starter clubs (Sunday Vinyl & Supper Club)",
+                                    text = "Start with a Main Hangout group chat",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -373,7 +373,7 @@ fun CircleGateScreen(
                             selectedIconKey,
                             selectedGenres.toList(),
                             artists,
-                            seedClubs
+                            seedStarterGroup
                         )
                     }
                 },

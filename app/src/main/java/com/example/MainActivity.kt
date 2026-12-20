@@ -65,6 +65,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -76,10 +77,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -117,11 +120,9 @@ import com.example.ui.screens.PlansScreen
 import com.example.ui.screens.PlansSection
 import com.example.ui.screens.ProfileSheet
 import com.example.ui.screens.SettingsSheet
-import com.example.ui.theme.CharcoalInk
 import com.example.ui.theme.KithTheme
+import com.example.ui.theme.LocalKithExtendedColors
 import com.example.ui.theme.LocalKithReducedMotion
-import com.example.ui.theme.SunsetTerracotta
-import com.example.ui.theme.WarmCanvas
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -161,6 +162,13 @@ class MainActivity : ComponentActivity() {
             val deepLink by pendingDeepLinkState
 
             KithTheme(settings = settings) {
+                val view = LocalView.current
+                val isDark = LocalKithExtendedColors.current.isDark
+                SideEffect {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !isDark
+                    controller.isAppearanceLightNavigationBars = !isDark
+                }
                 AppContent(
                     settingsPreferences = settingsPreferences,
                     settings = settings,
@@ -245,7 +253,7 @@ private fun KithWarmSplashOverlay() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmCanvas),
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -254,7 +262,7 @@ private fun KithWarmSplashOverlay() {
         ) {
             Surface(
                 shape = CircleShape,
-                color = CharcoalInk,
+                color = MaterialTheme.colorScheme.onBackground,
                 shadowElevation = 6.dp,
                 modifier = Modifier.size(72.dp)
             ) {
@@ -262,7 +270,7 @@ private fun KithWarmSplashOverlay() {
                     Icon(
                         imageVector = Icons.Rounded.Groups,
                         contentDescription = "Kith",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.background,
                         modifier = Modifier.size(34.dp)
                     )
                 }
@@ -271,7 +279,7 @@ private fun KithWarmSplashOverlay() {
                 text = "Kith",
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
-                color = CharcoalInk
+                color = MaterialTheme.colorScheme.onBackground
             )
             Text(
                 text = "Your close circle, quietly connected",
@@ -319,13 +327,14 @@ private fun KithAuthenticatedRoot(
     val gateState by viewModel.gateState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val gateError by viewModel.gateError.collectAsStateWithLifecycle()
+    val pendingOnboardingCircleId by viewModel.pendingOnboardingCircleId.collectAsStateWithLifecycle()
 
     when (val state = gateState) {
         is GateState.Loading -> {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(WarmCanvas),
+                    .background(MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.Center
             ) {
                 KithLoadingState(message = "Opening your circle…")
@@ -336,18 +345,28 @@ private fun KithAuthenticatedRoot(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(WarmCanvas)
+                    .background(MaterialTheme.colorScheme.background)
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                KithEmptyState(
-                    icon = Icons.Rounded.CloudOff,
-                    title = "Could not load your circle",
-                    subtitle = state.message,
-                    actionLabel = "Sign out",
-                    onAction = { signOut(credentialManager, scope) },
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.widthIn(max = 420.dp)
-                )
+                ) {
+                    KithEmptyState(
+                        icon = Icons.Rounded.CloudOff,
+                        title = "Could not load your circle",
+                        subtitle = state.message,
+                        actionLabel = "Retry",
+                        onAction = { viewModel.retryLoadCircle() }
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = { signOut(credentialManager, scope) }
+                    ) {
+                        Text("Sign out", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
 
@@ -368,12 +387,12 @@ private fun KithAuthenticatedRoot(
 
         is GateState.Active -> {
             val space = state.space
-            if (!space.userAccount.onboardingDone && !settings.onboardingCompleted) {
+            if ((!space.userAccount.onboardingDone && !settings.onboardingCompleted) || pendingOnboardingCircleId == space.circle.id) {
                 OnboardingScreen(
                     space = space,
                     initialShareBattery = settings.shareBattery,
                     initialShowCalendarBusy = settings.showCalendarBusy,
-                    onSaveProfileBasics = { bio, interests, genres, homeLabel, shareHome, shareBattery ->
+                    onSaveProfileBasics = { bio, interests, genres, homeLabel, homeLat, homeLng, shareHome, shareBattery ->
                         val me = space.currentMember
                         viewModel.updateProfileAndMusic(
                             space = space,
@@ -391,6 +410,8 @@ private fun KithAuthenticatedRoot(
                             nowSpinningUrl = me?.nowSpinningUrl,
                             nowSpinningArtUrl = me?.nowSpinningArtUrl,
                             homeAddressLabel = homeLabel,
+                            homeLat = homeLat,
+                            homeLng = homeLng,
                             shareHomeAddress = shareHome,
                             shareBattery = shareBattery
                         )
@@ -433,14 +454,23 @@ private fun KithMainShell(
     val bucketPhotosState by viewModel.bucketPhotosState.collectAsStateWithLifecycle()
     val weatherByKey by viewModel.weatherByKey.collectAsStateWithLifecycle()
     val busyBlocks by viewModel.busyBlocks.collectAsStateWithLifecycle()
+    val personalCalendarEvents by viewModel.personalCalendarEvents.collectAsStateWithLifecycle()
     val compressedMedia by viewModel.compressedMedia.collectAsStateWithLifecycle()
     val isCompressingMedia by viewModel.isCompressingMedia.collectAsStateWithLifecycle()
+    val videoUploadProgress by viewModel.videoUploadProgress.collectAsStateWithLifecycle()
+    val videoUploadLabel by viewModel.videoUploadLabel.collectAsStateWithLifecycle()
     val resolvedSpotify by viewModel.resolvedSpotifyTrack.collectAsStateWithLifecycle()
     val isResolvingSpotify by viewModel.isResolvingSpotify.collectAsStateWithLifecycle()
     val syncedProposalLocation by viewModel.syncedProposalLocation.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val gateError by viewModel.gateError.collectAsStateWithLifecycle()
+
+    LaunchedEffect(settings.showPersonalCalendar) {
+        if (settings.showPersonalCalendar) {
+            viewModel.refreshPersonalCalendarEvents()
+        }
+    }
 
     val voiceRecorder = remember(context) { VoiceRecorderManager(context.applicationContext) }
     val voicePlayer = remember(context) { VoicePlayerManager(context.applicationContext) }
@@ -560,7 +590,7 @@ private fun KithMainShell(
         val isWide = maxWidth >= 600.dp
 
         Scaffold(
-            containerColor = WarmCanvas,
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = if (inFullScreenChat) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
@@ -620,8 +650,8 @@ private fun KithMainShell(
                                             badge = {
                                                 if (activityItems.isNotEmpty()) {
                                                     Badge(
-                                                        containerColor = SunsetTerracotta,
-                                                        contentColor = Color.White
+                                                        containerColor = MaterialTheme.colorScheme.primary,
+                                                        contentColor = MaterialTheme.colorScheme.onPrimary
                                                     ) {
                                                         Text(activityItems.size.coerceAtMost(9).toString())
                                                     }
@@ -675,7 +705,7 @@ private fun KithMainShell(
                                 )
                             }
                         },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = WarmCanvas)
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
                     )
                 }
             },
@@ -706,9 +736,9 @@ private fun KithMainShell(
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         val railColors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = Color.White,
-                            selectedTextColor = CharcoalInk,
-                            indicatorColor = CharcoalInk,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedTextColor = MaterialTheme.colorScheme.onBackground,
+                            indicatorColor = MaterialTheme.colorScheme.primary,
                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -777,6 +807,8 @@ private fun KithMainShell(
                                     lastSeenFeedEpochMs = settings.lastSeenFeedEpochMs,
                                     compressedMedia = compressedMedia,
                                     isCompressingMedia = isCompressingMedia,
+                                    videoUploadProgress = videoUploadProgress,
+                                    videoUploadLabel = videoUploadLabel,
                                     resolvedSpotify = resolvedSpotify,
                                     isResolvingSpotify = isResolvingSpotify,
                                     isRecordingVoice = isRecordingVoice,
@@ -963,6 +995,9 @@ private fun KithMainShell(
                                     currentUserId = currentUserId,
                                     weatherByKey = weatherByKey,
                                     busyBlocks = busyBlocks,
+                                    personalCalendarEvents = personalCalendarEvents,
+                                    showPersonalCalendar = settings.showPersonalCalendar,
+                                    onSetShowPersonalCalendar = { viewModel.setShowPersonalCalendar(it) },
                                     isBusy = isBusy,
                                     initialSection = plansInitialSection,
                                     bucketPhotosState = bucketPhotosState,
@@ -1043,7 +1078,7 @@ private fun KithMainShell(
             isBusy = isBusy,
             onPrepareAvatarPhoto = { uri, onReady -> viewModel.prepareAvatarPhoto(context, uri, onReady) },
             onResolveSpotify = { url -> viewModel.resolveSpotifyLink(url) },
-            onSaveProfile = { name, handle, bio, iconKey, photoB64, interests, genres, artists, sProfile, sTitle, sArtist, sUrl, sArt, homeLabel, shareHome, shareBattery ->
+            onSaveProfile = { name, handle, bio, iconKey, photoB64, interests, genres, artists, sProfile, sTitle, sArtist, sUrl, sArt, homeLabel, homeLat, homeLng, shareHome, shareBattery ->
                 viewModel.updateProfileAndMusic(
                     space = space,
                     displayName = name,
@@ -1060,24 +1095,15 @@ private fun KithMainShell(
                     nowSpinningUrl = sUrl,
                     nowSpinningArtUrl = sArt,
                     homeAddressLabel = homeLabel,
+                    homeLat = homeLat,
+                    homeLng = homeLng,
                     shareHomeAddress = shareHome,
                     shareBattery = shareBattery
                 )
             },
-            onUpdateCircleIdentity = { name, desc, coverB64 ->
-                viewModel.updateCircleIdentity(space, name, desc, coverB64)
-            },
-            onToggleCircleAdmin = { targetUid, makeAdmin ->
-                viewModel.toggleCircleAdmin(space, targetUid, makeAdmin)
-            },
-            onRemoveCircleMember = { targetUid ->
-                viewModel.removeCircleMember(space, targetUid)
-            },
-            onOpenFriendProfile = { viewingFriend = it },
             onTogglePinPost = { postId -> viewModel.togglePinPost(space, postId) },
             onAddCollectionPhoto = { album, caption, uri -> viewModel.addPhotoToCollection(context, space, album, caption, uri) },
             onDeleteCollectionPhoto = { photoId -> viewModel.deleteCollectionPhoto(space.circle.id, photoId) },
-            onGenerateInviteCode = { onCreated -> viewModel.generateFreshInviteCode(space, onCreated) },
             onDismiss = {
                 viewModel.clearResolvedSpotify()
                 showProfileSheet = false
@@ -1087,13 +1113,61 @@ private fun KithMainShell(
 
     if (showSettingsSheet) {
         SettingsSheet(
+            space = space,
+            currentUserId = currentUserId,
             settings = settings,
+            isBusy = isBusy,
+            onSetThemeId = { viewModel.setThemeId(it) },
+            onSetNavBarStyle = { viewModel.setNavBarStyle(it) },
             onSetShareBattery = { viewModel.setShareBattery(space.circle.id, it) },
             onSetDefaultGhostLocation = { viewModel.setDefaultGhostLocation(it) },
             onSetShowCalendarBusy = { viewModel.setShowCalendarBusy(it) },
+            onSetShowPersonalCalendar = { viewModel.setShowPersonalCalendar(it) },
             onSetShareNowSpinning = { viewModel.setShareNowSpinning(it) },
             onSetMediaDataSaver = { viewModel.setMediaDataSaver(it) },
             onSetNotificationToggle = { cat, enabled -> viewModel.setNotificationToggle(cat, enabled) },
+            onSaveHomeSettings = { label, lat, lng, shareHome ->
+                val me = space.currentMember
+                viewModel.updateProfileAndMusic(
+                    space = space,
+                    displayName = me?.displayName ?: space.userAccount.displayName,
+                    handle = me?.handle ?: space.userAccount.handle,
+                    bio = me?.bio ?: space.userAccount.bio,
+                    avatarEmoji = me?.avatarEmoji ?: space.userAccount.avatarEmoji,
+                    avatarPhotoB64 = me?.avatarPhotoB64 ?: space.userAccount.avatarPhotoB64,
+                    interests = me?.interests ?: space.userAccount.interests,
+                    musicGenres = me?.musicGenres ?: space.userAccount.musicGenres,
+                    topArtists = me?.topArtists ?: space.userAccount.topArtists,
+                    spotifyProfileUrl = space.userAccount.spotifyProfileUrl,
+                    nowSpinningTitle = me?.nowSpinningTitle,
+                    nowSpinningArtist = me?.nowSpinningArtist,
+                    nowSpinningUrl = me?.nowSpinningUrl,
+                    nowSpinningArtUrl = me?.nowSpinningArtUrl,
+                    homeAddressLabel = label,
+                    homeLat = lat,
+                    homeLng = lng,
+                    shareHomeAddress = shareHome,
+                    shareBattery = settings.shareBattery
+                )
+            },
+            onPrepareCoverPhoto = { uri, onReady -> viewModel.prepareAvatarPhoto(context, uri, onReady) },
+            onUpdateCircleIdentity = { name, desc, coverB64 ->
+                viewModel.updateCircleIdentity(space, name, desc, coverB64)
+            },
+            onToggleCircleAdmin = { targetUid, makeAdmin ->
+                viewModel.toggleCircleAdmin(space, targetUid, makeAdmin)
+            },
+            onRemoveCircleMember = { targetUid ->
+                viewModel.removeCircleMember(space, targetUid)
+            },
+            onGenerateInviteCode = { onCreated -> viewModel.generateFreshInviteCode(space, onCreated) },
+            onDeleteCircle = {
+                viewModel.deleteCircle(
+                    space = space,
+                    allCircleIds = userCircles.map { it.id }.ifEmpty { listOf(space.circle.id) }
+                )
+            },
+            onOpenFriendProfile = { viewingFriend = it },
             onOpenCircleManager = { showCircleSwitcher = true },
             onSignOut = onSignOut,
             onDismiss = { showSettingsSheet = false }

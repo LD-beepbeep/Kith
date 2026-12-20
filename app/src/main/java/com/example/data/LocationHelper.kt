@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.location.Geocoder
+import android.location.Location
 import android.net.Uri
 import android.os.Build
 import com.google.android.gms.location.LocationServices
@@ -12,27 +13,44 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import kotlin.coroutines.resume
 
 data class ResolvedLocation(
     val latitude: Double,
     val longitude: Double,
-    val label: String
+    val label: String,
+    val shortLabel: String = label
 )
 
 object LocationHelper {
     @SuppressLint("MissingPermission")
-    suspend fun fetchCoarseLocation(context: Context): Result<ResolvedLocation> =
+    suspend fun fetchExactLocation(context: Context): Result<ResolvedLocation> =
         withContext(Dispatchers.IO) {
             try {
                 val client = LocationServices.getFusedLocationProviderClient(context)
                 val cts = CancellationTokenSource()
-                val location = suspendCancellableCoroutine { cont ->
+                val highLoc: Location? = suspendCancellableCoroutine<Location?> { cont ->
                     cont.invokeOnCancellation { cts.cancel() }
                     client.getCurrentLocation(
-                        Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                        Priority.PRIORITY_HIGH_ACCURACY,
                         cts.token
+                    ).addOnSuccessListener { loc ->
+                        if (cont.isActive) cont.resume(loc)
+                    }.addOnFailureListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+                val location: Location? = highLoc ?: suspendCancellableCoroutine<Location?> { cont ->
+                    val fallbackCts = CancellationTokenSource()
+                    cont.invokeOnCancellation { fallbackCts.cancel() }
+                    client.getCurrentLocation(
+                        Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                        fallbackCts.token
                     ).addOnSuccessListener { loc ->
                         if (cont.isActive) cont.resume(loc)
                     }.addOnFailureListener {
@@ -42,7 +60,7 @@ object LocationHelper {
 
                 if (location == null) {
                     return@withContext Result.failure(
-                        IllegalStateException("Location unavailable right now. Try entering a spot manually.")
+                        IllegalStateException("Location unavailable right now. Search for an address instead.")
                     )
                 }
 
@@ -51,13 +69,134 @@ object LocationHelper {
                     ResolvedLocation(
                         latitude = location.latitude,
                         longitude = location.longitude,
-                        label = label
+                        label = label,
+                        shortLabel = label
                     )
                 )
             } catch (e: Exception) {
                 Result.failure(e)
             }
         }
+
+    // Keep alias for existing callers
+    suspend fun fetchCoarseLocation(context: Context): Result<ResolvedLocation> =
+        fetchExactLocation(context)
+
+    suspend fun searchLocations(
+        context: Context,
+        query: String,
+        limit: Int = 8
+    ): List<ResolvedLocation> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return@withContext emptyList()
+
+        // 1. OpenStreetMap Nominatim (returns exact street + multiple city matches worldwide)
+        val nominatimResults = runCatching { queryNominatim(trimmed, limit) }.getOrDefault(emptyList())
+        if (nominatimResults.isNotEmpty()) return@withContext nominatimResults
+
+        // 2. Fallback to Android Geocoder
+        runCatching { queryAndroidGeocoder(context, trimmed, limit) }.getOrDefault(emptyList())
+    }
+
+    suspend fun geocodeSingle(context: Context, address: String): ResolvedLocation? {
+        val trimmed = address.trim()
+        if (trimmed.length < 2) return null
+        return searchLocations(context, trimmed, limit = 1).firstOrNull()
+    }
+
+    private fun queryNominatim(query: String, limit: Int): List<ResolvedLocation> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = URL("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=$limit&q=$encoded")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5000
+            readTimeout = 6000
+            setRequestProperty("User-Agent", "KithFriendApp/1.0 (Android)")
+            setRequestProperty("Accept-Language", Locale.getDefault().language.ifBlank { "en" })
+        }
+        return try {
+            if (conn.responseCode !in 200..299) return emptyList()
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val array = JSONArray(body)
+            val results = mutableListOf<ResolvedLocation>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                val displayName = obj.optString("display_name").take(140)
+                val addr = obj.optJSONObject("address")
+                val shortLabel = if (addr != null) {
+                    val road = listOfNotNull(
+                        addr.optString("road").takeIf { it.isNotBlank() },
+                        addr.optString("house_number").takeIf { it.isNotBlank() }
+                    ).joinToString(" ")
+                    val city = addr.optString("city")
+                        .ifBlank { addr.optString("town") }
+                        .ifBlank { addr.optString("village") }
+                        .ifBlank { addr.optString("municipality") }
+                        .ifBlank { addr.optString("suburb") }
+                    val country = addr.optString("country")
+                    listOfNotNull(
+                        road.takeIf { it.isNotBlank() } ?: obj.optString("name").takeIf { it.isNotBlank() },
+                        city.takeIf { it.isNotBlank() },
+                        country.takeIf { it.isNotBlank() }
+                    ).distinct().joinToString(", ")
+                } else {
+                    displayName.split(",").take(3).joinToString(",").trim()
+                }
+                if (shortLabel.isNotBlank() || displayName.isNotBlank()) {
+                    results += ResolvedLocation(
+                        latitude = lat,
+                        longitude = lon,
+                        label = shortLabel.ifBlank { displayName },
+                        shortLabel = displayName.ifBlank { shortLabel }
+                    )
+                }
+            }
+            results.distinctBy { "${it.label}|${"%.4f".format(Locale.US, it.latitude)}" }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun queryAndroidGeocoder(
+        context: Context,
+        query: String,
+        limit: Int
+    ): List<ResolvedLocation> {
+        if (!Geocoder.isPresent()) return emptyList()
+        val geocoder = Geocoder(context, Locale.getDefault())
+        val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            suspendCancellableCoroutine { cont ->
+                geocoder.getFromLocationName(query, limit) { list ->
+                    if (cont.isActive) cont.resume(list)
+                }
+            }
+        } else {
+            geocoder.getFromLocationName(query, limit) ?: emptyList()
+        }
+        return addresses.mapNotNull { addr ->
+            val street = listOfNotNull(addr.thoroughfare, addr.subThoroughfare).joinToString(" ").trim()
+            val city = addr.locality ?: addr.subAdminArea ?: addr.adminArea
+            val fullLine = (0..addr.maxAddressLineIndex)
+                .mapNotNull { idx -> addr.getAddressLine(idx) }
+                .joinToString(", ")
+                .trim()
+            val label = listOfNotNull(
+                street.takeIf { it.isNotBlank() } ?: addr.featureName?.takeIf { it.isNotBlank() },
+                city?.takeIf { it.isNotBlank() },
+                addr.countryName?.takeIf { it.isNotBlank() }
+            ).distinct().joinToString(", ").ifBlank { fullLine }
+            if (label.isBlank()) null
+            else ResolvedLocation(
+                latitude = addr.latitude,
+                longitude = addr.longitude,
+                label = label.take(140),
+                shortLabel = fullLine.ifBlank { label }.take(160)
+            )
+        }
+    }
 
     @Suppress("DEPRECATION")
     private suspend fun reverseGeocodeLabel(
@@ -66,7 +205,7 @@ object LocationHelper {
         longitude: Double
     ): String {
         if (!Geocoder.isPresent()) {
-            return String.format(Locale.US, "%.3f, %.3f", latitude, longitude)
+            return String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
         }
         val geocoder = Geocoder(context, Locale.getDefault())
         return runCatching {
@@ -74,14 +213,15 @@ object LocationHelper {
                 suspendCancellableCoroutine { cont ->
                     geocoder.getFromLocation(latitude, longitude, 1) { addresses ->
                         val addr = addresses.firstOrNull()
+                        val street = listOfNotNull(addr?.thoroughfare, addr?.subThoroughfare).joinToString(" ").trim()
                         val text = listOfNotNull(
-                            addr?.subLocality,
+                            street.takeIf { it.isNotBlank() } ?: addr?.subLocality,
                             addr?.locality ?: addr?.adminArea
                         ).distinct().joinToString(", ")
                         if (cont.isActive) {
                             cont.resume(
                                 text.ifBlank {
-                                    String.format(Locale.US, "%.3f, %.3f", latitude, longitude)
+                                    String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
                                 }
                             )
                         }
@@ -89,16 +229,17 @@ object LocationHelper {
                 }
             } else {
                 val addr = geocoder.getFromLocation(latitude, longitude, 1)?.firstOrNull()
+                val street = listOfNotNull(addr?.thoroughfare, addr?.subThoroughfare).joinToString(" ").trim()
                 val text = listOfNotNull(
-                    addr?.subLocality,
+                    street.takeIf { it.isNotBlank() } ?: addr?.subLocality,
                     addr?.locality ?: addr?.adminArea
                 ).distinct().joinToString(", ")
                 text.ifBlank {
-                    String.format(Locale.US, "%.3f, %.3f", latitude, longitude)
+                    String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
                 }
             }
         }.getOrElse {
-            String.format(Locale.US, "%.3f, %.3f", latitude, longitude)
+            String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
         }
     }
 

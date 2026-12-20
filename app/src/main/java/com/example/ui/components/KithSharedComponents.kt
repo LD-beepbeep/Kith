@@ -3,10 +3,16 @@ package com.example.ui.components
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.LruCache
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,8 +39,12 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -64,21 +75,34 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.data.LocationHelper
+import com.example.data.ResolvedLocation
 import com.example.data.SpotifyClient
 import com.example.data.WeatherForecast
-import com.example.ui.theme.FreePingContainer
-import com.example.ui.theme.FreePingGreen
 import com.example.ui.theme.KithIcons
+import com.example.ui.theme.LocalKithExtendedColors
 import com.example.ui.theme.LocalKithReducedMotion
-import com.example.ui.theme.MistBlueBento
-import com.example.ui.theme.MistBlueInk
-import com.example.ui.theme.MistySage
-import com.example.ui.theme.SageConfirmed
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private object Base64BitmapCache {
+    private val cache = LruCache<Int, ImageBitmap>(48)
+
+    fun getOrDecode(base64: String): ImageBitmap? {
+        val key = base64.hashCode() xor (base64.length * 31)
+        cache.get(key)?.let { return it }
+        val decoded = runCatching {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull() ?: return null
+        cache.put(key, decoded)
+        return decoded
+    }
+}
 
 @Composable
 fun Base64Photo(
@@ -89,10 +113,7 @@ fun Base64Photo(
 ) {
     val reducedMotion = LocalKithReducedMotion.current
     val imageBitmap: ImageBitmap? = remember(base64) {
-        runCatching {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
+        Base64BitmapCache.getOrDecode(base64)
     }
 
     if (imageBitmap != null) {
@@ -100,7 +121,7 @@ fun Base64Photo(
         LaunchedEffect(base64) { visible = true }
         val alpha by animateFloatAsState(
             targetValue = if (visible) 1f else 0f,
-            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
+            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
             label = "photo_fade"
         )
         Image(
@@ -134,8 +155,9 @@ fun FriendAvatarBubble(
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentTint: Color = MaterialTheme.colorScheme.onPrimaryContainer
 ) {
+    val ext = LocalKithExtendedColors.current
     val ringBrush = when {
-        isFreeNow -> Brush.linearGradient(listOf(FreePingGreen, SageConfirmed))
+        isFreeNow -> Brush.linearGradient(listOf(ext.freeInk, ext.sageInk))
         highlightRing -> Brush.linearGradient(
             listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
         )
@@ -188,7 +210,7 @@ fun FriendAvatarBubble(
                     .align(Alignment.BottomEnd)
                     .size((size * 0.28f).coerceIn(10.dp, 14.dp))
                     .clip(CircleShape)
-                    .background(FreePingGreen)
+                    .background(ext.freeInk)
                     .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
             )
         }
@@ -200,8 +222,9 @@ fun WeatherBadgePill(
     forecast: WeatherForecast,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (forecast.isRainy) MistBlueBento else MistySage
-    val fg = if (forecast.isRainy) MistBlueInk else SageConfirmed
+    val ext = LocalKithExtendedColors.current
+    val bg = if (forecast.isRainy) ext.mistBg else ext.sageBg
+    val fg = if (forecast.isRainy) ext.mistInk else ext.sageInk
     Surface(
         shape = CircleShape,
         color = bg,
@@ -269,9 +292,10 @@ fun FreeStatusPill(
     label: String = "Free now",
     modifier: Modifier = Modifier
 ) {
+    val ext = LocalKithExtendedColors.current
     Surface(
         shape = CircleShape,
-        color = FreePingContainer,
+        color = ext.freeBg,
         modifier = modifier
     ) {
         Row(
@@ -283,12 +307,12 @@ fun FreeStatusPill(
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(FreePingGreen)
+                    .background(ext.freeInk)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = FreePingGreen,
+                color = ext.freeInk,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
@@ -566,4 +590,146 @@ fun formatDurationMs(durationMs: Long): String {
     val mins = totalSec / 60L
     val secs = totalSec % 60L
     return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+
+@Composable
+fun LocationSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onLocationSelected: (ResolvedLocation) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    placeholder: String? = "Search street, venue, or city",
+    leadingIcon: ImageVector = Icons.Rounded.LocationOn
+) {
+    val context = LocalContext.current
+    var suggestions by remember { mutableStateOf<List<ResolvedLocation>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var skipNextQuery by remember { mutableStateOf(false) }
+
+    LaunchedEffect(value) {
+        if (skipNextQuery) {
+            skipNextQuery = false
+            return@LaunchedEffect
+        }
+        val query = value.trim()
+        if (query.length < 3) {
+            suggestions = emptyList()
+            isSearching = false
+            return@LaunchedEffect
+        }
+        delay(350L)
+        isSearching = true
+        suggestions = LocationHelper.searchLocations(context, query, limit = 6)
+        isSearching = false
+    }
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        KithTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = label,
+            placeholder = placeholder,
+            leadingIcon = leadingIcon,
+            trailingIcon = {
+                when {
+                    isSearching -> CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                    value.isNotEmpty() -> IconButton(
+                        onClick = {
+                            onValueChange("")
+                            suggestions = emptyList()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear location",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    else -> Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        AnimatedVisibility(
+            visible = suggestions.isNotEmpty(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    suggestions.forEachIndexed { idx, result ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    skipNextQuery = true
+                                    onValueChange(result.label)
+                                    suggestions = emptyList()
+                                    onLocationSelected(result)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocationOn,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = result.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (result.shortLabel.isNotBlank() && result.shortLabel != result.label) {
+                                    Text(
+                                        text = result.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (idx < suggestions.lastIndex) {
+                            HorizontalDivider(
+                                thickness = 0.6.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

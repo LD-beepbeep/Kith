@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
@@ -16,6 +17,7 @@ data class KithWidgetSnapshot(
     val planTitle: String = "No upcoming plan yet",
     val planMeta: String = "Tap to propose something with your circle",
     val weatherBadge: String = "Open Kith",
+    val countdownBadge: String = "",
     val freeLabel: String = "No one marked free yet",
     val firstFreeUid: String? = null
 )
@@ -26,6 +28,7 @@ object KithWidgetCache {
     private const val KEY_PLAN_TITLE = "plan_title"
     private const val KEY_PLAN_META = "plan_meta"
     private const val KEY_WEATHER = "weather_badge"
+    private const val KEY_COUNTDOWN = "countdown_badge"
     private const val KEY_FREE_LABEL = "free_label"
     private const val KEY_FIRST_FREE_UID = "first_free_uid"
 
@@ -35,6 +38,7 @@ object KithWidgetCache {
             .putString(KEY_PLAN_TITLE, snapshot.planTitle)
             .putString(KEY_PLAN_META, snapshot.planMeta)
             .putString(KEY_WEATHER, snapshot.weatherBadge)
+            .putString(KEY_COUNTDOWN, snapshot.countdownBadge)
             .putString(KEY_FREE_LABEL, snapshot.freeLabel)
             .putString(KEY_FIRST_FREE_UID, snapshot.firstFreeUid)
             .apply()
@@ -56,6 +60,7 @@ object KithWidgetCache {
                 ?: context.getString(R.string.widget_no_plan_sub),
             weatherBadge = prefs.getString(KEY_WEATHER, context.getString(R.string.widget_weather_default))
                 ?: context.getString(R.string.widget_weather_default),
+            countdownBadge = prefs.getString(KEY_COUNTDOWN, "") ?: "",
             freeLabel = prefs.getString(KEY_FREE_LABEL, context.getString(R.string.widget_free_default))
                 ?: context.getString(R.string.widget_free_default),
             firstFreeUid = prefs.getString(KEY_FIRST_FREE_UID, null)
@@ -74,6 +79,22 @@ class KithHomeWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        private fun openTabIntent(context: Context, requestCode: Int, tab: String, dmUid: String? = null): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(KithNotificationHelper.EXTRA_OPEN_TAB, tab)
+                if (!dmUid.isNullOrBlank()) {
+                    putExtra(KithNotificationHelper.EXTRA_OPEN_DM_UID, dmUid)
+                }
+            }
+            return PendingIntent.getActivity(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
         fun updateAll(
             context: Context,
             appWidgetManager: AppWidgetManager,
@@ -88,32 +109,21 @@ class KithHomeWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_plan_meta, snapshot.planMeta)
                 views.setTextViewText(R.id.widget_free_text, snapshot.freeLabel)
 
-                val plansIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    putExtra(KithNotificationHelper.EXTRA_OPEN_TAB, "plans")
+                if (snapshot.countdownBadge.isNotBlank()) {
+                    views.setViewVisibility(R.id.widget_countdown, View.VISIBLE)
+                    views.setTextViewText(R.id.widget_countdown, snapshot.countdownBadge)
+                } else {
+                    views.setViewVisibility(R.id.widget_countdown, View.GONE)
                 }
-                val plansPending = PendingIntent.getActivity(
-                    context,
-                    widgetId * 10 + 1,
-                    plansIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                views.setOnClickPendingIntent(R.id.widget_root, plansPending)
 
-                val freeIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    putExtra(KithNotificationHelper.EXTRA_OPEN_TAB, "chats")
-                    if (!snapshot.firstFreeUid.isNullOrBlank()) {
-                        putExtra(KithNotificationHelper.EXTRA_OPEN_DM_UID, snapshot.firstFreeUid)
-                    }
-                }
-                val freePending = PendingIntent.getActivity(
-                    context,
-                    widgetId * 10 + 2,
-                    freeIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                views.setOnClickPendingIntent(R.id.widget_root, openTabIntent(context, widgetId * 10 + 1, "plans"))
+                views.setOnClickPendingIntent(
+                    R.id.widget_free_row,
+                    openTabIntent(context, widgetId * 10 + 2, "chats", snapshot.firstFreeUid)
                 )
-                views.setOnClickPendingIntent(R.id.widget_free_row, freePending)
+                views.setOnClickPendingIntent(R.id.widget_action_feed, openTabIntent(context, widgetId * 10 + 3, "feed"))
+                views.setOnClickPendingIntent(R.id.widget_action_map, openTabIntent(context, widgetId * 10 + 4, "map"))
+                views.setOnClickPendingIntent(R.id.widget_action_plans, openTabIntent(context, widgetId * 10 + 5, "plans"))
 
                 appWidgetManager.updateAppWidget(widgetId, views)
             }

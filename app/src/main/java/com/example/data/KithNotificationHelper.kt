@@ -21,7 +21,7 @@ enum class NotificationCategory(val label: String, val channelId: String) {
     MOMENTS("New moments", "kith_moments"),
     POLLS("Group polls & results", "kith_polls"),
     EVENTS_COUNTDOWNS("Plans & countdowns", "kith_events"),
-    BUCKET_LIST("Bucket list updates", "kith_bucket")
+    BUCKET_LIST("Shared list updates", "kith_bucket")
 }
 
 data class ActivityNotification(
@@ -227,7 +227,7 @@ class KithNotificationHelper(private val context: Context) {
             items += ActivityNotification(
                 id = "bucket_${b.id}",
                 category = NotificationCategory.BUCKET_LIST,
-                title = if (b.completed) "Completed: ${b.title}" else "Bucket list: ${b.title}",
+                title = if (b.completed) "Completed: ${b.title}" else "List: ${b.title}",
                 subtitle = if (b.completed) (b.completionNote ?: "Marked completed") else "${b.voteUids.size} votes",
                 timestampMs = (b.updatedAt ?: b.createdAt)?.toDate()?.time ?: now,
                 deepLinkTab = "plans"
