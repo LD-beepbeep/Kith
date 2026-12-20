@@ -386,7 +386,7 @@ object KithThemeCatalog {
                 navBarActiveBg = Color(0xFFEA8B4B),
                 navBarActiveContent = Color(0xFF1B0C02),
                 navBarInactiveContent = Color(0xFFF4F1EC).copy(alpha = 0.66f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.16f)
             )
         ),
         KithThemePreset(
@@ -442,7 +442,7 @@ object KithThemeCatalog {
                 navBarActiveBg = Color(0xFF74B9FF),
                 navBarActiveContent = Color(0xFF06203B),
                 navBarInactiveContent = Color(0xFFECF2F8).copy(alpha = 0.66f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.16f)
             )
         ),
         KithThemePreset(
@@ -498,7 +498,7 @@ object KithThemeCatalog {
                 navBarActiveBg = Color(0xFF7AC79C),
                 navBarActiveContent = Color(0xFF082414),
                 navBarInactiveContent = Color(0xFFECF2EE).copy(alpha = 0.66f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.16f)
             )
         ),
         KithThemePreset(
@@ -554,7 +554,7 @@ object KithThemeCatalog {
                 navBarActiveBg = Color(0xFFE3A17B),
                 navBarActiveContent = Color(0xFF261207),
                 navBarInactiveContent = Color(0xFFF5EFEA).copy(alpha = 0.66f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.16f)
             )
         ),
         KithThemePreset(
@@ -610,7 +610,7 @@ object KithThemeCatalog {
                 navBarActiveBg = Color(0xFFE09FB5),
                 navBarActiveContent = Color(0xFF2B0E1A),
                 navBarInactiveContent = Color(0xFFF4EFF6).copy(alpha = 0.66f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.16f)
             )
         )
     )
@@ -663,7 +663,7 @@ fun KithTheme(
                 navBarActiveBg = Color.White,
                 navBarActiveContent = Color(0xFF18181B),
                 navBarInactiveContent = Color.White.copy(alpha = 0.70f),
-                navBarBorder = Color.White.copy(alpha = 0.12f)
+                navBarBorder = Color.White.copy(alpha = 0.16f)
             )
             "light" -> preset.extended.copy(
                 navBarContainer = Color(0xFFFFFFFF).copy(alpha = 0.90f),

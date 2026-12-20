@@ -665,25 +665,25 @@ private fun KithMainShell(
                                 onClick = { showNotificationsSheet = true },
                                 modifier = Modifier.testTag("notifications_button")
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        BadgedBox(
-                                            badge = {
-                                                if (activityItems.isNotEmpty()) {
-                                                    Badge(
-                                                        containerColor = MaterialTheme.colorScheme.primary,
-                                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                                    ) {
-                                                        Text(activityItems.size.coerceAtMost(9).toString())
-                                                    }
-                                                }
+                                BadgedBox(
+                                    badge = {
+                                        if (activityItems.isNotEmpty()) {
+                                            Badge(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                            ) {
+                                                Text(activityItems.size.coerceAtMost(9).toString())
                                             }
-                                        ) {
+                                        }
+                                    }
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Notifications,
                                                 contentDescription = "Activity notifications",

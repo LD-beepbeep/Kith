@@ -13,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,7 +81,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -998,7 +1001,8 @@ private fun FeedPostCard(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.secondary,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                             }
                         }
@@ -1048,6 +1052,11 @@ private fun FeedPostCard(
                                 .fillMaxWidth()
                                 .height(250.dp)
                                 .clip(RoundedCornerShape(18.dp))
+                                .border(
+                                    width = 0.6.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(18.dp)
+                                )
                         )
                     }
                 }
@@ -1058,6 +1067,11 @@ private fun FeedPostCard(
                             .fillMaxWidth()
                             .height(250.dp)
                             .clip(RoundedCornerShape(18.dp))
+                            .border(
+                                width = 0.6.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(18.dp)
+                            )
                             .clickable(onClick = onPlayVideo)
                     ) {
                         if (!post.mediaPreviewB64.isNullOrBlank()) {
@@ -1164,6 +1178,7 @@ private fun FeedPostCard(
                 label = "heart_pop_scale"
             )
 
+            val haptics = LocalHapticFeedback.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1175,7 +1190,10 @@ private fun FeedPostCard(
                 ) {
                     // 1. Quick Heart toggle with animated pop
                     Surface(
-                        onClick = { onToggleReaction("heart") },
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleReaction("heart")
+                        },
                         shape = CircleShape,
                         color = if (isHearted) MaterialTheme.colorScheme.errorContainer
                         else MaterialTheme.colorScheme.surfaceContainer,

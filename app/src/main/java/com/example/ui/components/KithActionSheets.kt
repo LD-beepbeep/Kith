@@ -4,11 +4,17 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +56,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.ui.theme.KithIcons
 import com.example.ui.theme.LocalKithExtendedColors
+import com.example.ui.theme.LocalKithReducedMotion
 
 data class FloatingNavItem<T>(
     val value: T,
@@ -78,9 +88,11 @@ fun <T> FloatingDarkNavBar(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalKithExtendedColors.current
+    val reducedMotion = LocalKithReducedMotion.current
+    val haptics = LocalHapticFeedback.current
     val navBg by animateColorAsState(
         targetValue = ext.navBarContainer,
-        animationSpec = tween(220),
+        animationSpec = tween(if (reducedMotion) 0 else 220),
         label = "nav_bar_container"
     )
     Box(
@@ -112,29 +124,38 @@ fun <T> FloatingDarkNavBar(
                     val isSelected = item.value == selected
                     val bg by animateColorAsState(
                         targetValue = if (isSelected) ext.navBarActiveBg else Color.Transparent,
-                        animationSpec = tween(180),
+                        animationSpec = tween(if (reducedMotion) 0 else 180),
                         label = "nav_pill_bg"
                     )
                     val tint by animateColorAsState(
                         targetValue = if (isSelected) ext.navBarActiveContent else ext.navBarInactiveContent,
-                        animationSpec = tween(180),
+                        animationSpec = tween(if (reducedMotion) 0 else 180),
                         label = "nav_pill_tint"
                     )
+                    val interactionSource = remember { MutableInteractionSource() }
 
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .kithPressScale(interactionSource, pressedScale = 0.94f)
                             .clip(CircleShape)
                             .background(bg)
-                            .clickable { onSelect(item.value) }
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null
+                            ) {
+                                if (!isSelected) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSelect(item.value)
+                            }
                             .testTag(item.testTag)
                             .semantics { contentDescription = item.label }
                             .padding(horizontal = if (isSelected) 16.dp else 12.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
@@ -142,22 +163,30 @@ fun <T> FloatingDarkNavBar(
                                 tint = tint,
                                 modifier = Modifier.size(21.dp)
                             )
-                            if (isSelected) {
-                                Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = tint,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            AnimatedVisibility(
+                                visible = isSelected,
+                                enter = if (reducedMotion) fadeIn(tween(0)) else expandHorizontally(tween(200)) + fadeIn(tween(180)),
+                                exit = if (reducedMotion) fadeOut(tween(0)) else shrinkHorizontally(tween(160)) + fadeOut(tween(120))
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = item.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = tint,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                         if (!isSelected && item.badgeCount > 0) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
+                                    .offset(x = 2.dp, y = (-2).dp)
                                     .size(7.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary)
@@ -205,7 +234,8 @@ fun UnifiedReactRespondSheet(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Quick Reactions row (icons only, zero emojis)
+            // Quick Reactions row (icons with short clear labels, zero emojis)
+            val haptics = LocalHapticFeedback.current
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -214,34 +244,56 @@ fun UnifiedReactRespondSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .padding(horizontal = 6.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     KithIcons.reactionOptions.forEach { option ->
                         val selected = option.key in activeReactions
-                        Surface(
-                            onClick = {
-                                onToggleReaction(option.key)
-                                onDismiss()
-                            },
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                        val interactionSource = remember { MutableInteractionSource() }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .kithPressScale(interactionSource, pressedScale = 0.92f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(interactionSource = interactionSource, indication = null) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleReaction(option.key)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
                         ) {
-                            Box(
-                                modifier = Modifier.size(44.dp),
-                                contentAlignment = Alignment.Center
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainer,
+                                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null
                             ) {
-                                Icon(
-                                    imageVector = option.icon,
-                                    contentDescription = option.label,
-                                    tint = if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Box(
+                                    modifier = Modifier.size(44.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = option.icon,
+                                        contentDescription = option.label,
+                                        tint = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

@@ -7,7 +7,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -44,6 +51,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
@@ -63,6 +71,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -78,7 +88,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -259,6 +271,17 @@ fun ChatsScreen(
                 onValueChange = { searchQuery = it },
                 label = "Search chats",
                 leadingIcon = Icons.Rounded.Search,
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else null,
                 shape = CircleShape,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -287,7 +310,11 @@ fun ChatsScreen(
                 )
             }
         } else {
-            items(filteredThreads, key = { it.id }) { thread ->
+            items(
+                items = filteredThreads,
+                key = { it.id },
+                contentType = { "chat_thread" }
+            ) { thread ->
                 val isDm = !thread.isGroup()
                 val peer = if (isDm) {
                     val peerId = thread.memberUids.firstOrNull { it != currentUserId }
@@ -305,7 +332,9 @@ fun ChatsScreen(
                     onClick = { onSelectThread(thread) },
                     shape = MaterialTheme.shapes.large,
                     contentPadding = PaddingValues(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -399,7 +428,7 @@ fun ChatsScreen(
                 Text("Start a direct message", style = MaterialTheme.typography.titleLarge)
                 if (otherMembers.isEmpty()) {
                     Text(
-                        "Invite friends from your Profile to start private chats.",
+                        "Invite friends from Settings to start private chats.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -860,84 +889,143 @@ private fun ChatRoomView(
             }
         }
 
-        // Bottom composer bar
+        // Bottom composer bar (spacious 3-slot layout: [+] | pill input | morphing Mic/Stop/Send)
+        val haptics = LocalHapticFeedback.current
+        val composerAction = when {
+            isRecordingVoice -> "stop"
+            messageText.isNotBlank() -> "send"
+            else -> "mic"
+        }
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             tonalElevation = 0.dp
         ) {
             Column {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(onClick = { showSharePicker = true }) {
-                        Icon(Icons.Rounded.Dashboard, contentDescription = "Share plan, poll, or spot")
-                    }
-                    IconButton(
-                        onClick = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }
+                    Surface(
+                        onClick = { showSharePicker = true },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("chat_attach_button")
                     ) {
-                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Send photo")
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Attach photo, plan, poll, or spot",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
-                    KithTextField(
+
+                    OutlinedTextField(
                         value = messageText,
                         onValueChange = { messageText = it },
-                        label = "Message",
-                        shape = CircleShape,
+                        placeholder = {
+                            Text(
+                                text = if (isRecordingVoice) "Recording voice note..." else "Message...",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        enabled = !isRecordingVoice,
+                        shape = RoundedCornerShape(24.dp),
                         singleLine = false,
-                        maxLines = 3,
+                        maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            disabledContainerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                            disabledBorderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("chat_message_input")
                     )
-                    IconButton(
-                        onClick = {
-                            if (isRecordingVoice) {
-                                onStopVoiceRecord { clip ->
-                                    onSendMessage("Voice note", ChatMessageType.VOICE, null, null, null, clip.base64, clip.durationMs, replyTarget)
-                                    replyTarget = null
-                                }
-                            } else {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (granted) onStartVoiceRecord()
-                                else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }
-                    ) {
-                        Icon(
-                            if (isRecordingVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = if (isRecordingVoice) "Stop recording" else "Record voice note",
-                            tint = if (isRecordingVoice) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Surface(
-                        onClick = {
-                            if (messageText.isNotBlank()) {
-                                onSendMessage(messageText.trim(), ChatMessageType.TEXT, null, null, null, null, null, replyTarget)
-                                messageText = ""
-                                replyTarget = null
-                            }
+
+                    AnimatedContent(
+                        targetState = composerAction,
+                        transitionSpec = {
+                            (fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.85f)) togetherWith
+                                (fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.85f))
                         },
-                        shape = CircleShape,
-                        color = if (messageText.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("chat_send_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send message",
-                                tint = if (messageText.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        label = "chat_composer_action"
+                    ) { action ->
+                        val bgColor = when (action) {
+                            "stop" -> MaterialTheme.colorScheme.error
+                            "send" -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                        val fgColor = when (action) {
+                            "stop" -> MaterialTheme.colorScheme.onError
+                            "send" -> MaterialTheme.colorScheme.onPrimary
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                        val icon = when (action) {
+                            "stop" -> Icons.Rounded.Stop
+                            "send" -> Icons.AutoMirrored.Rounded.Send
+                            else -> Icons.Rounded.Mic
+                        }
+                        val desc = when (action) {
+                            "stop" -> "Stop recording"
+                            "send" -> "Send message"
+                            else -> "Record voice note"
+                        }
+                        val tag = if (action == "send") "chat_send_button" else "chat_voice_button"
+                        Surface(
+                            onClick = {
+                                when (action) {
+                                    "send" -> {
+                                        if (messageText.isNotBlank()) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSendMessage(messageText.trim(), ChatMessageType.TEXT, null, null, null, null, null, replyTarget)
+                                            messageText = ""
+                                            replyTarget = null
+                                        }
+                                    }
+                                    "stop" -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onStopVoiceRecord { clip ->
+                                            onSendMessage("Voice note", ChatMessageType.VOICE, null, null, null, clip.base64, clip.durationMs, replyTarget)
+                                            replyTarget = null
+                                        }
+                                    }
+                                    else -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) onStartVoiceRecord()
+                                        else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                            shape = CircleShape,
+                            color = bgColor,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag(tag)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = desc,
+                                    tint = fgColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1008,6 +1096,23 @@ private fun ChatRoomView(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Share to chat", style = MaterialTheme.typography.titleLarge)
+                KithSurfaceCard(
+                    onClick = {
+                        showSharePicker = false
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    contentPadding = PaddingValues(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Column {
+                            Text("Send photo", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text("Pick from your gallery", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                        }
+                    }
+                }
                 space.events.take(3).forEach { ev ->
                     KithSurfaceCard(
                         onClick = {
