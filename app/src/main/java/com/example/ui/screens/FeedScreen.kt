@@ -1142,8 +1142,10 @@ private fun FeedPostCard(
                 )
             }
 
-            val populatedReactions = KithIcons.reactionOptions.filter {
-                reactionsMap[it.key]?.isNotEmpty() == true
+            val populatedReactions = remember(reactionsMap) {
+                KithIcons.reactionOptions.filter {
+                    it.key != "heart" && reactionsMap[it.key]?.isNotEmpty() == true
+                }
             }
             if (populatedReactions.isNotEmpty()) {
                 FlowRow(

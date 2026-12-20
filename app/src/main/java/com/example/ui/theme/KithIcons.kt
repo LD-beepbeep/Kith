@@ -78,13 +78,50 @@ object KithIcons {
         KithIconOption("cheers", "Cheers", Icons.Rounded.VolunteerActivism)
     )
 
+    val extraReactionOptions: List<KithIconOption> = listOf(
+        KithIconOption("celebrate", "Celebrate", Icons.Rounded.Celebration),
+        KithIconOption("music", "Music", Icons.Rounded.MusicNote),
+        KithIconOption("coffee", "Coffee", Icons.Rounded.LocalCafe),
+        KithIconOption("night", "Night", Icons.Rounded.NightsStay),
+        KithIconOption("camera", "Snap", Icons.Rounded.PhotoCamera),
+        KithIconOption("supper", "Food", Icons.Rounded.DinnerDining),
+        KithIconOption("compass", "Explore", Icons.Rounded.Explore),
+        KithIconOption("festival", "Vibe", Icons.Rounded.Festival)
+    )
+
+    val allReactionOptions: List<KithIconOption> = reactionOptions + extraReactionOptions
+
+    fun normalizeReactionKey(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return "heart"
+        return when (trimmed) {
+            "heart", "spark", "fire", "laugh", "thumbs", "cheers",
+            "celebrate", "music", "coffee", "night", "camera", "supper", "compass", "festival" -> trimmed
+            "❤️", "❤", "😍", "🫶", "favorite" -> "heart"
+            "✨", "💯", "🤩", "🤔" -> "spark"
+            "🔥" -> "fire"
+            "😂", "💀", "😭", "😢", "😮" -> "laugh"
+            "👍" -> "thumbs"
+            "🥂", "🙏", "👏" -> "cheers"
+            "🎉", "🥳", "milestone" -> "celebrate"
+            "🎶", "concert" -> "music"
+            "☕" -> "coffee"
+            "🌙" -> "night"
+            "🍕", "dinner" -> "supper"
+            else -> {
+                val fallback = normalizeKey(trimmed)
+                if (allReactionOptions.any { it.key == fallback }) fallback else "heart"
+            }
+        }
+    }
+
     fun normalizeKey(raw: String?): String {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isEmpty()) return "leaf"
         return when (trimmed) {
             "leaf", "headphones", "camera", "coffee", "night", "vinyl", "terrain", "radio",
             "spark", "compass", "supper", "film", "hiking", "book", "games", "music",
-            "heart", "fire", "laugh", "thumbs", "cheers", "dinner", "concert", "outdoors",
+            "heart", "fire", "laugh", "thumbs", "cheers", "celebrate", "dinner", "concert", "outdoors",
             "movie", "trip", "hangout", "restaurant", "venue", "holiday", "wishlist",
             "favorite", "birthday", "festival", "school", "milestone" -> trimmed
             else -> when {
@@ -127,14 +164,15 @@ object KithIcons {
             "wishlist" -> Icons.Rounded.BookmarkBorder
             "birthday" -> Icons.Rounded.Cake
             "festival" -> Icons.Rounded.Festival
-            "milestone" -> Icons.Rounded.Celebration
+            "celebrate", "milestone" -> Icons.Rounded.Celebration
             "hangout" -> Icons.Rounded.Groups
             else -> Icons.Rounded.Place
         }
     }
 
     fun resolveReaction(key: String): KithIconOption {
-        return reactionOptions.firstOrNull { it.key == key } ?: reactionOptions.first()
+        val canonical = normalizeReactionKey(key)
+        return allReactionOptions.firstOrNull { it.key == canonical } ?: reactionOptions.first()
     }
 
     fun placeIcon(categoryName: String): ImageVector = when (categoryName) {

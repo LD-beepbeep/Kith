@@ -14,10 +14,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,9 +43,11 @@ import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,6 +63,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.data.VoicePlaybackState
+import kotlin.math.abs
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -399,6 +412,168 @@ fun VoiceClipPill(
                 style = MaterialTheme.typography.labelLarge,
                 color = if (isPlaying) MaterialTheme.colorScheme.onPrimaryContainer else contentColor
             )
+        }
+    }
+}
+
+fun waveformFromBase64(audioB64: String, barCount: Int = 28): List<Float> {
+    if (audioB64.isEmpty() || barCount <= 0) return List(barCount) { 0.35f }
+    val step = (audioB64.length / barCount).coerceAtLeast(1)
+    return List(barCount) { idx ->
+        val start = (idx * step).coerceAtMost(audioB64.lastIndex)
+        val end = (start + step.coerceAtMost(24)).coerceAtMost(audioB64.length)
+        var acc = 0
+        for (i in start until end) {
+            acc += abs(audioB64[i].code * 31 + idx * 17) % 100
+        }
+        val avg = acc.toFloat() / (end - start).coerceAtLeast(1)
+        // Smooth organic speech envelope
+        val env = 0.72f + 0.28f * kotlin.math.sin((idx.toFloat() / barCount) * Math.PI).toFloat()
+        (((avg / 100f) * 0.78f + 0.22f) * env).coerceIn(0.18f, 1f)
+    }
+}
+
+@Composable
+fun WhatsAppVoiceBubble(
+    clipId: String,
+    audioB64: String,
+    durationMs: Long,
+    playbackState: VoicePlaybackState,
+    isMine: Boolean,
+    onTogglePlay: (String, String) -> Unit,
+    onSeek: (String, String, Float) -> Unit,
+    onCycleSpeed: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val isThisClip = playbackState.clipId == clipId
+    val isPlaying = isThisClip && playbackState.isPlaying
+    val effectiveDuration = (if (isThisClip && playbackState.durationMs > 0L) playbackState.durationMs else durationMs).coerceAtLeast(1L)
+    val progress = if (isThisClip) (playbackState.positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f) else 0f
+    val displayTimeMs = if (isThisClip && (playbackState.isPlaying || playbackState.positionMs > 0L)) {
+        playbackState.positionMs
+    } else {
+        durationMs
+    }
+
+    val bars = remember(audioB64) { waveformFromBase64(audioB64, 28) }
+    val buttonBg = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary
+    val buttonFg = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimary
+    val activeBarColor = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+    val idleBarColor = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.34f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
+    val metaColor = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onTogglePlay(clipId, audioB64)
+            },
+            shape = CircleShape,
+            color = buttonBg,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(42.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause voice note" else "Play voice note",
+                    tint = buttonFg,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .pointerInput(clipId, audioB64) {
+                        detectTapGestures { offset ->
+                            val frac = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSeek(clipId, audioB64, frac)
+                        }
+                    }
+                    .pointerInput(clipId, audioB64) {
+                        detectHorizontalDragGestures { change, _ ->
+                            val frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            onSeek(clipId, audioB64, frac)
+                        }
+                    }
+            ) {
+                val count = bars.size
+                val slotWidth = size.width / count.toFloat()
+                val barWidth = (slotWidth * 0.56f).coerceAtLeast(2.2.dp.toPx())
+                val centerY = size.height / 2f
+                val maxBarH = size.height * 0.86f
+                val progressX = size.width * progress
+
+                bars.forEachIndexed { idx, amp ->
+                    val x = idx * slotWidth + (slotWidth - barWidth) / 2f
+                    val barH = (maxBarH * amp).coerceAtLeast(4.dp.toPx())
+                    val lit = if (isThisClip && progress > 0f) (x + barWidth / 2f) <= progressX else false
+                    drawRoundRect(
+                        color = if (lit) activeBarColor else idleBarColor,
+                        topLeft = Offset(x, centerY - barH / 2f),
+                        size = Size(barWidth, barH),
+                        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                    )
+                }
+
+                if (isThisClip) {
+                    drawCircle(
+                        color = activeBarColor,
+                        radius = 5.dp.toPx(),
+                        center = Offset(progressX.coerceIn(5.dp.toPx(), size.width - 5.dp.toPx()), centerY)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = formatDurationMs(displayTimeMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = metaColor
+                )
+                if (isThisClip) {
+                    val speedLabel = when (playbackState.speed) {
+                        1.5f -> "1.5×"
+                        2f -> "2×"
+                        else -> "1×"
+                    }
+                    Surface(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCycleSpeed()
+                        },
+                        shape = CircleShape,
+                        color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = speedLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

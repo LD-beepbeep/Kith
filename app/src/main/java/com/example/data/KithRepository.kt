@@ -1762,12 +1762,27 @@ class KithRepository(
         val path = "circles/$circleId/threads/$threadId/messages/${message.id}"
         return try {
             val uid = requireUserId()
-            val cleanKey = KithIcons.normalizeKey(reactionKey)
-            val entry = "$cleanKey|$uid"
-            val updated = if (entry in message.reactionEntries) {
-                message.reactionEntries.filter { it != entry }
+            val cleanKey = KithIcons.normalizeReactionKey(reactionKey)
+            val alreadyHasCanonical = message.reactionEntries.any { existing ->
+                val sep = existing.indexOf('|')
+                if (sep > 0 && sep < existing.lastIndex) {
+                    val existingKey = KithIcons.normalizeReactionKey(existing.substring(0, sep))
+                    val existingUid = existing.substring(sep + 1)
+                    existingKey == cleanKey && existingUid == uid
+                } else false
+            }
+            val withoutDuplicates = message.reactionEntries.filterNot { existing ->
+                val sep = existing.indexOf('|')
+                if (sep > 0 && sep < existing.lastIndex) {
+                    val existingKey = KithIcons.normalizeReactionKey(existing.substring(0, sep))
+                    val existingUid = existing.substring(sep + 1)
+                    existingKey == cleanKey && existingUid == uid
+                } else false
+            }
+            val updated = if (alreadyHasCanonical) {
+                withoutDuplicates
             } else {
-                (message.reactionEntries + entry).distinct().take(150)
+                (withoutDuplicates + "$cleanKey|$uid").distinct().take(150)
             }
             db.collection("circles").document(circleId)
                 .collection("threads").document(threadId)

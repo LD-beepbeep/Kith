@@ -43,10 +43,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,7 +93,6 @@ import com.example.data.KithNotificationHelper
 import com.example.data.KithPlanningRepository
 import com.example.data.KithRepository
 import com.example.data.KithUserSettings
-import com.example.data.NotificationCategory
 import com.example.data.SettingsPreferences
 import com.example.data.VoicePlayerManager
 import com.example.data.VoiceRecorderManager
@@ -118,7 +114,6 @@ import com.example.ui.screens.CircleSwitcherSheet
 import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.FriendProfileSheet
 import com.example.ui.screens.MapScreen
-import com.example.ui.screens.NotificationsSheet
 import com.example.ui.screens.PlansScreen
 import com.example.ui.screens.PlansSection
 import com.example.ui.screens.ProfileSheet
@@ -482,7 +477,10 @@ private fun KithMainShell(
     val voiceRecorder = remember(context) { VoiceRecorderManager(context.applicationContext) }
     val voicePlayer = remember(context) { VoicePlayerManager(context.applicationContext) }
     val isRecordingVoice by voiceRecorder.isRecording.collectAsStateWithLifecycle()
+    val voiceElapsedMs by voiceRecorder.elapsedMs.collectAsStateWithLifecycle()
+    val voiceAmplitudes by voiceRecorder.liveAmplitudes.collectAsStateWithLifecycle()
     val playingClipId by voicePlayer.playingClipId.collectAsStateWithLifecycle()
+    val voicePlaybackState by voicePlayer.playbackState.collectAsStateWithLifecycle()
 
     DisposableEffect(voiceRecorder, voicePlayer) {
         onDispose {
@@ -500,10 +498,11 @@ private fun KithMainShell(
     var viewingFriend by remember { mutableStateOf<CircleMember?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showCircleSwitcher by remember { mutableStateOf(false) }
-    var showNotificationsSheet by remember { mutableStateOf(false) }
     var showAddCircleFlow by remember { mutableStateOf(false) }
 
-    val activityItems = remember(space) { viewModel.activityNotifications(space) }
+    val freeFriendsCount = remember(space.members, currentUserId) {
+        space.freeFriends(currentUserId).size
+    }
     val inFullScreenChat = currentTab == KithTab.CHATS && activeChatThreadId != null
 
     // Handle notification & widget deep links
@@ -578,7 +577,7 @@ private fun KithMainShell(
         BackHandler { currentTab = KithTab.FEED }
     }
 
-    val navItems = remember(activityItems.size) {
+    val navItems = remember(freeFriendsCount) {
         KithTab.entries.map { tab ->
             FloatingNavItem(
                 value = tab,
@@ -586,9 +585,7 @@ private fun KithMainShell(
                 selectedIcon = tab.selectedIcon,
                 unselectedIcon = tab.unselectedIcon,
                 testTag = tab.testTag,
-                badgeCount = if (tab == KithTab.CHATS) {
-                    activityItems.count { it.category == NotificationCategory.FREE_PINGS }
-                } else 0
+                badgeCount = if (tab == KithTab.CHATS) freeFriendsCount else 0
             )
         }
     }
@@ -661,39 +658,6 @@ private fun KithMainShell(
                             }
                         },
                         actions = {
-                            IconButton(
-                                onClick = { showNotificationsSheet = true },
-                                modifier = Modifier.testTag("notifications_button")
-                            ) {
-                                BadgedBox(
-                                    badge = {
-                                        if (activityItems.isNotEmpty()) {
-                                            Badge(
-                                                containerColor = MaterialTheme.colorScheme.primary,
-                                                contentColor = MaterialTheme.colorScheme.onPrimary
-                                            ) {
-                                                Text(activityItems.size.coerceAtMost(9).toString())
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Notifications,
-                                                contentDescription = "Activity notifications",
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
                             IconButton(
                                 onClick = { showSettingsSheet = true },
                                 modifier = Modifier.testTag("settings_button")
@@ -894,6 +858,9 @@ private fun KithMainShell(
                                     weatherByKey = weatherByKey,
                                     isRecordingVoice = isRecordingVoice,
                                     playingClipId = playingClipId,
+                                    voiceElapsedMs = voiceElapsedMs,
+                                    voiceAmplitudes = voiceAmplitudes,
+                                    voicePlaybackState = voicePlaybackState,
                                     isBusy = isBusy,
                                     onSelectThread = { thread ->
                                         activeChatThreadId = thread.id
@@ -922,7 +889,10 @@ private fun KithMainShell(
                                     },
                                     onStartVoiceRecord = { voiceRecorder.startRecording() },
                                     onStopVoiceRecord = { onClip -> voiceRecorder.stopRecording().onSuccess(onClip) },
+                                    onCancelVoiceRecord = { voiceRecorder.cancelRecording() },
                                     onTogglePlayAudio = { clipId, b64 -> voicePlayer.togglePlayback(clipId, b64) },
+                                    onSeekAudio = { clipId, b64, frac -> voicePlayer.seekTo(clipId, b64, frac) },
+                                    onCycleAudioSpeed = { voicePlayer.cycleSpeed() },
                                     onSendPhotoMessage = { thread, uri, caption, replyTo ->
                                         viewModel.sendPhotoMessage(context, space, thread, uri, caption, replyTo)
                                     },
@@ -1218,48 +1188,6 @@ private fun KithMainShell(
             },
             onAddAnotherCircle = { showAddCircleFlow = true },
             onDismiss = { showCircleSwitcher = false }
-        )
-    }
-
-    if (showNotificationsSheet) {
-        NotificationsSheet(
-            items = activityItems,
-            onSelectNotification = { item ->
-                when {
-                    !item.deepLinkDmUid.isNullOrBlank() -> {
-                        val friend = space.members.firstOrNull { it.userId == item.deepLinkDmUid }
-                        if (friend != null) {
-                            currentTab = KithTab.CHATS
-                            viewModel.startDm(space, friend) { threadId -> activeChatThreadId = threadId }
-                        } else {
-                            currentTab = KithTab.CHATS
-                        }
-                    }
-                    !item.deepLinkThreadId.isNullOrBlank() -> {
-                        currentTab = KithTab.CHATS
-                        activeChatThreadId = item.deepLinkThreadId
-                        viewModel.openChatThread(space.circle.id, item.deepLinkThreadId)
-                    }
-                    item.category == NotificationCategory.FREE_PINGS || item.category == NotificationCategory.MESSAGES -> {
-                        currentTab = KithTab.CHATS
-                    }
-                    item.category == NotificationCategory.MOMENTS -> currentTab = KithTab.FEED
-                    item.category == NotificationCategory.POLLS -> {
-                        plansInitialSection = PlansSection.POLLS
-                        currentTab = KithTab.PLANS
-                    }
-                    item.category == NotificationCategory.EVENTS_COUNTDOWNS -> {
-                        plansInitialSection = PlansSection.COUNTDOWNS
-                        currentTab = KithTab.PLANS
-                    }
-                    item.category == NotificationCategory.BUCKET_LIST -> {
-                        plansInitialSection = PlansSection.BUCKET
-                        currentTab = KithTab.PLANS
-                    }
-                }
-            },
-            onOpenSettings = { showSettingsSheet = true },
-            onDismiss = { showNotificationsSheet = false }
         )
     }
 }

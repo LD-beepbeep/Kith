@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -50,11 +51,15 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HowToVote
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,7 +87,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -943,99 +950,200 @@ private fun CalendarSectionContent(
 
         // Private on-device personal calendar view (never uploaded to Firestore)
         item(key = "personal_calendar_section") {
+            var expanded by remember { mutableStateOf(true) }
             if (showPersonalCalendar && visiblePersonalEvents.isNotEmpty()) {
-                val timeFmt = remember { SimpleDateFormat("EEE · HH:mm", Locale.getDefault()) }
+                val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+                val dayFmt = remember { SimpleDateFormat("EEE d", Locale.getDefault()) }
                 KithSurfaceCard(
-                    containerColor = extColors.mistBg,
-                    borderColor = Color.Transparent,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    borderColor = extColors.mistInk.copy(alpha = 0.16f),
                     shape = RoundedCornerShape(22.dp),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { expanded = !expanded }
+                                .padding(horizontal = 2.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (selectedDayKey != null) "Your day" else "Your calendar (next 7 days)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = extColors.mistInk
-                            )
-                            Text(
-                                text = "Only visible to you",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = extColors.mistInk.copy(alpha = 0.78f)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = extColors.mistBg,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarMonth,
+                                            contentDescription = null,
+                                            tint = extColors.mistInk,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = if (selectedDayKey != null) "My day" else "My calendar",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Text(
+                                            text = if (selectedDayKey != null) {
+                                                "${visiblePersonalEvents.size} private"
+                                            } else {
+                                                "${visiblePersonalEvents.size} in next 7 days · Private"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            Icon(
+                                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (expanded) "Collapse calendar" else "Expand calendar",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                        visiblePersonalEvents.forEach { ev ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(extColors.mistInk, CircleShape)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = ev.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = extColors.mistInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val sub = buildString {
-                                        append(if (ev.allDay) "All day" else timeFmt.format(ev.startMs))
-                                        if (!ev.location.isNullOrBlank()) {
-                                            append(" · ")
-                                            append(ev.location)
+
+                        AnimatedVisibility(visible = expanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                visiblePersonalEvents.forEachIndexed { idx, ev ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                            modifier = Modifier.padding(start = 68.dp)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.width(54.dp),
+                                            horizontalAlignment = Alignment.End
+                                        ) {
+                                            Text(
+                                                text = if (ev.allDay) "All day" else timeFmt.format(ev.startMs),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = extColors.mistInk,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            if (selectedDayKey == null) {
+                                                Text(
+                                                    text = dayFmt.format(ev.startMs),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(28.dp)
+                                                .clip(CircleShape)
+                                                .background(extColors.mistInk.copy(alpha = 0.55f))
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ev.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (!ev.location.isNullOrBlank()) {
+                                                Text(
+                                                    text = ev.location,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = extColors.mistInk.copy(alpha = 0.76f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
                             }
                         }
                     }
                 }
             } else if (!showPersonalCalendar) {
-                Surface(
+                KithSurfaceCard(
                     onClick = onEnablePersonalCalendar,
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.CalendarMonth,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = extColors.mistBg,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = extColors.mistInk,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Show your personal calendar",
-                                style = MaterialTheme.typography.labelLarge
+                                text = "My calendar",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Stays strictly on your phone so you spot free days fast.",
+                                text = "Private on this phone",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "Connect",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -1070,8 +1178,13 @@ private fun CalendarSectionContent(
                 )
             }
         } else {
-            items(visibleEvents, key = { it.id }) { event ->
-                EventCard(
+            items(
+                items = visibleEvents,
+                key = { it.id },
+                contentType = { "plan_event" }
+            ) { event ->
+                Box(modifier = Modifier.animateItem()) {
+                    EventCard(
                     event = event,
                     currentUserId = currentUserId,
                     canManage = event.creatorId == currentUserId || isAdmin,
@@ -1088,7 +1201,8 @@ private fun CalendarSectionContent(
                     onEdit = { onEditEvent(event) },
                     onDelete = { onDeleteEvent(event) },
                     onWrapUpMemory = { onWrapUpMemory(event) }
-                )
+                    )
+                }
             }
         }
     }
@@ -1503,6 +1617,7 @@ private fun CreateEventSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var locationName by remember { mutableStateOf("") }
@@ -1511,7 +1626,8 @@ private fun CreateEventSheet(
     var selectedCategory by remember { mutableStateOf(EventCategory.DINNER) }
     var selectedGroup by remember { mutableStateOf<ChatThread?>(null) }
     var isPollMode by remember { mutableStateOf(true) }
-    var checklistRaw by remember { mutableStateOf("Drinks, Snacks, Playlist") }
+    var checklistRaw by remember { mutableStateOf("") }
+    var showMoreDetails by remember { mutableStateOf(false) }
 
     val initialOpt1 = remember {
         Calendar.getInstance().apply {
@@ -1558,170 +1674,296 @@ private fun CreateEventSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Propose a plan", style = MaterialTheme.typography.headlineSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("New plan", style = MaterialTheme.typography.headlineSmall)
+                if (selectedGroup != null) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Text(
+                            text = selectedGroup?.title.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
 
             KithPillTabBar(
                 options = listOf(
-                    KithTabOption(true, "Vote on dates"),
-                    KithTabOption(false, "Exact date")
+                    KithTabOption(true, "Vote on dates", Icons.Rounded.HowToVote),
+                    KithTabOption(false, "Exact date", Icons.Rounded.EventAvailable)
                 ),
                 selected = isPollMode,
                 onSelect = { isPollMode = it }
             )
 
-            KithTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = "Plan title",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("event_title_input")
-            )
-
-            LocationSearchField(
-                value = locationName,
-                onValueChange = {
-                    locationName = it
-                    syncedLat = null
-                    syncedLng = null
-                },
-                onLocationSelected = { resolved ->
-                    locationName = resolved.label
-                    syncedLat = resolved.latitude
-                    syncedLng = resolved.longitude
-                },
-                label = "Search spot, venue, or address",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("event_location_input")
-            )
-            KithSecondaryButton(
-                text = "Use my current location",
-                icon = Icons.Rounded.MyLocation,
-                enabled = !isBusy,
-                onClick = onRequestGpsLocation,
+            // 1. Basics card
+            KithSurfaceCard(
+                contentPadding = PaddingValues(14.dp),
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
-            )
-
-            if (friendSpots.isNotEmpty()) {
-                Text("Or pick a friend's check-in:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(friendSpots, key = { it.userId }) { friend ->
-                        KithTonalPill(
-                            text = friend.locationLabel.orEmpty(),
-                            selected = locationName == friend.locationLabel,
-                            icon = KithIcons.resolveIcon(friend.avatarEmoji),
-                            onClick = {
-                                locationName = friend.locationLabel.orEmpty()
-                                syncedLat = friend.latitude
-                                syncedLng = friend.longitude
-                            }
-                        )
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    KithTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = "What's the plan?",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("event_title_input")
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(EventCategory.entries, key = { it.name }) { cat ->
+                            KithTonalPill(
+                                text = cat.label,
+                                selected = selectedCategory == cat,
+                                icon = KithIcons.resolveIcon(cat.iconKey),
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedCategory = cat
+                                }
+                            )
+                        }
                     }
                 }
             }
 
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                EventCategory.entries.forEach { cat ->
-                    KithTonalPill(
-                        text = cat.label,
-                        selected = selectedCategory == cat,
-                        icon = KithIcons.resolveIcon(cat.iconKey),
-                        onClick = { selectedCategory = cat }
-                    )
-                }
-            }
+            // 2. When card
+            KithSurfaceCard(
+                contentPadding = PaddingValues(14.dp),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isPollMode) "Date options (${pollDates.size}/6)" else "When",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        if (isPollMode && pollDates.size < 6) {
+                            KithTonalPill(
+                                text = "Add date",
+                                icon = Icons.Rounded.Add,
+                                onClick = {
+                                    pickDateTime(context, pollDates.lastOrNull() ?: initialOpt1) { picked ->
+                                        if (picked !in pollDates) {
+                                            pollDates.add(picked)
+                                            pollDates.sort()
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
 
-            if (isPollMode) {
-                Text("Candidate dates (${pollDates.size}/6)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pollDates.forEach { epoch ->
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                    if (isPollMode) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pollDates.forEach { epoch ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 12.dp, end = if (pollDates.size > 1) 2.dp else 12.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = formatEventDateTime(epoch),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        if (pollDates.size > 1) {
+                                            IconButton(
+                                                onClick = { pollDates.remove(epoch) },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = "Remove date",
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = { pickDateTime(context, fixedDateEpochMs) { fixedDateEpochMs = it } },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = formatEventDateTime(epoch),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    text = formatEventDateTime(fixedDateEpochMs),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                if (pollDates.size > 1) {
-                                    IconButton(onClick = { pollDates.remove(epoch) }, modifier = Modifier.size(48.dp)) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remove date", modifier = Modifier.size(16.dp))
-                                    }
-                                } else {
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                }
+                                Text(
+                                    text = "Change",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
-                }
-                if (pollDates.size < 6) {
-                    KithSecondaryButton(
-                        text = "Add date option",
-                        icon = Icons.Rounded.Add,
-                        onClick = {
-                            pickDateTime(context, pollDates.lastOrNull() ?: initialOpt1) { picked ->
-                                if (picked !in pollDates) {
-                                    pollDates.add(picked)
-                                    pollDates.sort()
-                                }
-                            }
-                        }
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("When", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(formatEventDateTime(fixedDateEpochMs), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                    }
-                    KithSecondaryButton(
-                        text = "Pick date & time",
-                        onClick = { pickDateTime(context, fixedDateEpochMs) { fixedDateEpochMs = it } }
-                    )
                 }
             }
 
-            KithTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = "Details (optional)",
-                singleLine = false,
-                maxLines = 3,
+            // 3. Where card
+            KithSurfaceCard(
+                contentPadding = PaddingValues(14.dp),
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
-            )
-            KithTextField(
-                value = checklistRaw,
-                onValueChange = { checklistRaw = it },
-                label = "Bring list items (comma-separated)",
-                singleLine = false,
-                maxLines = 2,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (groupThreads.isNotEmpty()) {
-                Text("Link to group space (optional)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KithTonalPill(
-                        text = "Everyone",
-                        selected = selectedGroup == null,
-                        onClick = { selectedGroup = null }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LocationSearchField(
+                        value = locationName,
+                        onValueChange = {
+                            locationName = it
+                            syncedLat = null
+                            syncedLng = null
+                        },
+                        onLocationSelected = { resolved ->
+                            locationName = resolved.label
+                            syncedLat = resolved.latitude
+                            syncedLng = resolved.longitude
+                        },
+                        label = "Where are you going?",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("event_location_input")
                     )
-                    groupThreads.forEach { group ->
-                        KithTonalPill(
-                            text = group.title,
-                            selected = selectedGroup?.id == group.id,
-                            icon = KithIcons.resolveIcon(group.emoji),
-                            onClick = { selectedGroup = group }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "use_gps") {
+                            KithTonalPill(
+                                text = "My location",
+                                icon = Icons.Rounded.MyLocation,
+                                onClick = onRequestGpsLocation
+                            )
+                        }
+                        items(friendSpots, key = { it.userId }) { friend ->
+                            KithTonalPill(
+                                text = friend.locationLabel.orEmpty(),
+                                selected = locationName == friend.locationLabel,
+                                icon = KithIcons.resolveIcon(friend.avatarEmoji),
+                                onClick = {
+                                    locationName = friend.locationLabel.orEmpty()
+                                    syncedLat = friend.latitude
+                                    syncedLng = friend.longitude
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Collapsible optional details
+            KithSurfaceCard(
+                contentPadding = PaddingValues(14.dp),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showMoreDetails = !showMoreDetails }
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("More details", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = "Notes, bring list, or group link",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showMoreDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (showMoreDetails) "Hide details" else "Show details",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    AnimatedVisibility(visible = showMoreDetails) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            KithTextField(
+                                value = description,
+                                onValueChange = { description = it },
+                                label = "Notes (optional)",
+                                singleLine = false,
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            KithTextField(
+                                value = checklistRaw,
+                                onValueChange = { checklistRaw = it },
+                                label = "Bring list (comma-separated)",
+                                placeholder = "Drinks, Snacks, Playlist",
+                                singleLine = false,
+                                maxLines = 2,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (groupThreads.isNotEmpty()) {
+                                Text(
+                                    text = "Link to group chat",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    item(key = "everyone") {
+                                        KithTonalPill(
+                                            text = "Everyone",
+                                            selected = selectedGroup == null,
+                                            onClick = { selectedGroup = null }
+                                        )
+                                    }
+                                    items(groupThreads, key = { it.id }) { group ->
+                                        KithTonalPill(
+                                            text = group.title,
+                                            selected = selectedGroup?.id == group.id,
+                                            icon = KithIcons.resolveIcon(group.emoji),
+                                            onClick = { selectedGroup = group }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1731,6 +1973,7 @@ private fun CreateEventSheet(
                 isLoading = isBusy,
                 enabled = !isBusy && title.trim().length >= 2 && locationName.trim().isNotEmpty(),
                 onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     val items = checklistRaw.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(30)
                     val status = if (isPollMode) EventStatus.PROPOSED else EventStatus.CONFIRMED
                     val proposedList = if (isPollMode) pollDates.toList() else emptyList()
