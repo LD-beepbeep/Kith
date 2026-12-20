@@ -1269,6 +1269,31 @@ class KithRepository(
         }
     }
 
+    suspend fun shrinkPostMediaPreview(
+        circleId: String,
+        postId: String,
+        compactBase64: String
+    ): Result<Unit> {
+        val path = "circles/$circleId/posts/$postId"
+        return try {
+            requireUserId()
+            db.collection("circles").document(circleId).collection("posts").document(postId)
+                .update(
+                    mapOf(
+                        "mediaPreviewB64" to compactBase64.take(240_000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deletePost(circleId: String, postId: String): Result<Unit> {
         val path = "circles/$circleId/posts/$postId"
         return try {

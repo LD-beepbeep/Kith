@@ -95,6 +95,7 @@ import com.example.ui.components.LocationSearchField
 import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatShortDate
 import com.example.ui.theme.KithIcons
+import com.example.ui.theme.LocalKithBottomNavPadding
 import com.example.ui.theme.LocalKithExtendedColors
 import com.example.ui.theme.LocalKithReducedMotion
 import java.util.Calendar
@@ -118,7 +119,7 @@ fun CountdownsTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp + LocalKithBottomNavPadding.current),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (space.countdowns.isEmpty()) {
@@ -301,7 +302,7 @@ fun PollsTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp + LocalKithBottomNavPadding.current),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (space.polls.isEmpty()) {
@@ -572,7 +573,7 @@ fun BucketListTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp + LocalKithBottomNavPadding.current),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "bucket_filters") {

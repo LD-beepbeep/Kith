@@ -380,6 +380,18 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
+    function isValidPushDevice(data) {
+      return data.token is string && data.token.size() >= 10 && data.token.size() <= 4096 &&
+             data.platform is string && data.platform == 'android' &&
+             (!('notifyMessages' in data) || data.notifyMessages is bool) &&
+             (!('notifyFreePings' in data) || data.notifyFreePings is bool) &&
+             (!('notifyMoments' in data) || data.notifyMoments is bool) &&
+             (!('notifyPolls' in data) || data.notifyPolls is bool) &&
+             (!('notifyEventsCountdowns' in data) || data.notifyEventsCountdowns is bool) &&
+             (!('notifyBucketList' in data) || data.notifyBucketList is bool) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // 1. User accounts (owner-only)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -391,6 +403,14 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt;
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /devices/{deviceId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create, update: if isSignedIn() && isValidId(userId) && isValidId(deviceId) &&
+                                 request.auth.uid == userId && isValidPushDevice(incoming());
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(deviceId) &&
+                         request.auth.uid == userId;
+      }
     }
 
     // 2. Private invite-only circles
@@ -502,7 +522,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          (
                            ((existing().authorId == request.auth.uid || isCircleAdmin(circleId)) &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'trackTitle', 'trackArtist', 'spotifyUrl', 'trackArtUrl', 'threadId', 'threadTitle', 'likedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'mediaPreviewB64', 'trackTitle', 'trackArtist', 'spotifyUrl', 'trackArtUrl', 'threadId', 'threadTitle', 'likedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'updatedAt'])) ||
                            ((request.auth.uid in existing().memberUids || (!isGroupScoped(existing()) && isCircleMember(circleId))) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'updatedAt']))
                          );

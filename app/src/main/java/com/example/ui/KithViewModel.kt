@@ -315,8 +315,12 @@ class KithViewModel(
     private val knownBucketIds = mutableSetOf<String>()
     private val knownFreeUntilByUid = mutableMapOf<String, Long>()
     private var lastBatterySyncedCircleId: String? = null
+    private val archivedCircleIds = mutableSetOf<String>()
 
     init {
+        viewModelScope.launch {
+            MediaCompressor.pruneOldLocalVideos(appContext)
+        }
         viewModelScope.launch {
             gateState.collect { state ->
                 if (state is GateState.Active) {
@@ -325,9 +329,12 @@ class KithViewModel(
                     val now = System.currentTimeMillis()
                     val cfg = settings.value
 
-                    // Sync opt-in battery percentage once per circle open
+                    // Sync opt-in battery percentage, FCM token & local calendars once per circle open
                     if (lastBatterySyncedCircleId != cid) {
                         lastBatterySyncedCircleId = cid
+                        viewModelScope.launch {
+                            com.example.data.KithMessagingService.syncCurrentToken(appContext, cfg)
+                        }
                         if (cfg.shareBattery) {
                             refreshBatteryIfOptedIn(cid, true)
                         }
@@ -337,6 +344,12 @@ class KithViewModel(
                         if (cfg.showPersonalCalendar) {
                             refreshPersonalCalendarEvents()
                         }
+                    }
+
+                    // Gentle one-time background pass to slim older oversized photos/posters owned by me
+                    if (cid !in archivedCircleIds) {
+                        archivedCircleIds += cid
+                        optimizeOlderOwnedPosts(space)
                     }
 
                     // Fetch Open-Meteo weather for upcoming events & outdoor bucket list items
@@ -695,6 +708,38 @@ class KithViewModel(
 
     fun setNotificationToggle(category: String, enabled: Boolean) = viewModelScope.launch {
         settingsPreferences.setNotificationToggle(category, enabled)
+        // Push updated alert preferences to the device's FCM record so Cloud Functions respect them
+        val updated = when (category) {
+            "messages" -> settings.value.copy(notifyMessages = enabled)
+            "free" -> settings.value.copy(notifyFreePings = enabled)
+            "moments" -> settings.value.copy(notifyMoments = enabled)
+            "polls" -> settings.value.copy(notifyPolls = enabled)
+            "events" -> settings.value.copy(notifyEventsCountdowns = enabled)
+            "bucket" -> settings.value.copy(notifyBucketList = enabled)
+            else -> settings.value
+        }
+        com.example.data.KithMessagingService.syncCurrentToken(appContext, updated)
+    }
+
+    private fun optimizeOlderOwnedPosts(space: CircleSpaceData) {
+        val archiveCutoffMs = System.currentTimeMillis() - 7L * 86_400_000L
+        val candidates = space.posts
+            .filter { post ->
+                post.authorId == currentUserId &&
+                    !post.mediaPreviewB64.isNullOrBlank() &&
+                    post.mediaPreviewB64.length > 82_000 &&
+                    (post.createdAt?.toDate()?.time ?: Long.MAX_VALUE) < archiveCutoffMs
+            }
+            .take(3)
+        if (candidates.isEmpty()) return
+
+        viewModelScope.launch {
+            for (post in candidates) {
+                val original = post.mediaPreviewB64 ?: continue
+                val slimmer = MediaCompressor.recompressBase64ForArchive(original) ?: continue
+                repository.shrinkPostMediaPreview(space.circle.id, post.id, slimmer)
+            }
+        }
     }
 
     fun markFeedSeen(epochMs: Long = System.currentTimeMillis()) = viewModelScope.launch {
@@ -872,41 +917,31 @@ class KithViewModel(
     fun compressSelectedVideo(context: Context, uri: Uri) {
         viewModelScope.launch {
             _isCompressingMedia.value = true
-            _videoUploadProgress.value = 0.08f
-            _videoUploadLabel.value = "Preparing video…"
+            _videoUploadProgress.value = 0.05f
+            _videoUploadLabel.value = "Reading video…"
 
-            val progressJob = launch {
-                val stages = listOf(
-                    0.22f to "Optimizing video…",
-                    0.46f to "Optimizing video…",
-                    0.68f to "Finishing up…",
-                    0.86f to "Almost ready…"
-                )
-                for ((pct, label) in stages) {
-                    delay(450L)
-                    if (_isCompressingMedia.value) {
-                        _videoUploadProgress.value = pct
+            runCatching {
+                MediaCompressor.compressAndResizeVideo(
+                    context = context,
+                    uri = uri,
+                    preset = activePreset(),
+                    onProgress = { pct, label ->
+                        _videoUploadProgress.value = pct.coerceIn(0.05f, 0.98f)
                         _videoUploadLabel.value = label
                     }
-                }
+                )
+            }.onSuccess {
+                _videoUploadProgress.value = 1f
+                _videoUploadLabel.value = "Ready to post"
+                _compressedMedia.value = it
+                delay(180L)
+                _videoUploadProgress.value = null
+                _videoUploadLabel.value = null
+            }.onFailure {
+                _videoUploadProgress.value = null
+                _videoUploadLabel.value = null
+                _actionMessage.value = "Could not prepare selected video."
             }
-
-            runCatching { MediaCompressor.compressAndResizeVideo(context, uri, activePreset()) }
-                .onSuccess {
-                    progressJob.cancel()
-                    _videoUploadProgress.value = 1f
-                    _videoUploadLabel.value = "Ready to post"
-                    _compressedMedia.value = it
-                    delay(350L)
-                    _videoUploadProgress.value = null
-                    _videoUploadLabel.value = null
-                }
-                .onFailure {
-                    progressJob.cancel()
-                    _videoUploadProgress.value = null
-                    _videoUploadLabel.value = null
-                    _actionMessage.value = "Could not prepare selected video."
-                }
             _isCompressingMedia.value = false
         }
     }

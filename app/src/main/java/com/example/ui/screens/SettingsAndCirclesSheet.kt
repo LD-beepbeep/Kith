@@ -164,8 +164,8 @@ fun SettingsSheet(
     val isOwner = space.circle.isOwner(currentUserId)
     val me = space.currentMember
 
-    var expandAppearance by remember { mutableStateOf(true) }
-    var expandCircle by remember { mutableStateOf(true) }
+    var expandAppearance by remember { mutableStateOf(false) }
+    var expandCircle by remember { mutableStateOf(false) }
     var expandPrivacy by remember { mutableStateOf(false) }
     var expandCalendar by remember { mutableStateOf(false) }
     var expandMusic by remember { mutableStateOf(false) }
@@ -740,7 +740,7 @@ fun SettingsSheet(
                         SettingsDivider()
                         SettingsSwitchRow(
                             title = "Data saver for uploads",
-                            subtitle = "Use lighter uploads on slower connections",
+                            subtitle = "Keeps shared photos and clips extra light for faster loading",
                             checked = settings.mediaDataSaver,
                             onCheckedChange = onSetMediaDataSaver
                         )

@@ -123,6 +123,7 @@ import com.example.ui.components.formatDurationMs
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
+import com.example.ui.theme.LocalKithBottomNavPadding
 import com.example.ui.theme.LocalKithExtendedColors
 import com.example.ui.theme.LocalKithReducedMotion
 
@@ -244,10 +245,11 @@ fun FeedScreen(
     val nextEvent = remember(space.events) { space.nextUpcomingEvent() }
     val nextWeather = nextEvent?.let { weatherByKey["ev_${it.id}"] }
 
+    val bottomNavPadding = LocalKithBottomNavPadding.current
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp + bottomNavPadding),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Smooth staged progress banner when preparing/uploading a video
@@ -489,23 +491,25 @@ fun FeedScreen(
                             }
                         }
                     }
-                    item(key = post.id) {
-                        FeedPostCard(
-                            post = post,
-                            author = membersById[post.authorId],
-                            currentUserId = currentUserId,
-                            onTapAuthor = {
-                                membersById[post.authorId]?.let(onOpenFriendProfile)
-                            },
-                            onTapGroupTag = { tid -> onOpenGroupChat(tid) },
-                            onToggleReaction = { key -> onToggleReaction(post, key) },
-                            onOpenComments = {
-                                activeCommentsPost = post
-                                onOpenComments(post)
-                            },
-                            onOpenUnifiedMenu = { actionMenuPost = post },
-                            onPlayVideo = { playingVideoPost = post }
-                        )
+                    item(key = post.id, contentType = "feed_post") {
+                        Box(modifier = Modifier.animateItem()) {
+                            FeedPostCard(
+                                post = post,
+                                author = membersById[post.authorId],
+                                currentUserId = currentUserId,
+                                onTapAuthor = {
+                                    membersById[post.authorId]?.let(onOpenFriendProfile)
+                                },
+                                onTapGroupTag = { tid -> onOpenGroupChat(tid) },
+                                onToggleReaction = { key -> onToggleReaction(post, key) },
+                                onOpenComments = {
+                                    activeCommentsPost = post
+                                    onOpenComments(post)
+                                },
+                                onOpenUnifiedMenu = { actionMenuPost = post },
+                                onPlayVideo = { playingVideoPost = post }
+                            )
+                        }
                     }
                 }
             }
@@ -518,7 +522,7 @@ fun FeedScreen(
             shape = CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 18.dp)
+                .padding(end = 20.dp, bottom = 14.dp + bottomNavPadding)
                 .testTag("compose_post_fab")
         ) {
             Icon(Icons.Rounded.Add, contentDescription = "Share post")
@@ -1427,6 +1431,25 @@ private fun PostComposerSheet(
                 }
 
                 PostMediaType.MUSIC -> {
+                    com.example.ui.components.DeezerMusicSearchPicker(
+                        selectedTrackTitle = trackTitle,
+                        label = "Search song or artist",
+                        onTrackSelected = { track ->
+                            trackTitle = track.title
+                            trackArtist = track.artist
+                            trackArtUrl = track.coverUrl
+                            spotifyUrl = track.externalUrl
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (trackTitle.isNotBlank()) {
+                        SpotifyTrackCard(
+                            title = trackTitle,
+                            artist = trackArtist,
+                            spotifyUrl = spotifyUrl.ifBlank { null },
+                            artUrl = trackArtUrl
+                        )
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1434,7 +1457,7 @@ private fun PostComposerSheet(
                         KithTextField(
                             value = spotifyUrl,
                             onValueChange = { spotifyUrl = it },
-                            label = "Spotify link",
+                            label = "Or paste Spotify / music link",
                             modifier = Modifier.weight(1f)
                         )
                         KithSecondaryButton(
@@ -1443,8 +1466,6 @@ private fun PostComposerSheet(
                             onClick = { onResolveSpotify(spotifyUrl) }
                         )
                     }
-                    KithTextField(value = trackTitle, onValueChange = { trackTitle = it }, label = "Track title", modifier = Modifier.fillMaxWidth())
-                    KithTextField(value = trackArtist, onValueChange = { trackArtist = it }, label = "Artist", modifier = Modifier.fillMaxWidth())
                 }
 
                 PostMediaType.NOTE -> Unit

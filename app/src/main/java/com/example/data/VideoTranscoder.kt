@@ -35,7 +35,9 @@ import kotlin.concurrent.withLock
  */
 internal object VideoTranscoder {
     private const val TAG = "VideoTranscoder"
-    private const val TIMEOUT_US = 10_000L
+    private const val TIMEOUT_US = 2_000L
+    // Cap frame rate to ~24-30fps so 60fps/120fps phone videos transcode 2x-4x faster
+    private const val MIN_FRAME_INTERVAL_US = 33_000L
 
     fun transcodeAndResize(
         context: Context,
@@ -44,7 +46,9 @@ internal object VideoTranscoder {
         targetWidth: Int,
         targetHeight: Int,
         targetBitrateBps: Int,
-        maxDurationMs: Long
+        maxDurationMs: Long,
+        estimatedDurationMs: Long = maxDurationMs,
+        onProgress: (Float) -> Unit = {}
     ): Boolean {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
@@ -88,7 +92,11 @@ internal object VideoTranscoder {
                 )
                 setInteger(MediaFormat.KEY_BIT_RATE, targetBitrateBps)
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                // Hint hardware encoder to run as fast as silicon allows instead of 1x realtime
+                setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                setInteger(MediaFormat.KEY_PRIORITY, 0)
             }
 
             encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
@@ -135,6 +143,9 @@ internal object VideoTranscoder {
             val encoderBufferInfo = MediaCodec.BufferInfo()
             val stMatrix = FloatArray(16)
             val pendingAudioSamples = mutableListOf<Pair<ByteBuffer, MediaCodec.BufferInfo>>()
+            var lastRenderedPtsUs = -MIN_FRAME_INTERVAL_US
+            val progressDenomUs = (if (estimatedDurationMs > 0L) minOf(estimatedDurationMs, maxDurationMs) else maxDurationMs) * 1000L
+            var lastReportedPct = -1
 
             // Buffer audio samples first or interleaved? Easiest & cleanest: transcode video first while
             // holding muxer start until encoder format arrives, then write audio track after video finishes
@@ -188,18 +199,28 @@ internal object VideoTranscoder {
                         outIdx < 0 -> Unit
                         else -> {
                             val isEos = (decoderBufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                            val doRender = decoderBufferInfo.size > 0 && !isEos
+                            val ptsUs = decoderBufferInfo.presentationTimeUs
+                            val withinFpsCap = (ptsUs - lastRenderedPtsUs) >= MIN_FRAME_INTERVAL_US
+                            val doRender = decoderBufferInfo.size > 0 && !isEos && withinFpsCap
                             decoder.releaseOutputBuffer(outIdx, doRender)
 
                             if (doRender) {
                                 val received = awaitFrame(frameLock, frameCondition, frameAvailable)
                                 if (received) {
+                                    lastRenderedPtsUs = ptsUs
                                     surfaceTexture.updateTexImage()
                                     surfaceTexture.getTransformMatrix(stMatrix)
                                     GLES20.glViewport(0, 0, targetWidth, targetHeight)
                                     renderer.drawFrame(texId, stMatrix)
-                                    eglState.setPresentationTime(decoderBufferInfo.presentationTimeUs * 1000L)
+                                    eglState.setPresentationTime(ptsUs * 1000L)
                                     eglState.swapBuffers()
+                                    if (progressDenomUs > 0L) {
+                                        val pct = ((ptsUs.toFloat() / progressDenomUs.toFloat()) * 100f).toInt().coerceIn(0, 99)
+                                        if (pct - lastReportedPct >= 3) {
+                                            lastReportedPct = pct
+                                            onProgress(pct / 100f)
+                                        }
+                                    }
                                 }
                             }
 
@@ -278,7 +299,7 @@ internal object VideoTranscoder {
                 extractor.unselectTrack(videoTrackIdx)
                 extractor.selectTrack(audioTrackIdx)
                 extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-                val audioBuf = ByteBuffer.allocate(256 * 1024)
+                val audioBuf = ByteBuffer.allocateDirect(512 * 1024)
                 val audioInfo = MediaCodec.BufferInfo()
                 while (true) {
                     val size = extractor.readSampleData(audioBuf, 0)

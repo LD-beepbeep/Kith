@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.data.LocationHelper
 import com.example.data.ResolvedLocation
@@ -90,10 +91,15 @@ import java.util.Date
 import java.util.Locale
 
 private object Base64BitmapCache {
-    private val cache = LruCache<Int, ImageBitmap>(48)
+    private val cache = LruCache<Int, ImageBitmap>(72)
+
+    fun cacheKey(base64: String): Int =
+        base64.hashCode() xor (base64.length * 31) xor (base64.getOrNull(base64.length / 2)?.code ?: 0)
+
+    fun peek(base64: String): ImageBitmap? = cache.get(cacheKey(base64))
 
     fun getOrDecode(base64: String): ImageBitmap? {
-        val key = base64.hashCode() xor (base64.length * 31)
+        val key = cacheKey(base64)
         cache.get(key)?.let { return it }
         val decoded = runCatching {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
@@ -112,35 +118,53 @@ fun Base64Photo(
     contentScale: ContentScale = ContentScale.Crop
 ) {
     val reducedMotion = LocalKithReducedMotion.current
-    val imageBitmap: ImageBitmap? = remember(base64) {
-        Base64BitmapCache.getOrDecode(base64)
+    val cached = remember(base64) { Base64BitmapCache.peek(base64) }
+    val decodeState by androidx.compose.runtime.produceState<Pair<Boolean, ImageBitmap?>>(
+        initialValue = (cached != null) to cached,
+        key1 = base64
+    ) {
+        if (cached != null) {
+            value = true to cached
+        } else {
+            val decoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                Base64BitmapCache.getOrDecode(base64)
+            }
+            value = true to decoded
+        }
     }
 
-    if (imageBitmap != null) {
-        var visible by remember(base64) { mutableStateOf(reducedMotion) }
-        LaunchedEffect(base64) { visible = true }
-        val alpha by animateFloatAsState(
-            targetValue = if (visible) 1f else 0f,
-            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
-            label = "photo_fade"
-        )
-        Image(
-            bitmap = imageBitmap,
-            contentDescription = contentDescription,
-            modifier = modifier.graphicsLayer { this.alpha = alpha },
-            contentScale = contentScale
-        )
-    } else {
-        Box(
-            modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.BrokenImage,
-                contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(24.dp)
+    val (loaded, imageBitmap) = decodeState
+    when {
+        imageBitmap != null -> {
+            val alpha by animateFloatAsState(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = if (reducedMotion || cached != null) 0 else 180),
+                label = "photo_fade"
             )
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = contentDescription,
+                modifier = modifier.graphicsLayer { this.alpha = alpha },
+                contentScale = contentScale
+            )
+        }
+        !loaded -> {
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainer)
+            )
+        }
+        else -> {
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BrokenImage,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }
@@ -388,92 +412,155 @@ fun SpotifyTrackCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val playerState by com.example.data.MusicPreviewPlayer.state.collectAsStateWithLifecycle()
+    val trackKey = remember(title, artist) { "card_${title.lowercase()}|${artist.lowercase()}" }
+    var resolvedArtUrl by remember(artUrl, title, artist) { mutableStateOf(artUrl) }
+    LaunchedEffect(artUrl, title, artist) {
+        if (resolvedArtUrl.isNullOrBlank() && title.isNotBlank()) {
+            val match = com.example.data.MusicSearchClient
+                .searchTracks("$title $artist".trim(), limit = 1)
+                .getOrNull()
+                ?.firstOrNull()
+            if (!match?.coverUrl.isNullOrBlank()) {
+                resolvedArtUrl = match?.coverUrl
+            }
+        }
+    }
+    val isActive = playerState.activeKey == trackKey
+    val isPlaying = isActive && playerState.isPlaying
+    val isBuffering = isActive && playerState.isBuffering
+
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+        border = BorderStroke(
+            if (isPlaying) 1.dp else 0.8.dp,
+            if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+        ),
         modifier = modifier
             .fillMaxWidth()
             .clickable {
-                SpotifyClient.openInSpotify(
+                com.example.data.MusicSearchClient.openMusicLink(
                     context = context,
                     urlOrQuery = spotifyUrl?.takeIf { it.isNotBlank() } ?: "$title $artist"
                 )
             }
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!artUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = artUrl,
-                    contentDescription = "$title album art",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                )
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Album,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(24.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.size(50.dp)) {
+                    if (!resolvedArtUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = resolvedArtUrl,
+                            contentDescription = "$title album art",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
                         )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Album,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = artist.ifBlank { "Spotify" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Listen",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = "Open in Spotify",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
+                    Text(
+                        text = artist.ifBlank { "Track preview" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                IconButton(
+                    onClick = {
+                        com.example.data.MusicPreviewPlayer.toggleTrackPreview(
+                            trackKey = trackKey,
+                            title = title,
+                            artist = artist
+                        )
+                    }
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            when {
+                                isBuffering -> CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                isPlaying -> Icon(
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = "Stop preview",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play 30-second preview",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = {
+                        com.example.data.MusicSearchClient.openMusicLink(
+                            context = context,
+                            urlOrQuery = spotifyUrl?.takeIf { it.isNotBlank() } ?: "$title $artist"
+                        )
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "Open full track",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            if (isPlaying) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { playerState.progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                )
             }
         }
     }

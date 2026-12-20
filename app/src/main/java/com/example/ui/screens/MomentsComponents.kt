@@ -576,6 +576,31 @@ fun CreateMomentSheet(
                 }
 
                 MomentMediaType.MUSIC -> {
+                    var trackArtUrl by remember { mutableStateOf<String?>(null) }
+                    LaunchedEffect(resolvedSpotify) {
+                        if (resolvedSpotify?.thumbnailUrl != null) {
+                            trackArtUrl = resolvedSpotify.thumbnailUrl
+                        }
+                    }
+                    com.example.ui.components.DeezerMusicSearchPicker(
+                        selectedTrackTitle = trackTitle,
+                        label = "Search song or artist",
+                        onTrackSelected = { track ->
+                            trackTitle = track.title
+                            trackArtist = track.artist
+                            spotifyUrl = track.externalUrl
+                            trackArtUrl = track.coverUrl
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (trackTitle.isNotBlank()) {
+                        com.example.ui.components.SpotifyTrackCard(
+                            title = trackTitle,
+                            artist = trackArtist,
+                            spotifyUrl = spotifyUrl.ifBlank { null },
+                            artUrl = trackArtUrl
+                        )
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -583,7 +608,7 @@ fun CreateMomentSheet(
                         KithTextField(
                             value = spotifyUrl,
                             onValueChange = { spotifyUrl = it },
-                            label = "Spotify link",
+                            label = "Or paste Spotify link",
                             modifier = Modifier.weight(1f)
                         )
                         KithSecondaryButton(
@@ -592,18 +617,6 @@ fun CreateMomentSheet(
                             onClick = { onResolveSpotify(spotifyUrl) }
                         )
                     }
-                    KithTextField(
-                        value = trackTitle,
-                        onValueChange = { trackTitle = it },
-                        label = "Track title",
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    KithTextField(
-                        value = trackArtist,
-                        onValueChange = { trackArtist = it },
-                        label = "Artist",
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
 
                 MomentMediaType.NOTE -> Unit

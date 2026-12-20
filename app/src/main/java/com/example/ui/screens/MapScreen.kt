@@ -111,6 +111,7 @@ import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
+import com.example.ui.theme.LocalKithBottomNavPadding
 import com.example.ui.theme.LocalKithExtendedColors
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
@@ -458,11 +459,13 @@ fun MapScreen(
                 }
 
                 // Bottom floating controls: Check In vs Save Spot + Recenter
+                val hasBottomCarousel = filteredPlaces.isNotEmpty() || sharingFriends.isNotEmpty()
+                val controlsBottomPad = if (hasBottomCarousel) 12.dp else 12.dp + LocalKithBottomNavPadding.current
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .padding(12.dp),
+                        .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = controlsBottomPad),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -563,10 +566,11 @@ fun MapScreen(
         }
 
         // Bottom carousel of friends & saved spots
+        val bottomNavPadding = LocalKithBottomNavPadding.current
         if (filteredPlaces.isNotEmpty() || sharingFriends.isNotEmpty()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 8.dp)
+                contentPadding = PaddingValues(bottom = 8.dp + bottomNavPadding)
             ) {
                 items(sharingFriends, key = { "friend_${it.userId}" }) { friend ->
                     val batteryStr = if (friend.shareBattery && friend.batteryPercent != null) {

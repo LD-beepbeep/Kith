@@ -122,6 +122,7 @@ import com.example.ui.components.MemoryBridgeSheet
 import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.theme.KithIcons
+import com.example.ui.theme.LocalKithBottomNavPadding
 import com.example.ui.theme.LocalKithExtendedColors
 import com.example.ui.theme.LocalKithReducedMotion
 import java.text.SimpleDateFormat
@@ -382,6 +383,7 @@ fun PlansScreen(
             }
         }
 
+        val fabBottomPad = LocalKithBottomNavPadding.current + 14.dp
         FloatingActionButton(
             onClick = {
                 when (section) {
@@ -396,7 +398,7 @@ fun PlansScreen(
             shape = CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 18.dp)
+                .padding(end = 20.dp, bottom = fabBottomPad)
                 .testTag("create_event_fab")
         ) {
             Icon(Icons.Rounded.Add, contentDescription = "Create in ${section.label}")
@@ -653,7 +655,7 @@ private fun CalendarSectionContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp + LocalKithBottomNavPadding.current),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "calendar_card") {

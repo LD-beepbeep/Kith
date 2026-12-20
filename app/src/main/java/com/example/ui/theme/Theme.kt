@@ -99,11 +99,11 @@ object KithThemeCatalog {
                 mistInk = MistBlueInk,
                 freeBg = FreePingContainer,
                 freeInk = FreePingGreen,
-                navBarContainer = CharcoalInk,
-                navBarActiveBg = Color.White,
-                navBarActiveContent = CharcoalInk,
-                navBarInactiveContent = Color.White.copy(alpha = 0.72f),
-                navBarBorder = Color.Transparent
+                navBarContainer = Color(0xFFFDFCF9).copy(alpha = 0.90f),
+                navBarActiveBg = CharcoalInk,
+                navBarActiveContent = Color.White,
+                navBarInactiveContent = CharcoalInk.copy(alpha = 0.62f),
+                navBarBorder = CharcoalInk.copy(alpha = 0.08f)
             )
         ),
         KithThemePreset(
@@ -155,11 +155,11 @@ object KithThemeCatalog {
                 mistInk = Color(0xFF153A5B),
                 freeBg = Color(0xFFD3F1E5),
                 freeInk = Color(0xFF1B7752),
-                navBarContainer = Color(0xFF102A36),
-                navBarActiveBg = Color.White,
-                navBarActiveContent = Color(0xFF102A36),
-                navBarInactiveContent = Color.White.copy(alpha = 0.72f),
-                navBarBorder = Color.Transparent
+                navBarContainer = Color(0xFFFAFDFF).copy(alpha = 0.90f),
+                navBarActiveBg = Color(0xFF0E5E73),
+                navBarActiveContent = Color.White,
+                navBarInactiveContent = Color(0xFF13222B).copy(alpha = 0.60f),
+                navBarBorder = Color(0xFF13222B).copy(alpha = 0.08f)
             )
         ),
         KithThemePreset(
@@ -211,11 +211,11 @@ object KithThemeCatalog {
                 mistInk = Color(0xFF1E3C56),
                 freeBg = Color(0xFFD5F0E1),
                 freeInk = Color(0xFF1F744A),
-                navBarContainer = Color(0xFF1B2B22),
-                navBarActiveBg = Color.White,
-                navBarActiveContent = Color(0xFF1B2B22),
-                navBarInactiveContent = Color.White.copy(alpha = 0.72f),
-                navBarBorder = Color.Transparent
+                navBarContainer = Color(0xFFFBFCF9).copy(alpha = 0.90f),
+                navBarActiveBg = Color(0xFF36694E),
+                navBarActiveContent = Color.White,
+                navBarInactiveContent = Color(0xFF1A221D).copy(alpha = 0.60f),
+                navBarBorder = Color(0xFF1A221D).copy(alpha = 0.08f)
             )
         ),
         KithThemePreset(
@@ -267,11 +267,11 @@ object KithThemeCatalog {
                 mistInk = Color(0xFF2B2D5F),
                 freeBg = Color(0xFFD7F2E4),
                 freeInk = Color(0xFF1F7B53),
-                navBarContainer = Color(0xFF281A1D),
-                navBarActiveBg = Color.White,
-                navBarActiveContent = Color(0xFF281A1D),
-                navBarInactiveContent = Color.White.copy(alpha = 0.72f),
-                navBarBorder = Color.Transparent
+                navBarContainer = Color(0xFFFFFBFA).copy(alpha = 0.90f),
+                navBarActiveBg = Color(0xFFB54A59),
+                navBarActiveContent = Color.White,
+                navBarInactiveContent = Color(0xFF231819).copy(alpha = 0.60f),
+                navBarBorder = Color(0xFF231819).copy(alpha = 0.08f)
             )
         ),
         KithThemePreset(
@@ -323,11 +323,11 @@ object KithThemeCatalog {
                 mistInk = Color(0xFF1E40AF),
                 freeBg = Color(0xFFDCFCE7),
                 freeInk = Color(0xFF15803D),
-                navBarContainer = Color(0xFF111317),
-                navBarActiveBg = Color.White,
-                navBarActiveContent = Color(0xFF111317),
-                navBarInactiveContent = Color.White.copy(alpha = 0.72f),
-                navBarBorder = Color.Transparent
+                navBarContainer = Color(0xFFFFFFFF).copy(alpha = 0.90f),
+                navBarActiveBg = Color(0xFF111317),
+                navBarActiveContent = Color.White,
+                navBarInactiveContent = Color(0xFF111317).copy(alpha = 0.60f),
+                navBarBorder = Color(0xFF111317).copy(alpha = 0.09f)
             )
         )
     )
@@ -382,11 +382,11 @@ object KithThemeCatalog {
                 mistInk = Color(0xFFA6CBF5),
                 freeBg = Color(0xFF18382B),
                 freeInk = Color(0xFF7BE0AE),
-                navBarContainer = Color(0xFFF5F2EC),
-                navBarActiveBg = Color(0xFF18181B),
-                navBarActiveContent = Color(0xFFF5F2EC),
-                navBarInactiveContent = Color(0xFF18181B).copy(alpha = 0.62f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.14f)
+                navBarContainer = Color(0xFF1C1C20).copy(alpha = 0.90f),
+                navBarActiveBg = Color(0xFFEA8B4B),
+                navBarActiveContent = Color(0xFF1B0C02),
+                navBarInactiveContent = Color(0xFFF4F1EC).copy(alpha = 0.66f),
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
             )
         ),
         KithThemePreset(
@@ -438,11 +438,11 @@ object KithThemeCatalog {
                 mistInk = Color(0xFFA8D3FF),
                 freeBg = Color(0xFF14352B),
                 freeInk = Color(0xFF7BE0B2),
-                navBarContainer = Color(0xFFEFF4FA),
-                navBarActiveBg = Color(0xFF0E1726),
-                navBarActiveContent = Color(0xFFEFF4FA),
-                navBarInactiveContent = Color(0xFF0E1726).copy(alpha = 0.6f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.14f)
+                navBarContainer = Color(0xFF151E2B).copy(alpha = 0.90f),
+                navBarActiveBg = Color(0xFF74B9FF),
+                navBarActiveContent = Color(0xFF06203B),
+                navBarInactiveContent = Color(0xFFECF2F8).copy(alpha = 0.66f),
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
             )
         ),
         KithThemePreset(
@@ -494,11 +494,11 @@ object KithThemeCatalog {
                 mistInk = Color(0xFF9ED5E6),
                 freeBg = Color(0xFF173A26),
                 freeInk = Color(0xFF80E5A9),
-                navBarContainer = Color(0xFFEDF3EF),
-                navBarActiveBg = Color(0xFF121C17),
-                navBarActiveContent = Color(0xFFEDF3EF),
-                navBarInactiveContent = Color(0xFF121C17).copy(alpha = 0.6f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.14f)
+                navBarContainer = Color(0xFF16201B).copy(alpha = 0.90f),
+                navBarActiveBg = Color(0xFF7AC79C),
+                navBarActiveContent = Color(0xFF082414),
+                navBarInactiveContent = Color(0xFFECF2EE).copy(alpha = 0.66f),
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
             )
         ),
         KithThemePreset(
@@ -550,11 +550,11 @@ object KithThemeCatalog {
                 mistInk = Color(0xFFB1CBEB),
                 freeBg = Color(0xFF1B3827),
                 freeInk = Color(0xFF83DFAC),
-                navBarContainer = Color(0xFFF6EFE9),
-                navBarActiveBg = Color(0xFF221814),
-                navBarActiveContent = Color(0xFFF6EFE9),
-                navBarInactiveContent = Color(0xFF221814).copy(alpha = 0.62f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.14f)
+                navBarContainer = Color(0xFF211A17).copy(alpha = 0.90f),
+                navBarActiveBg = Color(0xFFE3A17B),
+                navBarActiveContent = Color(0xFF261207),
+                navBarInactiveContent = Color(0xFFF5EFEA).copy(alpha = 0.66f),
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
             )
         ),
         KithThemePreset(
@@ -606,11 +606,11 @@ object KithThemeCatalog {
                 mistInk = Color(0xFFC3C0F5),
                 freeBg = Color(0xFF19382C),
                 freeInk = Color(0xFF80E2B5),
-                navBarContainer = Color(0xFFF5EFF7),
-                navBarActiveBg = Color(0xFF1F1624),
-                navBarActiveContent = Color(0xFFF5EFF7),
-                navBarInactiveContent = Color(0xFF1F1624).copy(alpha = 0.62f),
-                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.14f)
+                navBarContainer = Color(0xFF201824).copy(alpha = 0.90f),
+                navBarActiveBg = Color(0xFFE09FB5),
+                navBarActiveContent = Color(0xFF2B0E1A),
+                navBarInactiveContent = Color(0xFFF4EFF6).copy(alpha = 0.66f),
+                navBarBorder = Color(0xFFFFFFFF).copy(alpha = 0.12f)
             )
         )
     )
@@ -623,6 +623,7 @@ object KithThemeCatalog {
 
 val LocalKithReducedMotion = staticCompositionLocalOf { false }
 val LocalKithExtendedColors = staticCompositionLocalOf { KithThemeCatalog.lightPresets.first().extended }
+val LocalKithBottomNavPadding = staticCompositionLocalOf { 0.dp }
 
 @Composable
 fun rememberIsReducedMotion(): Boolean {
@@ -658,18 +659,18 @@ fun KithTheme(
     val resolvedExtended = remember(preset, settings.navBarStyle) {
         when (settings.navBarStyle) {
             "dark" -> preset.extended.copy(
-                navBarContainer = Color(0xFF18181B),
+                navBarContainer = Color(0xFF18181C).copy(alpha = 0.90f),
                 navBarActiveBg = Color.White,
                 navBarActiveContent = Color(0xFF18181B),
-                navBarInactiveContent = Color.White.copy(alpha = 0.72f),
-                navBarBorder = Color.White.copy(alpha = 0.08f)
+                navBarInactiveContent = Color.White.copy(alpha = 0.70f),
+                navBarBorder = Color.White.copy(alpha = 0.12f)
             )
             "light" -> preset.extended.copy(
-                navBarContainer = Color(0xFFFFFFFF),
+                navBarContainer = Color(0xFFFFFFFF).copy(alpha = 0.90f),
                 navBarActiveBg = Color(0xFF18181B),
                 navBarActiveContent = Color.White,
-                navBarInactiveContent = Color(0xFF18181B).copy(alpha = 0.65f),
-                navBarBorder = Color(0xFF18181B).copy(alpha = 0.12f)
+                navBarInactiveContent = Color(0xFF18181B).copy(alpha = 0.62f),
+                navBarBorder = Color(0xFF18181B).copy(alpha = 0.10f)
             )
             else -> preset.extended
         }

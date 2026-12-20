@@ -86,20 +86,20 @@ fun <T> FloatingDarkNavBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(Color.Transparent)
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             shape = CircleShape,
             color = navBg,
             border = if (ext.navBarBorder != Color.Transparent) {
-                BorderStroke(0.8.dp, ext.navBarBorder)
+                BorderStroke(0.9.dp, ext.navBarBorder)
             } else null,
-            shadowElevation = 10.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .shadow(12.dp, CircleShape, clip = false)
+            shadowElevation = if (ext.isDark) 12.dp else 10.dp,
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier

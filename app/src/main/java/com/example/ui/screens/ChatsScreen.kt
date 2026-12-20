@@ -76,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -108,6 +109,7 @@ import com.example.ui.components.UnifiedReactRespondSheet
 import com.example.ui.components.VoiceClipPill
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
+import com.example.ui.theme.LocalKithBottomNavPadding
 import com.example.ui.theme.LocalKithExtendedColors
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -221,9 +223,10 @@ fun ChatsScreen(
         }
     }
 
+    val bottomNavPadding = LocalKithBottomNavPadding.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 108.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + bottomNavPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "chats_header") {
@@ -752,7 +755,12 @@ private fun ChatRoomView(
         }
 
         // Messages list
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+        ) {
             when (messagesState) {
                 is UiState.Loading -> KithLoadingState("Loading messages...")
                 is UiState.Error -> Box(Modifier.padding(16.dp)) { KithErrorBanner(messagesState.message) }

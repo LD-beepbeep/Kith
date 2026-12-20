@@ -63,6 +63,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -76,7 +77,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -121,6 +124,7 @@ import com.example.ui.screens.PlansSection
 import com.example.ui.screens.ProfileSheet
 import com.example.ui.screens.SettingsSheet
 import com.example.ui.theme.KithTheme
+import com.example.ui.theme.LocalKithBottomNavPadding
 import com.example.ui.theme.LocalKithExtendedColors
 import com.example.ui.theme.LocalKithReducedMotion
 import com.google.firebase.Firebase
@@ -216,7 +220,10 @@ private fun AppContent(
             currentUser = auth.currentUser
         }
         Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        onDispose {
+            Firebase.auth.removeAuthStateListener(listener)
+            com.example.data.MusicPreviewPlayer.stop()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -586,13 +593,32 @@ private fun KithMainShell(
         }
     }
 
+    val density = LocalDensity.current
+    var measuredNavBarHeight by remember { mutableStateOf(88.dp) }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp
+        val showFloatingNav = !isWide && !inFullScreenChat
+        val effectiveBottomNavPadding = if (showFloatingNav) measuredNavBarHeight else 0.dp
 
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = if (inFullScreenChat) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        CompositionLocalProvider(LocalKithBottomNavPadding provides effectiveBottomNavPadding) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = if (inFullScreenChat) {
+                        WindowInsets(0, 0, 0, 0)
+                    } else if (showFloatingNav) {
+                        // Exclude bottom inset so scrollable pages run edge-to-edge under the transparent floating nav bar
+                        WindowInsets(0, 0, 0, 0)
+                    } else {
+                        WindowInsets.safeDrawing
+                    },
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(bottom = effectiveBottomNavPadding)
+                        )
+                    },
             topBar = {
                 if (!inFullScreenChat) {
                     TopAppBar(
@@ -708,27 +734,12 @@ private fun KithMainShell(
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
                     )
                 }
-            },
-            bottomBar = {
-                if (!isWide && !inFullScreenChat) {
-                    FloatingDarkNavBar(
-                        items = navItems,
-                        selected = currentTab,
-                        onSelect = { tab ->
-                            if (tab != KithTab.CHATS) {
-                                activeChatThreadId = null
-                                viewModel.closeChatThread()
-                            }
-                            currentTab = tab
-                        }
-                    )
-                }
             }
         ) { innerPadding ->
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (inFullScreenChat) Modifier else Modifier.padding(innerPadding))
+                    .then(if (inFullScreenChat) Modifier else Modifier.padding(top = innerPadding.calculateTopPadding()))
             ) {
                 if (isWide && !inFullScreenChat) {
                     NavigationRail(
@@ -1045,6 +1056,28 @@ private fun KithMainShell(
                             }
                         }
                     }
+                }
+            }
+                }
+
+                if (showFloatingNav) {
+                    FloatingDarkNavBar(
+                        items = navItems,
+                        selected = currentTab,
+                        onSelect = { tab ->
+                            if (tab != KithTab.CHATS) {
+                                activeChatThreadId = null
+                                viewModel.closeChatThread()
+                            }
+                            currentTab = tab
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .onSizeChanged { size ->
+                                val h = with(density) { size.height.toDp() }
+                                if (h > 0.dp) measuredNavBarHeight = h
+                            }
+                    )
                 }
             }
         }

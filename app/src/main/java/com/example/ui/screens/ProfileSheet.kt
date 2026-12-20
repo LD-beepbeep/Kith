@@ -1089,6 +1089,25 @@ fun ProfileSheet(
                                 label = "Spotify profile link (optional)",
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            com.example.ui.components.DeezerMusicSearchPicker(
+                                selectedTrackTitle = nowSpinningTitle,
+                                label = "Search Now Spinning song",
+                                onTrackSelected = { track ->
+                                    nowSpinningTitle = track.title
+                                    nowSpinningArtist = track.artist
+                                    nowSpinningArtUrl = track.coverUrl.orEmpty()
+                                    spotifyLinkInput = track.externalUrl
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (nowSpinningTitle.isNotBlank()) {
+                                SpotifyTrackCard(
+                                    title = nowSpinningTitle,
+                                    artist = nowSpinningArtist,
+                                    spotifyUrl = spotifyLinkInput.ifBlank { null },
+                                    artUrl = nowSpinningArtUrl.ifBlank { null }
+                                )
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1096,7 +1115,7 @@ fun ProfileSheet(
                                 KithTextField(
                                     value = spotifyLinkInput,
                                     onValueChange = { spotifyLinkInput = it },
-                                    label = "Now Spinning Spotify link",
+                                    label = "Or paste Spotify link",
                                     modifier = Modifier.weight(1f)
                                 )
                                 KithSecondaryButton(
@@ -1106,18 +1125,6 @@ fun ProfileSheet(
                                     onClick = { onResolveSpotify(spotifyLinkInput) }
                                 )
                             }
-                            KithTextField(
-                                value = nowSpinningTitle,
-                                onValueChange = { nowSpinningTitle = it },
-                                label = "Track title",
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            KithTextField(
-                                value = nowSpinningArtist,
-                                onValueChange = { nowSpinningArtist = it },
-                                label = "Artist",
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
                 }
