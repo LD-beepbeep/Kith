@@ -3,17 +3,21 @@ package com.example.data
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.MainActivity
 import com.example.R
 import com.example.ui.CircleSpaceData
 
 enum class NotificationCategory(val label: String, val channelId: String) {
     MESSAGES("Messages & replies", "kith_messages"),
+    FREE_PINGS("I'm free pings", "kith_free_pings"),
     MOMENTS("New moments", "kith_moments"),
     POLLS("Group polls & results", "kith_polls"),
     EVENTS_COUNTDOWNS("Plans & countdowns", "kith_events"),
@@ -25,10 +29,19 @@ data class ActivityNotification(
     val category: NotificationCategory,
     val title: String,
     val subtitle: String,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val deepLinkTab: String? = null,
+    val deepLinkDmUid: String? = null,
+    val deepLinkThreadId: String? = null
 )
 
 class KithNotificationHelper(private val context: Context) {
+
+    companion object {
+        const val EXTRA_OPEN_TAB = "kith_open_tab"
+        const val EXTRA_OPEN_DM_UID = "kith_open_dm_uid"
+        const val EXTRA_OPEN_THREAD_ID = "kith_open_thread_id"
+    }
 
     init {
         createChannels()
@@ -38,12 +51,17 @@ class KithNotificationHelper(private val context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         NotificationCategory.entries.forEach { category ->
+            val importance = if (category == NotificationCategory.FREE_PINGS || category == NotificationCategory.MESSAGES) {
+                NotificationManager.IMPORTANCE_HIGH
+            } else {
+                NotificationManager.IMPORTANCE_DEFAULT
+            }
             val channel = NotificationChannel(
                 category.channelId,
                 category.label,
-                NotificationManager.IMPORTANCE_DEFAULT
+                importance
             ).apply {
-                description = "Notifications for ${category.label.lowercase()} in your Kith circles"
+                description = "Alerts for ${category.label.lowercase()} in your Kith circles"
             }
             manager.createNotificationChannel(channel)
         }
@@ -65,10 +83,14 @@ class KithNotificationHelper(private val context: Context) {
         category: NotificationCategory,
         notifId: Int,
         title: String,
-        body: String
+        body: String,
+        openTab: String? = null,
+        openDmUid: String? = null,
+        openThreadId: String? = null
     ) {
         val enabled = when (category) {
             NotificationCategory.MESSAGES -> settings.notifyMessages
+            NotificationCategory.FREE_PINGS -> settings.notifyFreePings
             NotificationCategory.MOMENTS -> settings.notifyMoments
             NotificationCategory.POLLS -> settings.notifyPolls
             NotificationCategory.EVENTS_COUNTDOWNS -> settings.notifyEventsCountdowns
@@ -76,13 +98,33 @@ class KithNotificationHelper(private val context: Context) {
         }
         if (!enabled || !canPostNotifications()) return
 
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (openTab != null) putExtra(EXTRA_OPEN_TAB, openTab)
+            if (openDmUid != null) putExtra(EXTRA_OPEN_DM_UID, openDmUid)
+            if (openThreadId != null) putExtra(EXTRA_OPEN_THREAD_ID, openThreadId)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val priority = if (category == NotificationCategory.FREE_PINGS || category == NotificationCategory.MESSAGES) {
+            NotificationCompat.PRIORITY_HIGH
+        } else {
+            NotificationCompat.PRIORITY_DEFAULT
+        }
+
         val builder = NotificationCompat.Builder(context, category.channelId)
             .setSmallIcon(R.drawable.ic_kith_notif)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(priority)
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notifId, builder.build())
@@ -93,6 +135,20 @@ class KithNotificationHelper(private val context: Context) {
         val items = mutableListOf<ActivityNotification>()
         val now = System.currentTimeMillis()
 
+        space.members
+            .filter { it.userId != currentUid && it.isFreeNow(now) }
+            .forEach { m ->
+                items += ActivityNotification(
+                    id = "free_${m.userId}_${m.freeUntilEpochMs}",
+                    category = NotificationCategory.FREE_PINGS,
+                    title = "${m.displayName} is free right now",
+                    subtitle = m.freeStatusNote.orEmpty().ifBlank { "Tap to send a quick message" },
+                    timestampMs = ((m.freeUntilEpochMs ?: 0L) - 2 * 3_600_000L).coerceAtMost(now),
+                    deepLinkTab = "chats",
+                    deepLinkDmUid = m.userId
+                )
+            }
+
         space.moments
             .filter { it.isActive(now) && it.authorId != currentUid }
             .take(5)
@@ -102,7 +158,8 @@ class KithNotificationHelper(private val context: Context) {
                     category = NotificationCategory.MOMENTS,
                     title = "${m.authorName} shared a Moment",
                     subtitle = m.caption.ifBlank { m.trackTitle ?: m.mediaTypeEnum().label },
-                    timestampMs = m.createdAt?.toDate()?.time ?: now
+                    timestampMs = m.createdAt?.toDate()?.time ?: now,
+                    deepLinkTab = "feed"
                 )
             }
 
@@ -115,7 +172,9 @@ class KithNotificationHelper(private val context: Context) {
                     category = NotificationCategory.MESSAGES,
                     title = t.title,
                     subtitle = "${t.lastSenderName}: ${t.lastMessageText}",
-                    timestampMs = (t.lastMessageAt ?: t.updatedAt ?: t.createdAt)?.toDate()?.time ?: now
+                    timestampMs = (t.lastMessageAt ?: t.updatedAt ?: t.createdAt)?.toDate()?.time ?: now,
+                    deepLinkTab = "chats",
+                    deepLinkThreadId = t.id
                 )
             }
 
@@ -133,7 +192,8 @@ class KithNotificationHelper(private val context: Context) {
                 category = NotificationCategory.POLLS,
                 title = if (closed) "Poll closed: ${poll.question}" else "Vote open: ${poll.question}",
                 subtitle = winnerText,
-                timestampMs = (poll.updatedAt ?: poll.createdAt)?.toDate()?.time ?: now
+                timestampMs = (poll.updatedAt ?: poll.createdAt)?.toDate()?.time ?: now,
+                deepLinkTab = "plans"
             )
         }
 
@@ -146,8 +206,9 @@ class KithNotificationHelper(private val context: Context) {
                     id = "countdown_${cd.id}",
                     category = NotificationCategory.EVENTS_COUNTDOWNS,
                     title = cd.title,
-                    subtitle = if (days == 0L) "Today!" else "$days days left",
-                    timestampMs = cd.createdAt?.toDate()?.time ?: now
+                    subtitle = if (days == 0L) "Today" else "$days days left",
+                    timestampMs = cd.createdAt?.toDate()?.time ?: now,
+                    deepLinkTab = "plans"
                 )
             }
 
@@ -157,7 +218,8 @@ class KithNotificationHelper(private val context: Context) {
                 category = NotificationCategory.EVENTS_COUNTDOWNS,
                 title = ev.title,
                 subtitle = "${ev.statusEnum().label} at ${ev.locationName}",
-                timestampMs = (ev.updatedAt ?: ev.createdAt)?.toDate()?.time ?: now
+                timestampMs = (ev.updatedAt ?: ev.createdAt)?.toDate()?.time ?: now,
+                deepLinkTab = "plans"
             )
         }
 
@@ -167,7 +229,8 @@ class KithNotificationHelper(private val context: Context) {
                 category = NotificationCategory.BUCKET_LIST,
                 title = if (b.completed) "Completed: ${b.title}" else "Bucket list: ${b.title}",
                 subtitle = if (b.completed) (b.completionNote ?: "Marked completed") else "${b.voteUids.size} votes",
-                timestampMs = (b.updatedAt ?: b.createdAt)?.toDate()?.time ?: now
+                timestampMs = (b.updatedAt ?: b.createdAt)?.toDate()?.time ?: now,
+                deepLinkTab = "plans"
             )
         }
 

@@ -8,7 +8,6 @@ import com.example.data.model.ChatThread
 import com.example.data.model.ChatThreadType
 import com.example.data.model.Circle
 import com.example.data.model.CircleMember
-import com.example.data.model.Club
 import com.example.data.model.CollectionPhoto
 import com.example.data.model.FeedPost
 import com.example.data.model.Invite
@@ -69,6 +68,8 @@ class KithRepository(
         throw error
     }
 
+    // --- Real-Time Streams ---
+
     fun observeUserAccount(userId: String): Flow<UserAccount?> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user account read." }
@@ -128,23 +129,6 @@ class KithRepository(
                 .map { snap ->
                     snap.toObjects(CircleMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.displayName.lowercase() }
-                }
-                .logFirestoreErrors(path, OperationType.LIST, uid)
-        )
-    }
-
-    fun observeClubs(circleId: String, currentUserId: String): Flow<List<Club>> = flow {
-        val uid = requireUserId()
-        check(uid == currentUserId)
-        val path = "circles/$circleId/clubs"
-        emitAll(
-            db.collection("circles").document(circleId)
-                .collection("clubs")
-                .whereArrayContains("memberUids", currentUserId)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(Club::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.name.lowercase() }
                 }
                 .logFirestoreErrors(path, OperationType.LIST, uid)
         )
@@ -256,6 +240,8 @@ class KithRepository(
         )
     }
 
+    // --- Circle Lifecycle, Identity & Multi-Admin Governance ---
+
     suspend fun switchActiveCircle(circleId: String): Result<Unit> {
         var path = "users"
         return try {
@@ -265,7 +251,6 @@ class KithRepository(
             userRef.update(
                 mapOf(
                     "circleId" to circleId,
-                    "circleIds" to FieldValue.arrayUnion(circleId),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -287,29 +272,24 @@ class KithRepository(
         accentHex: String,
         musicGenres: List<String>,
         topArtists: List<String>,
-        seedStarterClubs: Boolean
+        seedStarterGroups: Boolean = true
     ): Result<String> {
         var path = "circles"
         return try {
             val uid = requireUserId()
             val cleanCircleName = circleName.trim().take(40)
             require(cleanCircleName.length >= 2) { "Circle name must be at least 2 characters." }
-            val cleanDesc = circleDescription.trim().take(160)
+            val cleanName = displayName.trim().take(50).ifBlank { "Friend" }
+            val cleanHandle = formatHandle(handle, cleanName)
+            val cleanIcon = KithIcons.normalizeKey(avatarEmoji)
+            val cleanGenres = musicGenres.map { it.trim().take(28) }.filter { it.isNotBlank() }.distinct().take(16)
+            val cleanArtists = topArtists.map { it.trim().take(40) }.filter { it.isNotBlank() }.distinct().take(16)
 
             val userRef = db.collection("users").document(uid)
             val existingSnap = userRef.get().await()
             val existingAccount = if (existingSnap.exists()) {
                 existingSnap.toObject(UserAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             } else null
-
-            val cleanName = displayName.trim().take(50)
-                .ifBlank { existingAccount?.displayName ?: "Friend" }
-            val cleanHandle = formatHandle(handle.ifBlank { existingAccount?.handle ?: "" }, cleanName)
-            val cleanIcon = KithIcons.normalizeKey(avatarEmoji.ifBlank { existingAccount?.avatarEmoji ?: "leaf" })
-            val cleanGenres = musicGenres.map { it.trim() }.filter { it.isNotBlank() }.take(8)
-                .ifEmpty { existingAccount?.musicGenres ?: emptyList() }
-            val cleanArtists = topArtists.map { it.trim() }.filter { it.isNotBlank() }.take(8)
-                .ifEmpty { existingAccount?.topArtists ?: emptyList() }
 
             val circleRef = db.collection("circles").document()
             val circleId = circleRef.id
@@ -323,8 +303,9 @@ class KithRepository(
                 circleRef,
                 mapOf(
                     "name" to cleanCircleName,
-                    "description" to cleanDesc,
+                    "description" to circleDescription.trim().take(180),
                     "ownerId" to uid,
+                    "adminUids" to listOf(uid),
                     "memberUids" to listOf(uid),
                     "inviteCode" to inviteCode,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -355,11 +336,16 @@ class KithRepository(
                 put("avatarEmoji", cleanIcon)
                 existingAccount?.avatarPhotoB64?.takeIf { it.isNotBlank() }?.let { put("avatarPhotoB64", it) }
                 put("accentHex", existingAccount?.accentHex ?: accentHex)
-                put("interests", (existingAccount?.interests ?: emptyList()).take(12))
+                put("interests", (existingAccount?.interests ?: emptyList()).take(20))
                 put("pinnedPostIds", emptyList<String>())
                 put("musicGenres", cleanGenres)
                 put("topArtists", cleanArtists)
                 put("locationSharing", false)
+                put("shareBattery", existingAccount?.shareBattery ?: false)
+                put("shareHomeAddress", existingAccount?.shareHomeAddress ?: false)
+                existingAccount?.homeAddressLabel?.takeIf { it.isNotBlank() }?.let { put("homeAddressLabel", it) }
+                existingAccount?.homeLat?.let { put("homeLat", it) }
+                existingAccount?.homeLng?.let { put("homeLng", it) }
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
@@ -367,8 +353,7 @@ class KithRepository(
 
             if (existingAccount != null) {
                 val mergedCircleIds = (existingAccount.circleIds + listOfNotNull(existingAccount.circleId) + circleId)
-                    .distinct()
-                    .take(25)
+                    .distinct().take(25)
                 batch.update(
                     userRef,
                     mapOf(
@@ -393,6 +378,9 @@ class KithRepository(
                         "pinnedPostIds" to emptyList<String>(),
                         "musicGenres" to cleanGenres,
                         "topArtists" to cleanArtists,
+                        "shareHomeAddress" to false,
+                        "shareBattery" to false,
+                        "onboardingDone" to false,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -400,25 +388,13 @@ class KithRepository(
             }
             batch.commit().await()
 
-            if (seedStarterClubs) {
-                createClubInternal(
+            if (seedStarterGroups) {
+                createGroupThread(
                     circleId = circleId,
-                    creatorId = uid,
-                    name = "Sunday Vinyl",
-                    description = "Album rotations, playlists, and deep-cut track shares.",
-                    iconKey = "vinyl",
-                    coverKey = "vinyl",
-                    accentHex = "#B87D28",
-                    memberUids = listOf(uid)
-                )
-                createClubInternal(
-                    circleId = circleId,
-                    creatorId = uid,
-                    name = "Supper Club",
-                    description = "Dinner recipes, late-night spots, and potluck plans.",
-                    iconKey = "supper",
-                    coverKey = "supper",
-                    accentHex = "#C85A32",
+                    creatorName = cleanName,
+                    title = "Main Hangout",
+                    description = "General chat, plans, and quick check-ins for everyone.",
+                    iconKey = "coffee",
                     memberUids = listOf(uid)
                 )
             }
@@ -465,17 +441,16 @@ class KithRepository(
                 existingSnap.toObject(UserAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             } else null
 
-            val cleanName = displayName.trim().take(50)
-                .ifBlank { existingAccount?.displayName ?: "Friend" }
+            val cleanName = displayName.trim().take(50).ifBlank { existingAccount?.displayName ?: "Friend" }
             val cleanHandle = formatHandle(handle.ifBlank { existingAccount?.handle ?: "" }, cleanName)
-            val cleanIcon = KithIcons.normalizeKey(avatarEmoji.ifBlank { existingAccount?.avatarEmoji ?: "leaf" })
-            val cleanGenres = musicGenres.map { it.trim() }.filter { it.isNotBlank() }.take(8)
-                .ifEmpty { existingAccount?.musicGenres ?: emptyList() }
-            val cleanArtists = topArtists.map { it.trim() }.filter { it.isNotBlank() }.take(8)
-                .ifEmpty { existingAccount?.topArtists ?: emptyList() }
+            val cleanIcon = KithIcons.normalizeKey(avatarEmoji)
+            val cleanGenres = musicGenres.map { it.trim().take(28) }.filter { it.isNotBlank() }.distinct().take(16)
+            val cleanArtists = topArtists.map { it.trim().take(40) }.filter { it.isNotBlank() }.distinct().take(16)
 
             val circleId = invite.circleId
             val circleRef = db.collection("circles").document(circleId)
+            val inviteRef = db.collection("invites").document(code)
+            val memberRef = circleRef.collection("members").document(uid)
             path = circleRef.path
 
             val batch = db.batch()
@@ -487,37 +462,38 @@ class KithRepository(
                 )
             )
             batch.update(
-                db.collection("invites").document(code),
+                inviteRef,
                 mapOf(
                     "usesCount" to FieldValue.increment(1L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            val initialMemberUids = listOf(invite.createdByUid, uid).distinct()
-            val memberPayload = buildMap<String, Any> {
-                put("userId", uid)
-                put("circleId", circleId)
-                put("memberUids", initialMemberUids)
-                put("displayName", cleanName)
-                put("handle", cleanHandle)
-                put("bio", existingAccount?.bio.orEmpty().take(200))
-                put("avatarEmoji", cleanIcon)
-                existingAccount?.avatarPhotoB64?.takeIf { it.isNotBlank() }?.let { put("avatarPhotoB64", it) }
-                put("accentHex", existingAccount?.accentHex ?: accentHex)
-                put("interests", (existingAccount?.interests ?: emptyList()).take(12))
-                put("pinnedPostIds", emptyList<String>())
-                put("musicGenres", cleanGenres)
-                put("topArtists", cleanArtists)
-                put("locationSharing", false)
-                put("createdAt", FieldValue.serverTimestamp())
-                put("updatedAt", FieldValue.serverTimestamp())
-            }
-            batch.set(circleRef.collection("members").document(uid), memberPayload)
-
+            batch.set(
+                memberRef,
+                buildMap<String, Any> {
+                    put("userId", uid)
+                    put("circleId", circleId)
+                    put("memberUids", listOf(uid))
+                    put("displayName", cleanName)
+                    put("handle", cleanHandle)
+                    put("bio", existingAccount?.bio.orEmpty().take(200))
+                    put("avatarEmoji", cleanIcon)
+                    existingAccount?.avatarPhotoB64?.takeIf { it.isNotBlank() }?.let { put("avatarPhotoB64", it) }
+                    put("accentHex", existingAccount?.accentHex ?: accentHex)
+                    put("interests", (existingAccount?.interests ?: emptyList()).take(20))
+                    put("pinnedPostIds", emptyList<String>())
+                    put("musicGenres", cleanGenres)
+                    put("topArtists", cleanArtists)
+                    put("locationSharing", false)
+                    put("shareBattery", existingAccount?.shareBattery ?: false)
+                    put("shareHomeAddress", existingAccount?.shareHomeAddress ?: false)
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+            )
             if (existingAccount != null) {
                 val mergedCircleIds = (existingAccount.circleIds + listOfNotNull(existingAccount.circleId) + circleId)
-                    .distinct()
-                    .take(25)
+                    .distinct().take(25)
                 batch.update(
                     userRef,
                     mapOf(
@@ -542,60 +518,63 @@ class KithRepository(
                         "pinnedPostIds" to emptyList<String>(),
                         "musicGenres" to cleanGenres,
                         "topArtists" to cleanArtists,
+                        "shareHomeAddress" to false,
+                        "shareBattery" to false,
+                        "onboardingDone" to false,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
             batch.commit().await()
+
+            // Backfill retroactive access to circle-wide history (never touches private group threads!)
+            backfillCircleWideHistoryForMember(circleId, uid)
+
             Result.success(circleId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
 
-    suspend fun generateFreshInviteCode(circle: Circle, creatorName: String): Result<String> {
-        var path = "invites"
-        return try {
-            val uid = requireUserId()
-            val newCode = generateInviteCode()
-            val inviteRef = db.collection("invites").document(newCode)
-            path = inviteRef.path
-
-            val batch = db.batch()
-            batch.set(
-                inviteRef,
-                mapOf(
-                    "circleId" to circle.id,
-                    "circleName" to circle.name,
-                    "createdByUid" to uid,
-                    "createdByName" to creatorName.take(50).ifBlank { "Friend" },
-                    "active" to true,
-                    "usesCount" to 0L,
-                    "maxUses" to 25L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            if (circle.ownerId == uid) {
-                batch.update(
-                    db.collection("circles").document(circle.id),
-                    mapOf(
-                        "inviteCode" to newCode,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+    suspend fun backfillCircleWideHistoryForMember(circleId: String, memberUid: String) {
+        val circleRef = db.collection("circles").document(circleId)
+        val circleWideCollections = listOf(
+            "moments",
+            "posts",
+            "collectionPhotos",
+            "events",
+            "polls",
+            "places",
+            "bucketList",
+            "countdowns"
+        )
+        for (colName in circleWideCollections) {
+            runCatching {
+                val snap = circleRef.collection(colName).get().await()
+                val docsToUpdate = snap.documents.filter { doc ->
+                    val threadId = doc.getString("threadId")
+                    val isGroupPrivate = !threadId.isNullOrBlank()
+                    val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                    !isGroupPrivate && memberUid !in existingUids
+                }
+                for (chunk in docsToUpdate.chunked(200)) {
+                    val b = db.batch()
+                    chunk.forEach { doc ->
+                        b.update(
+                            doc.reference,
+                            mapOf(
+                                "memberUids" to FieldValue.arrayUnion(memberUid),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    b.commit().await()
+                }
             }
-            batch.commit().await()
-            Result.success(newCode)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
         }
     }
 
@@ -628,6 +607,154 @@ class KithRepository(
         }
     }
 
+    suspend fun updateCircleIdentity(
+        circle: Circle,
+        name: String,
+        description: String,
+        coverPhotoB64: String?
+    ): Result<Unit> {
+        val path = "circles/${circle.id}"
+        return try {
+            val uid = requireUserId()
+            require(circle.isAdmin(uid)) { "Only circle admins can update circle identity." }
+            val cleanName = name.trim().take(40)
+            require(cleanName.length >= 2) { "Circle name must be at least 2 characters." }
+            val updates = buildMap<String, Any> {
+                put("name", cleanName)
+                put("description", description.trim().take(180))
+                if (!coverPhotoB64.isNullOrBlank()) {
+                    put("coverPhotoB64", coverPhotoB64.take(280_000))
+                } else if (coverPhotoB64 == "") {
+                    put("coverPhotoB64", FieldValue.delete())
+                }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("circles").document(circle.id).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleCircleAdmin(circle: Circle, targetUid: String, makeAdmin: Boolean? = null): Result<Boolean> {
+        val path = "circles/${circle.id}"
+        return try {
+            val uid = requireUserId()
+            require(circle.isAdmin(uid)) { "Only admins can manage admin roles." }
+            require(targetUid != circle.ownerId) { "The circle creator is always an admin." }
+            val currentAdmins = (circle.adminUids + circle.ownerId).distinct()
+            val shouldBeAdmin = makeAdmin ?: (targetUid !in currentAdmins)
+            val updated = if (shouldBeAdmin) {
+                (currentAdmins + targetUid).distinct().take(20)
+            } else {
+                currentAdmins.filter { it != targetUid || it == circle.ownerId }
+            }
+            db.collection("circles").document(circle.id).update(
+                mapOf(
+                    "adminUids" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(shouldBeAdmin)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeCircleMember(circle: Circle, targetUid: String): Result<Unit> {
+        val path = "circles/${circle.id}"
+        return try {
+            val uid = requireUserId()
+            require(circle.isAdmin(uid)) { "Only admins can remove members." }
+            require(targetUid != circle.ownerId) { "Cannot remove the circle creator." }
+            val circleRef = db.collection("circles").document(circle.id)
+            val updatedMembers = circle.memberUids.filter { it != targetUid }
+            val updatedAdmins = circle.adminUids.filter { it != targetUid }
+            val batch = db.batch()
+            batch.update(
+                circleRef,
+                mapOf(
+                    "memberUids" to updatedMembers,
+                    "adminUids" to updatedAdmins,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.delete(circleRef.collection("members").document(targetUid))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun generateFreshInviteCode(circle: Circle, creatorName: String): Result<String> {
+        var path = "invites"
+        return try {
+            val uid = requireUserId()
+            val newCode = generateInviteCode()
+            val inviteRef = db.collection("invites").document(newCode)
+            path = inviteRef.path
+            val batch = db.batch()
+            batch.set(
+                inviteRef,
+                mapOf(
+                    "circleId" to circle.id,
+                    "circleName" to circle.name.take(40),
+                    "createdByUid" to uid,
+                    "createdByName" to creatorName.trim().take(50).ifBlank { "Friend" },
+                    "active" to true,
+                    "usesCount" to 0L,
+                    "maxUses" to 25L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (circle.isAdmin(uid)) {
+                batch.update(
+                    db.collection("circles").document(circle.id),
+                    mapOf(
+                        "inviteCode" to newCode,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(newCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Profile, IRL Free Status, Battery & Home Address ---
+
+    suspend fun markOnboardingDone(): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            ref.update(mapOf("onboardingDone" to true, "updatedAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateProfileAndMusicDna(
         circleId: String,
         displayName: String,
@@ -642,7 +769,12 @@ class KithRepository(
         nowSpinningTitle: String?,
         nowSpinningArtist: String?,
         nowSpinningUrl: String?,
-        nowSpinningArtUrl: String?
+        nowSpinningArtUrl: String?,
+        homeAddressLabel: String? = null,
+        homeLat: Double? = null,
+        homeLng: Double? = null,
+        shareHomeAddress: Boolean? = null,
+        shareBattery: Boolean? = null
     ): Result<Unit> {
         var path = "circles/$circleId/members"
         return try {
@@ -651,9 +783,9 @@ class KithRepository(
             val cleanHandle = formatHandle(handle, cleanName)
             val cleanBio = bio.trim().take(200)
             val cleanIcon = KithIcons.normalizeKey(avatarEmoji)
-            val cleanInterests = interests.map { it.trim() }.filter { it.isNotBlank() }.take(12)
-            val cleanGenres = musicGenres.map { it.trim() }.filter { it.isNotBlank() }.take(8)
-            val cleanArtists = topArtists.map { it.trim() }.filter { it.isNotBlank() }.take(8)
+            val cleanInterests = interests.map { it.trim().take(28) }.filter { it.isNotBlank() }.distinct().take(20)
+            val cleanGenres = musicGenres.map { it.trim().take(28) }.filter { it.isNotBlank() }.distinct().take(16)
+            val cleanArtists = topArtists.map { it.trim().take(40) }.filter { it.isNotBlank() }.distinct().take(16)
 
             val memberRef = db.collection("circles").document(circleId).collection("members").document(uid)
             val userRef = db.collection("users").document(uid)
@@ -664,14 +796,32 @@ class KithRepository(
                 put("handle", cleanHandle)
                 put("bio", cleanBio)
                 put("avatarEmoji", cleanIcon)
-                avatarPhotoB64?.takeIf { it.isNotBlank() }?.take(240_000)?.let { put("avatarPhotoB64", it) }
+                if (!avatarPhotoB64.isNullOrBlank()) {
+                    put("avatarPhotoB64", avatarPhotoB64.take(240_000))
+                } else {
+                    put("avatarPhotoB64", FieldValue.delete())
+                }
                 put("interests", cleanInterests)
                 put("musicGenres", cleanGenres)
                 put("topArtists", cleanArtists)
-                nowSpinningTitle?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("nowSpinningTitle", it) }
-                nowSpinningArtist?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("nowSpinningArtist", it) }
-                nowSpinningUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let { put("nowSpinningUrl", it) }
-                nowSpinningArtUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("nowSpinningArtUrl", it) }
+                if (!nowSpinningTitle.isNullOrBlank()) put("nowSpinningTitle", nowSpinningTitle.trim().take(100))
+                else put("nowSpinningTitle", FieldValue.delete())
+                if (!nowSpinningArtist.isNullOrBlank()) put("nowSpinningArtist", nowSpinningArtist.trim().take(80))
+                else put("nowSpinningArtist", FieldValue.delete())
+                if (!nowSpinningUrl.isNullOrBlank()) put("nowSpinningUrl", nowSpinningUrl.trim().take(300))
+                else put("nowSpinningUrl", FieldValue.delete())
+                if (!nowSpinningArtUrl.isNullOrBlank()) put("nowSpinningArtUrl", nowSpinningArtUrl.trim().take(400))
+                else put("nowSpinningArtUrl", FieldValue.delete())
+                if (homeAddressLabel != null) {
+                    if (homeAddressLabel.isNotBlank()) put("homeAddressLabel", homeAddressLabel.trim().take(140))
+                    else put("homeAddressLabel", FieldValue.delete())
+                }
+                if (homeLat != null && homeLng != null) {
+                    put("homeLat", homeLat.coerceIn(-90.0, 90.0))
+                    put("homeLng", homeLng.coerceIn(-180.0, 180.0))
+                }
+                shareHomeAddress?.let { put("shareHomeAddress", it) }
+                shareBattery?.let { put("shareBattery", it) }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
 
@@ -680,11 +830,26 @@ class KithRepository(
                 put("handle", cleanHandle)
                 put("bio", cleanBio)
                 put("avatarEmoji", cleanIcon)
-                avatarPhotoB64?.takeIf { it.isNotBlank() }?.take(240_000)?.let { put("avatarPhotoB64", it) }
+                if (!avatarPhotoB64.isNullOrBlank()) {
+                    put("avatarPhotoB64", avatarPhotoB64.take(240_000))
+                } else {
+                    put("avatarPhotoB64", FieldValue.delete())
+                }
                 put("interests", cleanInterests)
                 put("musicGenres", cleanGenres)
                 put("topArtists", cleanArtists)
-                spotifyProfileUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let { put("spotifyProfileUrl", it) }
+                if (!spotifyProfileUrl.isNullOrBlank()) put("spotifyProfileUrl", spotifyProfileUrl.trim().take(300))
+                else put("spotifyProfileUrl", FieldValue.delete())
+                if (homeAddressLabel != null) {
+                    if (homeAddressLabel.isNotBlank()) put("homeAddressLabel", homeAddressLabel.trim().take(140))
+                    else put("homeAddressLabel", FieldValue.delete())
+                }
+                if (homeLat != null && homeLng != null) {
+                    put("homeLat", homeLat.coerceIn(-90.0, 90.0))
+                    put("homeLng", homeLng.coerceIn(-180.0, 180.0))
+                }
+                shareHomeAddress?.let { put("shareHomeAddress", it) }
+                shareBattery?.let { put("shareBattery", it) }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
 
@@ -701,24 +866,93 @@ class KithRepository(
         }
     }
 
+    suspend fun setFreeStatus(
+        circleId: String,
+        isFree: Boolean,
+        note: String = "",
+        durationHours: Int = 3
+    ): Result<Unit> {
+        var path = "circles/$circleId/members"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("circles").document(circleId).collection("members").document(uid)
+            path = ref.path
+            val updates = if (isFree) {
+                mapOf(
+                    "freeStatusNote" to note.trim().take(100).ifBlank { "Free to hang out" },
+                    "freeUntilEpochMs" to (System.currentTimeMillis() + durationHours.coerceIn(1, 12) * 3_600_000L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            } else {
+                mapOf(
+                    "freeStatusNote" to FieldValue.delete(),
+                    "freeUntilEpochMs" to 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+            ref.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBatteryStatus(
+        circleId: String,
+        shareBattery: Boolean,
+        batteryPercent: Int?
+    ): Result<Unit> {
+        var path = "circles/$circleId/members"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("circles").document(circleId).collection("members").document(uid)
+            val userRef = db.collection("users").document(uid)
+            path = ref.path
+            val updates = buildMap<String, Any> {
+                put("shareBattery", shareBattery)
+                if (shareBattery && batteryPercent != null) {
+                    put("batteryPercent", batteryPercent.coerceIn(0, 100))
+                    put("batteryUpdatedAtMs", System.currentTimeMillis())
+                } else if (!shareBattery) {
+                    put("batteryPercent", FieldValue.delete())
+                    put("batteryUpdatedAtMs", FieldValue.delete())
+                }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            val batch = db.batch()
+            batch.update(ref, updates)
+            batch.update(userRef, mapOf("shareBattery" to shareBattery, "updatedAt" to FieldValue.serverTimestamp()))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun togglePinPost(circleId: String, postId: String, currentPinnedIds: List<String>): Result<Boolean> {
         var path = "circles/$circleId/members"
         return try {
             val uid = requireUserId()
-            val memberRef = db.collection("circles").document(circleId).collection("members").document(uid)
-            val userRef = db.collection("users").document(uid)
-            path = memberRef.path
-            val isAlreadyPinned = postId in currentPinnedIds
-            val updated = if (isAlreadyPinned) {
+            val updated = if (postId in currentPinnedIds) {
                 currentPinnedIds.filter { it != postId }
             } else {
                 (listOf(postId) + currentPinnedIds).distinct().take(6)
             }
+            val isPinned = postId in updated
+            val memberRef = db.collection("circles").document(circleId).collection("members").document(uid)
+            val userRef = db.collection("users").document(uid)
+            path = memberRef.path
             val batch = db.batch()
             batch.update(memberRef, mapOf("pinnedPostIds" to updated, "updatedAt" to FieldValue.serverTimestamp()))
             batch.update(userRef, mapOf("pinnedPostIds" to updated, "updatedAt" to FieldValue.serverTimestamp()))
             batch.commit().await()
-            Result.success(!isAlreadyPinned)
+            Result.success(isPinned)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -729,37 +963,37 @@ class KithRepository(
 
     suspend fun updateMyLocation(
         circleId: String,
-        sharingEnabled: Boolean,
-        locationLabel: String?,
-        locationNote: String?,
-        latitude: Double?,
-        longitude: Double?
+        sharing: Boolean,
+        locationLabel: String? = null,
+        locationNote: String? = null,
+        latitude: Double? = null,
+        longitude: Double? = null
     ): Result<Unit> {
         var path = "circles/$circleId/members"
         return try {
             val uid = requireUserId()
             val memberRef = db.collection("circles").document(circleId).collection("members").document(uid)
             path = memberRef.path
-
-            val payload = mutableMapOf<String, Any>(
-                "locationSharing" to sharingEnabled,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (sharingEnabled) {
-                locationLabel?.trim()?.takeIf { it.isNotBlank() }?.let {
-                    payload["locationLabel"] = it.take(80)
+            val updates = if (sharing && latitude != null && longitude != null) {
+                buildMap<String, Any> {
+                    put("locationSharing", true)
+                    put("locationLabel", locationLabel?.trim()?.take(80).orEmpty().ifBlank { "Nearby" })
+                    if (!locationNote.isNullOrBlank()) put("locationNote", locationNote.trim().take(120))
+                    else put("locationNote", FieldValue.delete())
+                    put("latitude", latitude.coerceIn(-90.0, 90.0))
+                    put("longitude", longitude.coerceIn(-180.0, 180.0))
+                    put("locationUpdatedAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
                 }
-                locationNote?.trim()?.takeIf { it.isNotBlank() }?.let {
-                    payload["locationNote"] = it.take(120)
-                }
-                if (latitude != null && longitude != null) {
-                    payload["latitude"] = latitude.coerceIn(-90.0, 90.0)
-                    payload["longitude"] = longitude.coerceIn(-180.0, 180.0)
-                }
-                payload["locationUpdatedAt"] = FieldValue.serverTimestamp()
+            } else {
+                mapOf(
+                    "locationSharing" to false,
+                    "locationLabel" to FieldValue.delete(),
+                    "locationNote" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             }
-
-            memberRef.update(payload).await()
+            memberRef.update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -769,107 +1003,21 @@ class KithRepository(
         }
     }
 
-    suspend fun createClub(
-        circleId: String,
-        name: String,
-        description: String,
-        iconKey: String,
-        coverKey: String,
-        accentHex: String,
-        memberUids: List<String>
-    ): Result<Unit> {
-        var path = "circles/$circleId/clubs"
-        return try {
-            val uid = requireUserId()
-            val clubId = createClubInternal(
-                circleId = circleId,
-                creatorId = uid,
-                name = name,
-                description = description,
-                iconKey = iconKey,
-                coverKey = coverKey,
-                accentHex = accentHex,
-                memberUids = (memberUids + uid).distinct().take(50)
-            )
-            path = "circles/$circleId/clubs/$clubId"
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
-        }
-    }
-
-    private suspend fun createClubInternal(
-        circleId: String,
-        creatorId: String,
-        name: String,
-        description: String,
-        iconKey: String,
-        coverKey: String,
-        accentHex: String,
-        memberUids: List<String>
-    ): String {
-        val cleanName = name.trim().take(40)
-        require(cleanName.length >= 2) { "Club name must be at least 2 characters." }
-        val validCover = if (coverKey in listOf("vinyl", "supper", "film", "custom")) coverKey else "custom"
-        val cleanIcon = KithIcons.normalizeKey(iconKey)
-        val clubRef = db.collection("circles").document(circleId).collection("clubs").document()
-        val threadRef = db.collection("circles").document(circleId).collection("threads").document("club_${clubRef.id}")
-        val cleanMembers = (memberUids + creatorId).distinct().take(50)
-
-        val batch = db.batch()
-        batch.set(
-            clubRef,
-            mapOf(
-                "circleId" to circleId,
-                "creatorId" to creatorId,
-                "name" to cleanName,
-                "description" to description.trim().take(180),
-                "emoji" to cleanIcon,
-                "coverKey" to validCover,
-                "accentHex" to accentHex,
-                "memberUids" to cleanMembers,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        )
-        batch.set(
-            threadRef,
-            mapOf(
-                "circleId" to circleId,
-                "threadType" to ChatThreadType.CLUB.name,
-                "clubId" to clubRef.id,
-                "title" to cleanName,
-                "emoji" to cleanIcon,
-                "memberUids" to cleanMembers,
-                "lastMessageText" to "Club chat opened",
-                "lastSenderName" to "Kith",
-                "lastMessageAt" to FieldValue.serverTimestamp(),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        )
-        batch.commit().await()
-        return clubRef.id
-    }
-
-    // --- Moments / Stories ---
+    // --- Moments / Stories (Create, Edit, Delete, View, React) ---
 
     suspend fun createMoment(
         circleId: String,
         authorName: String,
-        authorIcon: String,
+        authorEmoji: String,
         mediaType: MomentMediaType,
         caption: String,
-        mediaPreviewB64: String?,
-        audioB64: String?,
-        audioDurationMs: Long?,
-        trackTitle: String?,
-        trackArtist: String?,
-        spotifyUrl: String?,
-        locationLabel: String?,
+        mediaPreviewB64: String? = null,
+        audioB64: String? = null,
+        audioDurationMs: Long? = null,
+        trackTitle: String? = null,
+        trackArtist: String? = null,
+        spotifyUrl: String? = null,
+        locationLabel: String? = null,
         circleMemberUids: List<String>
     ): Result<Unit> {
         var path = "circles/$circleId/moments"
@@ -877,12 +1025,11 @@ class KithRepository(
             val uid = requireUserId()
             val ref = db.collection("circles").document(circleId).collection("moments").document()
             path = ref.path
-            val expiresAt = System.currentTimeMillis() + 86_400_000L
             val payload = buildMap<String, Any> {
                 put("circleId", circleId)
                 put("authorId", uid)
                 put("authorName", authorName.trim().take(50).ifBlank { "Friend" })
-                put("authorEmoji", KithIcons.normalizeKey(authorIcon))
+                put("authorEmoji", KithIcons.normalizeKey(authorEmoji))
                 put("mediaType", mediaType.name)
                 put("caption", caption.trim().take(300))
                 mediaPreviewB64?.takeIf { it.isNotBlank() }?.take(280_000)?.let { put("mediaPreviewB64", it) }
@@ -894,7 +1041,7 @@ class KithRepository(
                 locationLabel?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("locationLabel", it) }
                 put("viewedByUids", listOf(uid))
                 put("reactionEntries", emptyList<String>())
-                put("expiresAtEpochMs", expiresAt)
+                put("expiresAtEpochMs", System.currentTimeMillis() + 86_400_000L)
                 put("memberUids", (circleMemberUids + uid).distinct().take(50))
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
@@ -909,19 +1056,44 @@ class KithRepository(
         }
     }
 
-    suspend fun markMomentViewed(circleId: String, moment: MomentItem): Result<Unit> {
-        var path = "circles/$circleId/moments/${moment.id}"
+    suspend fun editMoment(circleId: String, momentId: String, caption: String): Result<Unit> {
+        val path = "circles/$circleId/moments/$momentId"
         return try {
-            val uid = requireUserId()
-            if (uid in moment.viewedByUids) return Result.success(Unit)
-            val ref = db.collection("circles").document(circleId).collection("moments").document(moment.id)
-            path = ref.path
-            ref.update(
-                mapOf(
-                    "viewedByUids" to (moment.viewedByUids + uid).distinct().take(50),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            requireUserId()
+            db.collection("circles").document(circleId).collection("moments").document(momentId)
+                .update(mapOf("caption" to caption.trim().take(300), "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMoment(circleId: String, momentId: String): Result<Unit> {
+        val path = "circles/$circleId/moments/$momentId"
+        return try {
+            requireUserId()
+            db.collection("circles").document(circleId).collection("moments").document(momentId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markMomentViewed(circleId: String, moment: MomentItem): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (uid in moment.viewedByUids) return Result.success(Unit)
+        val path = "circles/$circleId/moments/${moment.id}"
+        return try {
+            db.collection("circles").document(circleId).collection("moments").document(moment.id)
+                .update(mapOf("viewedByUids" to FieldValue.arrayUnion(uid), "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -932,19 +1104,18 @@ class KithRepository(
     }
 
     suspend fun toggleMomentReaction(circleId: String, moment: MomentItem, reactionKey: String): Result<Unit> {
-        var path = "circles/$circleId/moments/${moment.id}"
+        val path = "circles/$circleId/moments/${moment.id}"
         return try {
             val uid = requireUserId()
-            val cleanKey = KithIcons.normalizeKey(reactionKey)
-            val entry = "$cleanKey|$uid"
+            val entry = "${KithIcons.normalizeKey(reactionKey)}|$uid"
             val updated = if (entry in moment.reactionEntries) {
                 moment.reactionEntries.filter { it != entry }
             } else {
                 (moment.reactionEntries + entry).distinct().take(200)
             }
-            val ref = db.collection("circles").document(circleId).collection("moments").document(moment.id)
-            path = ref.path
-            ref.update(mapOf("reactionEntries" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
+            db.collection("circles").document(circleId).collection("moments").document(moment.id)
+                .update(mapOf("reactionEntries" to updated, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -954,71 +1125,57 @@ class KithRepository(
         }
     }
 
-    // --- Posts, Reactions, Stickers, Inside Jokes, Voice/Sticker Comments, Quote Posts ---
+    // --- Feed Posts (Create, Edit, Delete, React, Comments) ---
 
     suspend fun createPost(
         circleId: String,
         authorName: String,
         authorEmoji: String,
-        club: Club?,
+        threadId: String? = null,
+        threadTitle: String? = null,
+        linkedEventId: String? = null,
+        linkedBucketId: String? = null,
         mediaType: PostMediaType,
         caption: String,
-        compressedMedia: CompressedMediaResult?,
-        trackTitle: String?,
-        trackArtist: String?,
-        spotifyUrl: String?,
-        trackArtUrl: String?,
-        locationLabel: String?,
-        insideJokeTag: String?,
-        stickerKey: String?,
-        quotedPost: FeedPost?,
-        circleMemberUids: List<String>
+        compressedMedia: CompressedMediaResult? = null,
+        trackTitle: String? = null,
+        trackArtist: String? = null,
+        spotifyUrl: String? = null,
+        trackArtUrl: String? = null,
+        locationLabel: String? = null,
+        targetMemberUids: List<String>
     ): Result<Unit> {
         var path = "circles/$circleId/posts"
         return try {
             val uid = requireUserId()
             val postRef = db.collection("circles").document(circleId).collection("posts").document()
             path = postRef.path
-
-            val targetMembers = ((club?.memberUids ?: circleMemberUids) + uid).distinct().take(50)
             val payload = buildMap<String, Any> {
                 put("circleId", circleId)
                 put("authorId", uid)
                 put("authorName", authorName.trim().take(50).ifBlank { "Friend" })
                 put("authorEmoji", KithIcons.normalizeKey(authorEmoji))
-                club?.id?.let { put("clubId", it) }
-                club?.name?.take(40)?.let { put("clubName", it) }
+                threadId?.takeIf { it.isNotBlank() }?.let { put("threadId", it) }
+                threadTitle?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let { put("threadTitle", it) }
+                linkedEventId?.takeIf { it.isNotBlank() }?.let { put("linkedEventId", it) }
+                linkedBucketId?.takeIf { it.isNotBlank() }?.let { put("linkedBucketId", it) }
                 put("mediaType", mediaType.name)
-                put("caption", caption.trim().take(500))
+                put("caption", caption.trim().take(600))
                 compressedMedia?.previewBase64?.takeIf { it.isNotBlank() }?.take(350_000)?.let { put("mediaPreviewB64", it) }
-                compressedMedia?.localVideoPath?.take(300)?.let { put("localVideoPath", it) }
-                compressedMedia?.originalBytes?.let { put("originalBytes", it) }
-                compressedMedia?.compressedBytes?.let { put("compressedBytes", it) }
-                compressedMedia?.resolutionLabel?.take(30)?.let { put("mediaResolution", it) }
+                compressedMedia?.localVideoPath?.takeIf { it.isNotBlank() }?.take(300)?.let { put("localVideoPath", it) }
                 compressedMedia?.durationMs?.takeIf { it > 0L }?.let { put("videoDurationMs", it) }
                 trackTitle?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("trackTitle", it) }
                 trackArtist?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("trackArtist", it) }
                 spotifyUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let { put("spotifyUrl", it) }
                 trackArtUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("trackArtUrl", it) }
                 locationLabel?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("locationLabel", it) }
-                insideJokeTag?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("insideJokeTag", it) }
-                stickerKey?.trim()?.takeIf { it.isNotBlank() }?.take(40)?.let { put("stickerKey", it) }
-                if (quotedPost != null) {
-                    put("quotedPostId", quotedPost.id)
-                    put("quotedPostAuthor", quotedPost.authorName.take(50))
-                    val snippet = quotedPost.caption.ifBlank {
-                        quotedPost.trackTitle ?: quotedPost.mediaTypeEnum().label
-                    }.take(180)
-                    put("quotedPostSnippet", snippet)
-                }
                 put("likedByUids", emptyList<String>())
                 put("reactionEntries", emptyList<String>())
                 put("commentCount", 0L)
-                put("memberUids", targetMembers)
+                put("memberUids", (targetMemberUids + uid).distinct().take(50))
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-
             postRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1029,31 +1186,68 @@ class KithRepository(
         }
     }
 
+    suspend fun editPost(
+        circleId: String,
+        postId: String,
+        caption: String,
+        locationLabel: String?
+    ): Result<Unit> {
+        val path = "circles/$circleId/posts/$postId"
+        return try {
+            requireUserId()
+            val updates = buildMap<String, Any> {
+                put("caption", caption.trim().take(600))
+                if (!locationLabel.isNullOrBlank()) put("locationLabel", locationLabel.trim().take(80))
+                else put("locationLabel", FieldValue.delete())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("circles").document(circleId).collection("posts").document(postId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePost(circleId: String, postId: String): Result<Unit> {
+        val path = "circles/$circleId/posts/$postId"
+        return try {
+            requireUserId()
+            db.collection("circles").document(circleId).collection("posts").document(postId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun togglePostReaction(circleId: String, post: FeedPost, reactionKey: String): Result<Unit> {
-        var path = "circles/$circleId/posts/${post.id}"
+        val path = "circles/$circleId/posts/${post.id}"
         return try {
             val uid = requireUserId()
-            val postRef = db.collection("circles").document(circleId).collection("posts").document(post.id)
-            path = postRef.path
             val cleanKey = KithIcons.normalizeKey(reactionKey)
             val entry = "$cleanKey|$uid"
-            val updatedEntries = if (entry in post.reactionEntries) {
+            val updatedReactions = if (entry in post.reactionEntries) {
                 post.reactionEntries.filter { it != entry }
             } else {
                 (post.reactionEntries + entry).distinct().take(200)
             }
             val updatedLikes = if (cleanKey == "heart") {
-                if (uid in post.likedByUids) post.likedByUids - uid else (post.likedByUids + uid).distinct().take(50)
-            } else {
-                post.likedByUids
-            }
-            postRef.update(
-                mapOf(
-                    "reactionEntries" to updatedEntries,
-                    "likedByUids" to updatedLikes,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+                if (uid in post.likedByUids) post.likedByUids.filter { it != uid }
+                else (post.likedByUids + uid).distinct()
+            } else post.likedByUids
+            db.collection("circles").document(circleId).collection("posts").document(post.id)
+                .update(
+                    mapOf(
+                        "reactionEntries" to updatedReactions,
+                        "likedByUids" to updatedLikes,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1070,7 +1264,6 @@ class KithRepository(
         authorEmoji: String,
         text: String,
         commentType: PostCommentType = PostCommentType.TEXT,
-        stickerKey: String? = null,
         audioB64: String? = null,
         audioDurationMs: Long? = null
     ): Result<Unit> {
@@ -1078,20 +1271,13 @@ class KithRepository(
         return try {
             val uid = requireUserId()
             val cleanText = text.trim().take(300).ifBlank {
-                when (commentType) {
-                    PostCommentType.VOICE -> "Voice reaction"
-                    PostCommentType.STICKER -> KithIcons.resolveSticker(stickerKey)?.label ?: "Sticker"
-                    PostCommentType.JOKE -> "Inside joke"
-                    PostCommentType.TEXT -> ""
-                }
+                if (commentType == PostCommentType.VOICE) "Voice reply" else ""
             }
-            require(cleanText.isNotEmpty()) { "Comment cannot be empty." }
-
+            require(cleanText.isNotEmpty()) { "Reply cannot be empty." }
             val postRef = db.collection("circles").document(circleId).collection("posts").document(post.id)
             val commentRef = postRef.collection("comments").document()
             path = commentRef.path
-
-            val commentPayload = buildMap<String, Any> {
+            val payload = buildMap<String, Any> {
                 put("postId", post.id)
                 put("circleId", circleId)
                 put("authorId", uid)
@@ -1099,29 +1285,39 @@ class KithRepository(
                 put("authorEmoji", KithIcons.normalizeKey(authorEmoji))
                 put("text", cleanText)
                 put("commentType", commentType.name)
-                stickerKey?.takeIf { it.isNotBlank() }?.take(40)?.let { put("stickerKey", it) }
                 audioB64?.takeIf { it.isNotBlank() }?.take(180_000)?.let { put("audioB64", it) }
                 audioDurationMs?.takeIf { it >= 0L }?.let { put("audioDurationMs", it) }
                 put("memberUids", (post.memberUids + uid).distinct().take(50))
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-
             val batch = db.batch()
-            batch.set(commentRef, commentPayload)
-            batch.update(
-                postRef,
-                mapOf(
-                    "commentCount" to FieldValue.increment(1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
+            batch.set(commentRef, payload)
+            batch.update(postRef, mapOf("commentCount" to FieldValue.increment(1L), "updatedAt" to FieldValue.serverTimestamp()))
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteComment(circleId: String, postId: String, commentId: String): Result<Unit> {
+        val path = "circles/$circleId/posts/$postId/comments/$commentId"
+        return try {
+            requireUserId()
+            val postRef = db.collection("circles").document(circleId).collection("posts").document(postId)
+            val batch = db.batch()
+            batch.delete(postRef.collection("comments").document(commentId))
+            batch.update(postRef, mapOf("commentCount" to FieldValue.increment(-1L), "updatedAt" to FieldValue.serverTimestamp()))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -1138,15 +1334,14 @@ class KithRepository(
         var path = "circles/$circleId/collectionPhotos"
         return try {
             val uid = requireUserId()
-            val cleanAlbum = albumTitle.trim().take(40).ifBlank { "Highlights" }
-            require(photoB64.length >= 10 && photoB64.length <= 280_000) { "Photo could not be processed." }
+            require(photoB64.length in 10..280_000) { "Photo could not be processed." }
             val ref = db.collection("circles").document(circleId).collection("collectionPhotos").document()
             path = ref.path
             ref.set(
                 mapOf(
                     "circleId" to circleId,
                     "ownerId" to uid,
-                    "albumTitle" to cleanAlbum,
+                    "albumTitle" to albumTitle.trim().take(40).ifBlank { "Highlights" },
                     "caption" to caption.trim().take(160),
                     "photoB64" to photoB64,
                     "memberUids" to (circleMemberUids + uid).distinct().take(50),
@@ -1177,28 +1372,33 @@ class KithRepository(
         }
     }
 
-    // --- Messaging (1-on-1 DMs, Group Chats, Club Chats, Photos, Voice, Replies, Reactions) ---
+    // --- Group Chat Spaces & Direct Messages ---
 
     suspend fun openOrCreateDmThread(
         circleId: String,
         me: CircleMember,
-        friend: CircleMember
+        friend: CircleMember,
+        cachedThreads: List<ChatThread> = emptyList()
     ): Result<String> {
         val sortedUids = listOf(me.userId, friend.userId).sorted()
         val threadId = "dm_${sortedUids[0].take(18)}_${sortedUids[1].take(18)}"
+        cachedThreads.firstOrNull { it.id == threadId }?.let { return Result.success(it.id) }
         val path = "circles/$circleId/threads/$threadId"
         return try {
             val uid = requireUserId()
             check(uid == me.userId)
             val ref = db.collection("circles").document(circleId).collection("threads").document(threadId)
-            val existing = ref.get().await()
-            if (!existing.exists()) {
+            val existing = runCatching { ref.get().await() }.getOrNull()
+            if (existing == null || !existing.exists()) {
                 ref.set(
                     mapOf(
                         "circleId" to circleId,
                         "threadType" to ChatThreadType.DM.name,
+                        "creatorId" to uid,
                         "title" to "${me.displayName} & ${friend.displayName}".take(60),
+                        "description" to "",
                         "emoji" to KithIcons.normalizeKey(friend.avatarEmoji),
+                        "pinnedMessageIds" to emptyList<String>(),
                         "memberUids" to sortedUids,
                         "lastMessageText" to "Private conversation started",
                         "lastSenderName" to me.displayName.take(50),
@@ -1221,36 +1421,108 @@ class KithRepository(
         circleId: String,
         creatorName: String,
         title: String,
+        description: String = "",
         iconKey: String,
+        coverPhotoB64: String? = null,
         memberUids: List<String>
     ): Result<String> {
         var path = "circles/$circleId/threads"
         return try {
             val uid = requireUserId()
             val cleanTitle = title.trim().take(60)
-            require(cleanTitle.isNotEmpty()) { "Group chat title cannot be empty." }
+            require(cleanTitle.isNotEmpty()) { "Group name cannot be empty." }
             val cleanMembers = (memberUids + uid).distinct().take(50)
             val ref = db.collection("circles").document(circleId).collection("threads").document()
             path = ref.path
-            ref.set(
-                mapOf(
-                    "circleId" to circleId,
-                    "threadType" to ChatThreadType.GROUP.name,
-                    "title" to cleanTitle,
-                    "emoji" to KithIcons.normalizeKey(iconKey),
-                    "memberUids" to cleanMembers,
-                    "lastMessageText" to "Group chat created",
-                    "lastSenderName" to creatorName.trim().take(50).ifBlank { "Friend" },
-                    "lastMessageAt" to FieldValue.serverTimestamp(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = buildMap<String, Any> {
+                put("circleId", circleId)
+                put("threadType", ChatThreadType.GROUP.name)
+                put("creatorId", uid)
+                put("title", cleanTitle)
+                put("description", description.trim().take(200))
+                put("emoji", KithIcons.normalizeKey(iconKey))
+                coverPhotoB64?.takeIf { it.isNotBlank() }?.take(280_000)?.let { put("coverPhotoB64", it) }
+                put("pinnedMessageIds", emptyList<String>())
+                put("memberUids", cleanMembers)
+                put("lastMessageText", "Group space created")
+                put("lastSenderName", creatorName.trim().take(50).ifBlank { "Friend" })
+                put("lastMessageAt", FieldValue.serverTimestamp())
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            ref.set(payload).await()
             Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupThread(
+        circleId: String,
+        threadId: String,
+        title: String,
+        description: String,
+        iconKey: String,
+        coverPhotoB64: String? = null,
+        memberUids: List<String>? = null
+    ): Result<Unit> {
+        val path = "circles/$circleId/threads/$threadId"
+        return try {
+            requireUserId()
+            val cleanTitle = title.trim().take(60)
+            require(cleanTitle.isNotEmpty()) { "Group name cannot be empty." }
+            val updates = buildMap<String, Any> {
+                put("title", cleanTitle)
+                put("description", description.trim().take(200))
+                put("emoji", KithIcons.normalizeKey(iconKey))
+                if (!coverPhotoB64.isNullOrBlank()) put("coverPhotoB64", coverPhotoB64.take(280_000))
+                memberUids?.let { put("memberUids", it.distinct().take(50)) }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("circles").document(circleId).collection("threads").document(threadId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteGroupThread(circleId: String, threadId: String): Result<Unit> {
+        val path = "circles/$circleId/threads/$threadId"
+        return try {
+            requireUserId()
+            db.collection("circles").document(circleId).collection("threads").document(threadId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePinMessage(circleId: String, thread: ChatThread, messageId: String): Result<Boolean> {
+        val path = "circles/$circleId/threads/${thread.id}"
+        return try {
+            requireUserId()
+            val updated = if (messageId in thread.pinnedMessageIds) {
+                thread.pinnedMessageIds.filter { it != messageId }
+            } else {
+                (listOf(messageId) + thread.pinnedMessageIds).distinct().take(20)
+            }
+            db.collection("circles").document(circleId).collection("threads").document(thread.id)
+                .update(mapOf("pinnedMessageIds" to updated, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(messageId in updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1281,8 +1553,8 @@ class KithRepository(
                     ChatMessageType.LOCATION -> attachmentTitle ?: "Shared a location"
                     ChatMessageType.EVENT -> attachmentTitle ?: "Shared a plan"
                     ChatMessageType.POLL -> attachmentTitle ?: "Shared a poll"
-                    ChatMessageType.PLACE -> attachmentTitle ?: "Shared a place"
-                    ChatMessageType.POST_REPLY -> attachmentTitle ?: "Responded to a post"
+                    ChatMessageType.PLACE -> attachmentTitle ?: "Shared a spot"
+                    ChatMessageType.MEMORY -> attachmentTitle ?: "Added a hangout memory"
                     ChatMessageType.TEXT -> ""
                 }
             }
@@ -1301,7 +1573,7 @@ class KithRepository(
                 put("text", cleanText)
                 put("messageType", messageType.name)
                 attachmentTitle?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("attachmentTitle", it) }
-                attachmentSubtitle?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { put("attachmentSubtitle", it) }
+                attachmentSubtitle?.trim()?.takeIf { it.isNotBlank() }?.take(160)?.let { put("attachmentSubtitle", it) }
                 attachmentUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let { put("attachmentUrl", it) }
                 mediaPreviewB64?.takeIf { it.isNotBlank() }?.take(280_000)?.let { put("mediaPreviewB64", it) }
                 audioB64?.takeIf { it.isNotBlank() }?.take(180_000)?.let { put("audioB64", it) }
@@ -1309,10 +1581,10 @@ class KithRepository(
                 if (replyTo != null) {
                     put("replyToMessageId", replyTo.id)
                     put("replyToSenderName", replyTo.senderName.take(50))
-                    val snippet = replyTo.text.ifBlank { replyTo.attachmentTitle ?: "Attachment" }.take(160)
-                    put("replyToSnippet", snippet)
+                    put("replyToSnippet", replyTo.text.ifBlank { replyTo.attachmentTitle ?: "Attachment" }.take(160))
                 }
                 put("reactionEntries", emptyList<String>())
+                put("edited", false)
                 put("memberUids", (thread.memberUids + uid).distinct().take(50))
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
@@ -1320,13 +1592,13 @@ class KithRepository(
 
             val preview = when (messageType) {
                 ChatMessageType.MUSIC -> "Track: ${attachmentTitle ?: cleanText}"
-                ChatMessageType.LOCATION -> "Pin: ${attachmentTitle ?: cleanText}"
+                ChatMessageType.LOCATION -> "Check-in: ${attachmentTitle ?: cleanText}"
                 ChatMessageType.EVENT -> "Plan: ${attachmentTitle ?: cleanText}"
                 ChatMessageType.PHOTO -> "Photo: $cleanText"
                 ChatMessageType.VOICE -> "Voice message"
                 ChatMessageType.POLL -> "Poll: ${attachmentTitle ?: cleanText}"
-                ChatMessageType.PLACE -> "Place: ${attachmentTitle ?: cleanText}"
-                ChatMessageType.POST_REPLY -> "Post reply: $cleanText"
+                ChatMessageType.PLACE -> "Spot: ${attachmentTitle ?: cleanText}"
+                ChatMessageType.MEMORY -> "Memory: ${attachmentTitle ?: cleanText}"
                 ChatMessageType.TEXT -> cleanText
             }.take(300)
 
@@ -1351,13 +1623,60 @@ class KithRepository(
         }
     }
 
+    suspend fun editMessage(
+        circleId: String,
+        threadId: String,
+        messageId: String,
+        newText: String
+    ): Result<Unit> {
+        val path = "circles/$circleId/threads/$threadId/messages/$messageId"
+        return try {
+            requireUserId()
+            val clean = newText.trim().take(800)
+            require(clean.isNotEmpty()) { "Message cannot be empty." }
+            db.collection("circles").document(circleId)
+                .collection("threads").document(threadId)
+                .collection("messages").document(messageId)
+                .update(mapOf("text" to clean, "edited" to true, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMessage(
+        circleId: String,
+        threadId: String,
+        messageId: String
+    ): Result<Unit> {
+        val path = "circles/$circleId/threads/$threadId/messages/$messageId"
+        return try {
+            requireUserId()
+            db.collection("circles").document(circleId)
+                .collection("threads").document(threadId)
+                .collection("messages").document(messageId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleMessageReaction(
         circleId: String,
         threadId: String,
         message: ChatMessage,
         reactionKey: String
     ): Result<Unit> {
-        var path = "circles/$circleId/threads/$threadId/messages/${message.id}"
+        val path = "circles/$circleId/threads/$threadId/messages/${message.id}"
         return try {
             val uid = requireUserId()
             val cleanKey = KithIcons.normalizeKey(reactionKey)
@@ -1367,11 +1686,11 @@ class KithRepository(
             } else {
                 (message.reactionEntries + entry).distinct().take(150)
             }
-            val msgRef = db.collection("circles").document(circleId)
+            db.collection("circles").document(circleId)
                 .collection("threads").document(threadId)
                 .collection("messages").document(message.id)
-            path = msgRef.path
-            msgRef.update(mapOf("reactionEntries" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
+                .update(mapOf("reactionEntries" to updated, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

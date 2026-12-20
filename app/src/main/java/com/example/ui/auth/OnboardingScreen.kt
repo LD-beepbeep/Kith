@@ -1,0 +1,485 @@
+package com.example.ui.auth
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.ui.CircleSpaceData
+import com.example.ui.components.KithPrimaryButton
+import com.example.ui.components.KithSecondaryButton
+import com.example.ui.components.KithSurfaceCard
+import com.example.ui.components.KithTextField
+import com.example.ui.components.KithTonalPill
+import com.example.ui.theme.WarmCanvas
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun OnboardingScreen(
+    space: CircleSpaceData,
+    initialShareBattery: Boolean,
+    initialShowCalendarBusy: Boolean,
+    onSaveProfileBasics: (
+        bio: String,
+        interests: List<String>,
+        genres: List<String>,
+        homeLabel: String?,
+        shareHome: Boolean,
+        shareBattery: Boolean
+    ) -> Unit,
+    onToggleCalendarBusy: (Boolean) -> Unit,
+    onFinish: () -> Unit
+) {
+    val me = space.currentMember
+    var step by remember { mutableIntStateOf(0) }
+    val totalSteps = 5
+
+    var bio by remember { mutableStateOf(me?.bio ?: space.userAccount.bio) }
+    var interests by remember { mutableStateOf((me?.interests ?: space.userAccount.interests).toList()) }
+    var customInterest by remember { mutableStateOf("") }
+    var genres by remember { mutableStateOf((me?.musicGenres ?: space.userAccount.musicGenres).toList()) }
+    var customGenre by remember { mutableStateOf("") }
+    var homeLabel by remember { mutableStateOf((me?.homeAddressLabel ?: space.userAccount.homeAddressLabel).orEmpty()) }
+    var shareHome by remember { mutableStateOf(me?.shareHomeAddress ?: space.userAccount.shareHomeAddress) }
+    var shareBattery by remember { mutableStateOf(initialShareBattery) }
+    var showCalendarBusy by remember { mutableStateOf(initialShowCalendarBusy) }
+    var notifGranted by remember { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) }
+    var locationGranted by remember { mutableStateOf(false) }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> notifGranted = granted }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> locationGranted = granted }
+
+    val calendarLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        showCalendarBusy = granted
+        onToggleCalendarBusy(granted)
+    }
+
+    val suggestedInterests = listOf("Coffee", "Photography", "Hiking", "Cinema", "Cooking", "Running", "Reading", "Gaming")
+    val suggestedGenres = listOf("Indie", "Hip-Hop", "Electronic", "Jazz", "R&B", "Rock", "Ambient", "Pop")
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WarmCanvas)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxSize()
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Step ${step + 1} of $totalSteps",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(
+                        onClick = {
+                            onSaveProfileBasics(bio.trim(), interests, genres, homeLabel.ifBlank { null }, shareHome, shareBattery)
+                            onFinish()
+                        },
+                        modifier = Modifier.testTag("onboarding_skip_button")
+                    ) {
+                        Text("Skip setup")
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { (step + 1).toFloat() / totalSteps.toFloat() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 24.dp)
+            ) {
+                AnimatedContent(
+                    targetState = step,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                    label = "onboarding_step"
+                ) { currentStep ->
+                    when (currentStep) {
+                        0 -> OnboardingStepCard(
+                            icon = Icons.Rounded.Groups,
+                            title = "Welcome to ${space.circle.name}",
+                            subtitle = "Your private circle has ${space.members.size} member${if (space.members.size == 1) "" else "s"}. You can already see shared moments, feed posts, polls, plans, saved spots, and the bucket list."
+                        ) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Everything stays inside this circle. No public followers, no ads, no clutter.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+
+                        1 -> OnboardingStepCard(
+                            icon = Icons.Rounded.Person,
+                            title = "Make your profile yours",
+                            subtitle = "Add a short bio and pick or type your own interests and music genres."
+                        ) {
+                            KithTextField(
+                                value = bio,
+                                onValueChange = { bio = it },
+                                label = "Short bio",
+                                placeholder = "Always down for coffee or a late drive",
+                                singleLine = false,
+                                maxLines = 2,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("Interests", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                (suggestedInterests + interests).distinct().forEach { tag ->
+                                    val selected = tag in interests
+                                    KithTonalPill(
+                                        text = tag,
+                                        selected = selected,
+                                        onClick = {
+                                            interests = if (selected) interests - tag else interests + tag
+                                        }
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                KithTextField(
+                                    value = customInterest,
+                                    onValueChange = { customInterest = it },
+                                    label = "Add custom interest",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                KithSecondaryButton(
+                                    text = "Add",
+                                    icon = Icons.Rounded.Add,
+                                    enabled = customInterest.isNotBlank(),
+                                    onClick = {
+                                        val clean = customInterest.trim()
+                                        if (clean.isNotEmpty() && clean !in interests) interests = interests + clean
+                                        customInterest = ""
+                                    }
+                                )
+                            }
+                            Text("Music genres", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                (suggestedGenres + genres).distinct().forEach { g ->
+                                    val selected = g in genres
+                                    KithTonalPill(
+                                        text = g,
+                                        selected = selected,
+                                        icon = Icons.Rounded.MusicNote,
+                                        onClick = {
+                                            genres = if (selected) genres - g else genres + g
+                                        }
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                KithTextField(
+                                    value = customGenre,
+                                    onValueChange = { customGenre = it },
+                                    label = "Add custom genre",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                KithSecondaryButton(
+                                    text = "Add",
+                                    icon = Icons.Rounded.Add,
+                                    enabled = customGenre.isNotBlank(),
+                                    onClick = {
+                                        val clean = customGenre.trim()
+                                        if (clean.isNotEmpty() && clean !in genres) genres = genres + clean
+                                        customGenre = ""
+                                    }
+                                )
+                            }
+                        }
+
+                        2 -> OnboardingStepCard(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = "Alerts & home base",
+                            subtitle = "Get pinged when friends say they're free, and optionally save a home address so friends can navigate to you."
+                        ) {
+                            KithSecondaryButton(
+                                text = if (notifGranted) "Notifications enabled" else "Enable notifications",
+                                icon = if (notifGranted) Icons.Rounded.Check else Icons.Rounded.NotificationsActive,
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            KithTextField(
+                                value = homeLabel,
+                                onValueChange = { homeLabel = it },
+                                label = "Home address (optional)",
+                                placeholder = "Street or neighborhood for one-tap Navigate",
+                                leadingIcon = Icons.Rounded.Home,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OnboardingToggleRow(
+                                title = "Show home address to circle",
+                                subtitle = "Only members of this circle can see it.",
+                                checked = shareHome,
+                                onCheckedChange = { shareHome = it }
+                            )
+                        }
+
+                        3 -> OnboardingStepCard(
+                            icon = Icons.Rounded.LocationOn,
+                            title = "Check-ins & battery",
+                            subtitle = "Location check-ins stay city-level when you tap Check In. Battery sharing is completely optional and shows when it was last updated."
+                        ) {
+                            KithSecondaryButton(
+                                text = if (locationGranted) "City location ready" else "Allow city-level location",
+                                icon = if (locationGranted) Icons.Rounded.Check else Icons.Rounded.LocationOn,
+                                onClick = {
+                                    locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OnboardingToggleRow(
+                                title = "Share phone battery %",
+                                subtitle = "Updates when you open Kith (shown like \"74% · 12m ago\").",
+                                checked = shareBattery,
+                                onCheckedChange = { shareBattery = it },
+                                icon = Icons.Rounded.BatteryChargingFull
+                            )
+                        }
+
+                        else -> OnboardingStepCard(
+                            icon = Icons.Rounded.CalendarMonth,
+                            title = "Plan without conflicts",
+                            subtitle = "Optionally show private \"Busy\" blocks from your device calendar so voting on hangout dates is effortless."
+                        ) {
+                            KithSecondaryButton(
+                                text = if (showCalendarBusy) "Calendar busy preview on" else "Allow read-only busy preview",
+                                icon = if (showCalendarBusy) Icons.Rounded.Check else Icons.Rounded.CalendarMonth,
+                                onClick = {
+                                    calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Event titles from your personal calendar are never read or uploaded to Kith.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (step > 0) {
+                    KithSecondaryButton(
+                        text = "Back",
+                        onClick = { step -= 1 },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                KithPrimaryButton(
+                    text = if (step == totalSteps - 1) "Enter ${space.circle.name}" else "Continue",
+                    onClick = {
+                        if (step < totalSteps - 1) {
+                            step += 1
+                        } else {
+                            onSaveProfileBasics(
+                                bio.trim(),
+                                interests,
+                                genres,
+                                homeLabel.ifBlank { null },
+                                shareHome,
+                                shareBattery
+                            )
+                            onFinish()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(if (step > 0) 1.4f else 1f)
+                        .testTag("onboarding_continue_button")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingStepCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    content: @Composable () -> Unit
+) {
+    KithSurfaceCard(
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentPadding = PaddingValues(22.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(54.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun OnboardingToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    icon: ImageVector? = null
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    }
+}

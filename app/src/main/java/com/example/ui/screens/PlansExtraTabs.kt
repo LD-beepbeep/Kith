@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -39,11 +40,12 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,9 +69,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.WeatherForecast
 import com.example.data.model.BucketListItem
 import com.example.data.model.BucketPhoto
+import com.example.data.model.ChatThread
 import com.example.data.model.CircleCountdown
 import com.example.data.model.CountdownCategory
 import com.example.data.model.GroupPoll
@@ -86,21 +91,34 @@ import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
+import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatShortDate
+import com.example.ui.theme.AmberBento
+import com.example.ui.theme.AmberInk
 import com.example.ui.theme.KithIcons
 import com.example.ui.theme.LocalKithReducedMotion
+import com.example.ui.theme.MistySage
+import com.example.ui.theme.SageConfirmed
+import com.example.ui.theme.SunsetTerracotta
+import com.example.ui.theme.WarmCanvas
+import com.example.ui.theme.WarmSandContainer
 import java.util.Calendar
 
 private val POLL_CATEGORIES = listOf("Anything", "Food", "Trip", "Music", "Hangout", "Movie")
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CountdownsTab(
     space: CircleSpaceData,
     currentUserId: String,
+    isAdmin: Boolean,
+    onEditCountdown: (countdownId: String, title: String, category: CountdownCategory, note: String) -> Unit,
     onDeleteCountdown: (CircleCountdown) -> Unit,
     onOpenCreateCountdown: () -> Unit
 ) {
     val now = remember(space.countdowns) { System.currentTimeMillis() }
+    var editingTarget by remember { mutableStateOf<CircleCountdown?>(null) }
+    var deletingTarget by remember { mutableStateOf<CircleCountdown?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -111,9 +129,9 @@ fun CountdownsTab(
             item(key = "empty_countdowns") {
                 KithEmptyState(
                     icon = Icons.Rounded.Timer,
-                    title = "No Shared Countdowns",
+                    title = "No shared countdowns",
                     subtitle = "Count down together to birthdays, holidays, festivals, concerts, or group trips.",
-                    actionLabel = "Add Countdown",
+                    actionLabel = "Add countdown",
                     onAction = onOpenCreateCountdown
                 )
             }
@@ -121,8 +139,11 @@ fun CountdownsTab(
             items(space.countdowns, key = { it.id }) { cd ->
                 val cat = cd.categoryEnum()
                 val daysLeft = cd.daysRemaining(now)
+                val canManage = cd.creatorId == currentUserId || isAdmin
+
                 KithSurfaceCard(
                     contentPadding = PaddingValues(16.dp),
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -130,8 +151,8 @@ fun CountdownsTab(
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(18.dp),
+                            color = AmberBento,
                             modifier = Modifier.size(66.dp)
                         ) {
                             Column(
@@ -141,13 +162,14 @@ fun CountdownsTab(
                                 Text(
                                     text = if (daysLeft == 0L) "Now" else "$daysLeft",
                                     style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    fontWeight = FontWeight.Bold,
+                                    color = AmberInk
                                 )
                                 if (daysLeft > 0L) {
                                     Text(
                                         text = if (daysLeft == 1L) "day" else "days",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        color = AmberInk.copy(alpha = 0.8f)
                                     )
                                 }
                             }
@@ -158,27 +180,43 @@ fun CountdownsTab(
                                 Icon(
                                     imageVector = KithIcons.countdownIcon(cd.category),
                                     contentDescription = cat.label,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = SunsetTerracotta,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = cat.label,
+                                    text = buildString {
+                                        append(cat.label)
+                                        if (!cd.threadTitle.isNullOrBlank()) {
+                                            append(" · ")
+                                            append(cd.threadTitle)
+                                        }
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = SunsetTerracotta
                                 )
                             }
                             Text(text = cd.title, style = MaterialTheme.typography.titleMedium)
                             Text(
                                 text = formatShortDate(cd.targetDateEpochMs) +
-                                    if (cd.note.isNotBlank()) " • ${cd.note}" else "",
+                                    if (cd.note.isNotBlank()) " · ${cd.note}" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
-                        if (cd.creatorId == currentUserId) {
-                            IconButton(onClick = { onDeleteCountdown(cd) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete countdown")
+                        if (canManage) {
+                            Row {
+                                IconButton(onClick = { editingTarget = cd }) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit countdown", modifier = Modifier.size(19.dp))
+                                }
+                                IconButton(onClick = { deletingTarget = cd }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete countdown",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -186,18 +224,83 @@ fun CountdownsTab(
             }
         }
     }
+
+    editingTarget?.let { target ->
+        var title by remember(target.id) { mutableStateOf(target.title) }
+        var note by remember(target.id) { mutableStateOf(target.note) }
+        var cat by remember(target.id) { mutableStateOf(target.categoryEnum()) }
+
+        ModalBottomSheet(
+            onDismissRequest = { editingTarget = null },
+            containerColor = WarmCanvas
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Edit countdown", style = MaterialTheme.typography.headlineSmall)
+                KithTextField(value = title, onValueChange = { title = it }, label = "Title", modifier = Modifier.fillMaxWidth())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CountdownCategory.entries.forEach { option ->
+                        KithTonalPill(
+                            text = option.label,
+                            selected = cat == option,
+                            icon = KithIcons.countdownIcon(option.name),
+                            onClick = { cat = option }
+                        )
+                    }
+                }
+                KithTextField(value = note, onValueChange = { note = it }, label = "Note", modifier = Modifier.fillMaxWidth())
+                KithPrimaryButton(
+                    text = "Save changes",
+                    enabled = title.trim().length >= 2,
+                    onClick = {
+                        onEditCountdown(target.id, title.trim(), cat, note.trim())
+                        editingTarget = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    deletingTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingTarget = null },
+            title = { Text("Delete countdown?") },
+            text = { Text("Remove \"${target.title}\"?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteCountdown(target)
+                    deletingTarget = null
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PollsTab(
     space: CircleSpaceData,
     currentUserId: String,
+    isAdmin: Boolean,
     onToggleVote: (GroupPoll, Int) -> Unit,
+    onEditPoll: (pollId: String, question: String, category: String) -> Unit,
+    onDeletePoll: (pollId: String) -> Unit,
     onSharePollToChat: (GroupPoll) -> Unit,
     onOpenCreatePoll: () -> Unit
 ) {
     val now = remember(space.polls) { System.currentTimeMillis() }
     val reducedMotion = LocalKithReducedMotion.current
+    var editingPoll by remember { mutableStateOf<GroupPoll?>(null) }
+    var deletingPoll by remember { mutableStateOf<GroupPoll?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -208,9 +311,9 @@ fun PollsTab(
             item(key = "empty_polls") {
                 KithEmptyState(
                     icon = Icons.Rounded.Poll,
-                    title = "No Group Polls Yet",
-                    subtitle = "Settle literally anything with a voting deadline and automatic results.",
-                    actionLabel = "Create Poll",
+                    title = "No polls yet",
+                    subtitle = "Settle anything quickly with a deadline and automatic results.",
+                    actionLabel = "Create poll",
                     onAction = onOpenCreatePoll
                 )
             }
@@ -220,9 +323,11 @@ fun PollsTab(
                 val winningIndices = poll.winningOptionIndices()
                 val totalVoters = poll.totalUniqueVoters()
                 val maxOptionVotes = poll.options.indices.maxOfOrNull { poll.votesForOption(it).size }?.coerceAtLeast(1) ?: 1
+                val canManage = poll.creatorId == currentUserId || isAdmin
 
                 KithSurfaceCard(
                     contentPadding = PaddingValues(18.dp),
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -231,31 +336,60 @@ fun PollsTab(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(shape = CircleShape, color = WarmSandContainer) {
+                                    Text(
+                                        text = poll.category,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
                                 Text(
-                                    text = poll.category,
+                                    text = when {
+                                        isClosed -> "Closed"
+                                        poll.deadlineEpochMs > 0L -> formatDeadlineRemaining(poll.deadlineEpochMs, now)
+                                        else -> "Open"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    color = if (isClosed) SageConfirmed else SunsetTerracotta,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
-                            Text(
-                                text = when {
-                                    isClosed -> "Closed • Results Final"
-                                    poll.deadlineEpochMs > 0L -> formatDeadlineRemaining(poll.deadlineEpochMs, now)
-                                    else -> "Open"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isClosed) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-                            )
+                            if (canManage) {
+                                Row {
+                                    IconButton(onClick = { editingPoll = poll }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit poll", modifier = Modifier.size(19.dp))
+                                    }
+                                    IconButton(onClick = { deletingPoll = poll }) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete poll",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
 
-                        Text(text = poll.question, style = MaterialTheme.typography.titleLarge)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(text = poll.question, style = MaterialTheme.typography.titleLarge)
+                            if (!poll.threadTitle.isNullOrBlank()) {
+                                Text(poll.threadTitle, style = MaterialTheme.typography.labelMedium, color = SunsetTerracotta)
+                            }
+                        }
 
                         if (isClosed) {
                             Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MistySage,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -263,22 +397,13 @@ fun PollsTab(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.EmojiEvents,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = SageConfirmed, modifier = Modifier.size(18.dp))
                                     val resultText = when {
-                                        winningIndices.isEmpty() -> "No votes were submitted before the deadline."
+                                        winningIndices.isEmpty() -> "No votes submitted before deadline."
                                         winningIndices.size == 1 -> "Result: ${poll.options[winningIndices.first()]}"
-                                        else -> "Tied result: ${winningIndices.joinToString(", ") { poll.options[it] }}"
+                                        else -> "Tie: ${winningIndices.joinToString(", ") { poll.options[it] }}"
                                     }
-                                    Text(
-                                        text = resultText,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                                    )
+                                    Text(resultText, style = MaterialTheme.typography.labelLarge, color = SageConfirmed)
                                 }
                             }
                         }
@@ -295,26 +420,23 @@ fun PollsTab(
                             )
 
                             Surface(
-                                shape = MaterialTheme.shapes.medium,
+                                shape = RoundedCornerShape(16.dp),
                                 color = when {
-                                    isWinner -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+                                    isWinner -> MistySage
                                     votedByMe -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                    else -> WarmSandContainer
                                 },
                                 border = BorderStroke(
                                     0.8.dp,
                                     when {
-                                        isWinner -> MaterialTheme.colorScheme.tertiary
-                                        votedByMe -> MaterialTheme.colorScheme.primary
-                                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                        isWinner -> SageConfirmed
+                                        votedByMe -> SunsetTerracotta
+                                        else -> MaterialTheme.colorScheme.outlineVariant
                                     }
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(
-                                        if (!isClosed) Modifier.clickable { onToggleVote(poll, idx) }
-                                        else Modifier
-                                    )
+                                    .then(if (!isClosed) Modifier.clickable { onToggleVote(poll, idx) } else Modifier)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -327,12 +449,7 @@ fun PollsTab(
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                             if (votedByMe) {
-                                                Icon(
-                                                    Icons.Rounded.Check,
-                                                    contentDescription = "Selected",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
+                                                Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = SunsetTerracotta, modifier = Modifier.size(16.dp))
                                                 Spacer(modifier = Modifier.width(6.dp))
                                             }
                                             Text(optionLabel, style = MaterialTheme.typography.bodyMedium)
@@ -340,7 +457,7 @@ fun PollsTab(
                                         Text(
                                             text = "${votes.size}",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = if (isWinner) SageConfirmed else SunsetTerracotta
                                         )
                                     }
                                     LinearProgressIndicator(
@@ -360,8 +477,8 @@ fun PollsTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "By ${poll.creatorName} • $totalVoters voted" +
-                                    if (poll.allowMultiple) " • Multi-pick" else "",
+                                text = "By ${poll.creatorName} · $totalVoters voted" +
+                                    if (poll.allowMultiple) " · Multi-pick" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -376,18 +493,76 @@ fun PollsTab(
             }
         }
     }
+
+    editingPoll?.let { target ->
+        var question by remember(target.id) { mutableStateOf(target.question) }
+        var category by remember(target.id) { mutableStateOf(target.category) }
+        ModalBottomSheet(
+            onDismissRequest = { editingPoll = null },
+            containerColor = WarmCanvas
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Edit poll", style = MaterialTheme.typography.headlineSmall)
+                KithTextField(value = question, onValueChange = { question = it }, label = "Question", modifier = Modifier.fillMaxWidth())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    POLL_CATEGORIES.forEach { cat ->
+                        KithTonalPill(text = cat, selected = category == cat, onClick = { category = cat })
+                    }
+                }
+                KithPrimaryButton(
+                    text = "Save changes",
+                    enabled = question.trim().length >= 3,
+                    onClick = {
+                        onEditPoll(target.id, question.trim(), category)
+                        editingPoll = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    deletingPoll?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingPoll = null },
+            title = { Text("Delete poll?") },
+            text = { Text("Remove \"${target.question}\"?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeletePoll(target.id)
+                    deletingPoll = null
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingPoll = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BucketListTab(
     space: CircleSpaceData,
     currentUserId: String,
+    isAdmin: Boolean,
+    weatherByKey: Map<String, WeatherForecast>,
     onToggleVote: (BucketListItem) -> Unit,
     onOpenCompleteItem: (BucketListItem) -> Unit,
+    onEditItem: (itemId: String, title: String, description: String, categoryKey: String) -> Unit,
+    onDeleteItem: (itemId: String) -> Unit,
     onOpenItemMemories: (BucketListItem) -> Unit,
     onOpenCreateBucketItem: () -> Unit
 ) {
     var showCompleted by remember { mutableStateOf<Boolean?>(null) }
+    var editingItem by remember { mutableStateOf<BucketListItem?>(null) }
+    var deletingItem by remember { mutableStateOf<BucketListItem?>(null) }
 
     val filteredItems = remember(space.bucketList, showCompleted) {
         when (showCompleted) {
@@ -406,8 +581,8 @@ fun BucketListTab(
             KithPillTabBar(
                 options = listOf(
                     KithTabOption(null, "All"),
-                    KithTabOption(false, "To Do"),
-                    KithTabOption(true, "Completed")
+                    KithTabOption(false, "Open"),
+                    KithTabOption(true, "Done")
                 ),
                 selected = showCompleted,
                 onSelect = { showCompleted = it }
@@ -418,18 +593,22 @@ fun BucketListTab(
             item(key = "empty_bucket") {
                 KithEmptyState(
                     icon = Icons.Rounded.Checklist,
-                    title = "Circle Bucket List",
-                    subtitle = "Keep a list of adventures to do together, vote on favorites, and save memory photos.",
-                    actionLabel = "Suggest an Idea",
+                    title = "Shared bucket list",
+                    subtitle = "Keep ideas everyone wants to do together, vote on favorites, and save memory photos.",
+                    actionLabel = "Add idea",
                     onAction = onOpenCreateBucketItem
                 )
             }
         } else {
             items(filteredItems, key = { it.id }) { item ->
                 val votedByMe = currentUserId in item.voteUids
+                val canManage = item.creatorId == currentUserId || isAdmin
+                val forecast = if (!item.completed) weatherByKey["bk_${item.id}"] else null
+
                 KithSurfaceCard(
-                    borderColor = if (item.completed) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    borderColor = if (item.completed) SageConfirmed.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.outlineVariant,
+                    shape = RoundedCornerShape(24.dp),
                     contentPadding = PaddingValues(18.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -441,8 +620,7 @@ fun BucketListTab(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = if (item.completed) MaterialTheme.colorScheme.tertiaryContainer
-                                else MaterialTheme.colorScheme.primaryContainer,
+                                color = if (item.completed) MistySage else MaterialTheme.colorScheme.primaryContainer,
                                 modifier = Modifier.size(42.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -450,7 +628,7 @@ fun BucketListTab(
                                         imageVector = if (item.completed) Icons.Rounded.CheckCircle
                                         else KithIcons.resolveIcon(item.categoryKey),
                                         contentDescription = null,
-                                        tint = if (item.completed) MaterialTheme.colorScheme.onTertiaryContainer
+                                        tint = if (item.completed) SageConfirmed
                                         else MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -459,12 +637,36 @@ fun BucketListTab(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = item.title, style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = if (item.completed) "Completed memory • By ${item.creatorName}"
-                                    else "Suggested by ${item.creatorName}",
+                                    text = buildString {
+                                        append(if (item.completed) "Done" else "By ${item.creatorName}")
+                                        if (!item.threadTitle.isNullOrBlank()) {
+                                            append(" · ")
+                                            append(item.threadTitle)
+                                        }
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (canManage) {
+                                Row {
+                                    IconButton(onClick = { editingItem = item }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit idea", modifier = Modifier.size(19.dp))
+                                    }
+                                    IconButton(onClick = { deletingItem = item }) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete idea",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (forecast != null) {
+                            WeatherBadgePill(forecast = forecast)
                         }
 
                         if (item.description.isNotBlank()) {
@@ -479,7 +681,7 @@ fun BucketListTab(
                             Text(
                                 text = item.completionNote,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary
+                                color = SageConfirmed
                             )
                         }
 
@@ -490,7 +692,7 @@ fun BucketListTab(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(190.dp)
-                                    .clip(MaterialTheme.shapes.medium)
+                                    .clip(RoundedCornerShape(18.dp))
                             )
                         }
 
@@ -526,26 +728,95 @@ fun BucketListTab(
             }
         }
     }
+
+    editingItem?.let { target ->
+        var title by remember(target.id) { mutableStateOf(target.title) }
+        var desc by remember(target.id) { mutableStateOf(target.description) }
+        var key by remember(target.id) { mutableStateOf(target.categoryKey) }
+        val iconChoices = remember { KithIcons.groupOptions + KithIcons.avatarOptions.take(4) }
+
+        ModalBottomSheet(
+            onDismissRequest = { editingItem = null },
+            containerColor = WarmCanvas
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Edit bucket idea", style = MaterialTheme.typography.headlineSmall)
+                KithTextField(value = title, onValueChange = { title = it }, label = "Idea", modifier = Modifier.fillMaxWidth())
+                KithTextField(value = desc, onValueChange = { desc = it }, label = "Details", singleLine = false, maxLines = 3, modifier = Modifier.fillMaxWidth())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    iconChoices.forEach { opt ->
+                        val selected = key == opt.key
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else WarmSandContainer,
+                            border = if (selected) BorderStroke(2.dp, SunsetTerracotta) else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable { key = opt.key }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(opt.icon, contentDescription = opt.label, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+                KithPrimaryButton(
+                    text = "Save changes",
+                    enabled = title.trim().length >= 2,
+                    onClick = {
+                        onEditItem(target.id, title.trim(), desc.trim(), key)
+                        editingItem = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    deletingItem?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingItem = null },
+            title = { Text("Delete idea?") },
+            text = { Text("Remove \"${target.title}\" from the bucket list?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteItem(target.id)
+                    deletingItem = null
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingItem = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreateCountdownSheet(
+    groupThreads: List<ChatThread>,
     isBusy: Boolean,
-    onCreate: (title: String, category: CountdownCategory, targetDateMs: Long, note: String) -> Unit,
+    onCreate: (title: String, category: CountdownCategory, targetDateMs: Long, note: String, linkedThread: ChatThread?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(CountdownCategory.CONCERT) }
+    var selectedGroup by remember { mutableStateOf<ChatThread?>(null) }
     var targetEpochMs by remember {
         mutableLongStateOf(System.currentTimeMillis() + 14L * 86_400_000L)
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        containerColor = WarmCanvas,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -556,7 +827,7 @@ fun CreateCountdownSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("New Shared Countdown", style = MaterialTheme.typography.headlineSmall)
+            Text("New countdown", style = MaterialTheme.typography.headlineSmall)
             KithTextField(
                 value = title,
                 onValueChange = { title = it },
@@ -582,11 +853,11 @@ fun CreateCountdownSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Target Date", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(formatShortDate(targetEpochMs), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Text("Target date", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(formatShortDate(targetEpochMs), style = MaterialTheme.typography.titleSmall, color = SunsetTerracotta)
                 }
                 KithSecondaryButton(
-                    text = "Pick Date",
+                    text = "Pick date",
                     icon = Icons.Rounded.CalendarToday,
                     onClick = {
                         val cal = Calendar.getInstance().apply { timeInMillis = targetEpochMs }
@@ -608,17 +879,28 @@ fun CreateCountdownSheet(
                     }
                 )
             }
-            KithTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = "Optional note",
-                modifier = Modifier.fillMaxWidth()
-            )
+            KithTextField(value = note, onValueChange = { note = it }, label = "Optional note", modifier = Modifier.fillMaxWidth())
+
+            if (groupThreads.isNotEmpty()) {
+                Text("Link to group space (optional)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KithTonalPill(text = "Everyone", selected = selectedGroup == null, onClick = { selectedGroup = null })
+                    groupThreads.forEach { g ->
+                        KithTonalPill(
+                            text = g.title,
+                            selected = selectedGroup?.id == g.id,
+                            icon = KithIcons.resolveIcon(g.emoji),
+                            onClick = { selectedGroup = g }
+                        )
+                    }
+                }
+            }
+
             KithPrimaryButton(
-                text = "Add Countdown",
+                text = "Add countdown",
                 isLoading = isBusy,
                 enabled = !isBusy && title.trim().length >= 2,
-                onClick = { onCreate(title.trim(), category, targetEpochMs, note.trim()) },
+                onClick = { onCreate(title.trim(), category, targetEpochMs, note.trim(), selectedGroup) },
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -628,19 +910,21 @@ fun CreateCountdownSheet(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreatePollSheet(
+    groupThreads: List<ChatThread>,
     isBusy: Boolean,
-    onCreate: (question: String, category: String, options: List<String>, allowMultiple: Boolean, deadlineEpochMs: Long) -> Unit,
+    onCreate: (question: String, category: String, options: List<String>, allowMultiple: Boolean, deadlineEpochMs: Long, linkedThread: ChatThread?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var question by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Anything") }
     var allowMultiple by remember { mutableStateOf(false) }
     var deadlineHours by remember { mutableLongStateOf(24L) }
+    var selectedGroup by remember { mutableStateOf<ChatThread?>(null) }
     val options = remember { mutableStateListOf("", "") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        containerColor = WarmCanvas,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -651,7 +935,7 @@ fun CreatePollSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Create Group Poll", style = MaterialTheme.typography.headlineSmall)
+            Text("Create poll", style = MaterialTheme.typography.headlineSmall)
             KithTextField(
                 value = question,
                 onValueChange = { question = it },
@@ -690,7 +974,7 @@ fun CreatePollSheet(
             }
             if (options.size < 6) {
                 KithSecondaryButton(
-                    text = "Add Option",
+                    text = "Add option",
                     icon = Icons.Rounded.Add,
                     onClick = { options.add("") }
                 )
@@ -705,12 +989,12 @@ fun CreatePollSheet(
                 Switch(checked = allowMultiple, onCheckedChange = { allowMultiple = it })
             }
 
-            Text("Voting Deadline", style = MaterialTheme.typography.titleSmall)
+            Text("Voting deadline", style = MaterialTheme.typography.titleSmall)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(1L to "1 hour", 24L to "24 hours", 72L to "3 days", 168L to "1 week", 0L to "No deadline").forEach { (hrs, label) ->
+                listOf(1L to "1h", 24L to "24h", 72L to "3 days", 168L to "1 week", 0L to "No deadline").forEach { (hrs, label) ->
                     KithTonalPill(
                         text = label,
                         selected = deadlineHours == hrs,
@@ -719,14 +1003,29 @@ fun CreatePollSheet(
                 }
             }
 
+            if (groupThreads.isNotEmpty()) {
+                Text("Link to group space (optional)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KithTonalPill(text = "Everyone", selected = selectedGroup == null, onClick = { selectedGroup = null })
+                    groupThreads.forEach { g ->
+                        KithTonalPill(
+                            text = g.title,
+                            selected = selectedGroup?.id == g.id,
+                            icon = KithIcons.resolveIcon(g.emoji),
+                            onClick = { selectedGroup = g }
+                        )
+                    }
+                }
+            }
+
             val cleanOptions = options.map { it.trim() }.filter { it.isNotBlank() }
             KithPrimaryButton(
-                text = "Open Poll",
+                text = "Open poll",
                 isLoading = isBusy,
                 enabled = !isBusy && question.trim().length >= 3 && cleanOptions.size >= 2,
                 onClick = {
                     val deadlineMs = if (deadlineHours <= 0L) 0L else System.currentTimeMillis() + deadlineHours * 3_600_000L
-                    onCreate(question.trim(), category, cleanOptions, allowMultiple, deadlineMs)
+                    onCreate(question.trim(), category, cleanOptions, allowMultiple, deadlineMs, selectedGroup)
                 },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -737,31 +1036,42 @@ fun CreatePollSheet(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreateBucketItemSheet(
+    groupThreads: List<ChatThread>,
     isBusy: Boolean,
-    onCreate: (title: String, description: String, categoryKey: String) -> Unit,
+    onCreate: (title: String, description: String, categoryKey: String, locationName: String?, linkedThread: ChatThread?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
+    var locationName by remember { mutableStateOf("") }
     var categoryKey by remember { mutableStateOf("spark") }
-    val iconChoices = remember { KithIcons.clubOptions + KithIcons.avatarOptions.take(4) }
+    var selectedGroup by remember { mutableStateOf<ChatThread?>(null) }
+    val iconChoices = remember { KithIcons.groupOptions + KithIcons.avatarOptions.take(4) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+        containerColor = WarmCanvas,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Suggest Bucket List Idea", style = MaterialTheme.typography.headlineSmall)
+            Text("Add bucket list idea", style = MaterialTheme.typography.headlineSmall)
             KithTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = "Idea (e.g. Watch sunrise at the coast)",
+                modifier = Modifier.fillMaxWidth()
+            )
+            KithTextField(
+                value = locationName,
+                onValueChange = { locationName = it },
+                label = "Where (optional)",
                 modifier = Modifier.fillMaxWidth()
             )
             KithTextField(
@@ -780,9 +1090,9 @@ fun CreateBucketItemSheet(
                     val selected = categoryKey == opt.key
                     Surface(
                         shape = CircleShape,
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                        else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else WarmSandContainer,
+                        border = if (selected) BorderStroke(2.dp, SunsetTerracotta)
+                        else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .size(48.dp)
                             .clickable { categoryKey = opt.key }
@@ -793,62 +1103,27 @@ fun CreateBucketItemSheet(
                     }
                 }
             }
+            if (groupThreads.isNotEmpty()) {
+                Text("Link to group space (optional)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KithTonalPill(text = "Everyone", selected = selectedGroup == null, onClick = { selectedGroup = null })
+                    groupThreads.forEach { g ->
+                        KithTonalPill(
+                            text = g.title,
+                            selected = selectedGroup?.id == g.id,
+                            icon = KithIcons.resolveIcon(g.emoji),
+                            onClick = { selectedGroup = g }
+                        )
+                    }
+                }
+            }
             KithPrimaryButton(
-                text = "Add to Bucket List",
+                text = "Add to bucket list",
                 isLoading = isBusy,
                 enabled = !isBusy && title.trim().length >= 2,
-                onClick = { onCreate(title.trim(), description.trim(), categoryKey) },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CompleteBucketItemSheet(
-    item: BucketListItem,
-    isBusy: Boolean,
-    onComplete: (note: String, photoUri: Uri?) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var note by remember { mutableStateOf("") }
-    var photoUri by remember { mutableStateOf<Uri?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        photoUri = uri
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text("Complete \"${item.title}\"", style = MaterialTheme.typography.headlineSmall)
-            KithTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = "Memory note (how did it go?)",
-                singleLine = false,
-                maxLines = 3,
-                modifier = Modifier.fillMaxWidth()
-            )
-            KithSecondaryButton(
-                text = if (photoUri != null) "Photo Selected (Change)" else "Attach Completion Photo",
-                icon = Icons.Rounded.PhotoCamera,
-                onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                modifier = Modifier.fillMaxWidth()
-            )
-            KithPrimaryButton(
-                text = "Mark Completed",
-                isLoading = isBusy,
-                enabled = !isBusy,
-                onClick = { onComplete(note.trim(), photoUri) },
+                onClick = {
+                    onCreate(title.trim(), description.trim(), categoryKey, locationName.trim().ifBlank { null }, selectedGroup)
+                },
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -874,7 +1149,7 @@ fun BucketMemoriesSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        containerColor = WarmCanvas,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -884,7 +1159,7 @@ fun BucketMemoriesSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("${item.title} • Photos", style = MaterialTheme.typography.headlineSmall)
+            Text("${item.title} · Photos", style = MaterialTheme.typography.headlineSmall)
             KithTextField(
                 value = caption,
                 onValueChange = { caption = it },
@@ -892,7 +1167,7 @@ fun BucketMemoriesSheet(
                 modifier = Modifier.fillMaxWidth()
             )
             KithPrimaryButton(
-                text = "Add Memory Photo",
+                text = "Add memory photo",
                 icon = Icons.Rounded.AddPhotoAlternate,
                 isLoading = isBusy,
                 enabled = !isBusy,
@@ -900,7 +1175,7 @@ fun BucketMemoriesSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
             when (photosState) {
                 is UiState.Loading -> KithLoadingState(message = "Loading memories…")
@@ -922,7 +1197,7 @@ fun BucketMemoriesSheet(
                                         contentDescription = item.title,
                                         modifier = Modifier
                                             .size(150.dp)
-                                            .clip(MaterialTheme.shapes.medium)
+                                            .clip(RoundedCornerShape(16.dp))
                                     )
                                 }
                             }
@@ -933,7 +1208,7 @@ fun BucketMemoriesSheet(
                                         contentDescription = p.caption,
                                         modifier = Modifier
                                             .size(150.dp)
-                                            .clip(MaterialTheme.shapes.medium)
+                                            .clip(RoundedCornerShape(16.dp))
                                     )
                                     if (p.caption.isNotBlank()) {
                                         Text(p.caption, style = MaterialTheme.typography.bodySmall)

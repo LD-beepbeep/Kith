@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">Kith</string>
+    <string name="widget_description">Shows your next circle plan, weather badge, and who is free right now.</string>
+    <string name="widget_weather_default">Clear</string>
+    <string name="widget_no_plan">No upcoming plan yet</string>
+    <string name="widget_no_plan_sub">Tap to plan something with your circle</string>
+    <string name="widget_free_default">No one marked free yet</string>
+    <string name="widget_open_label">Open</string>
 </resources>

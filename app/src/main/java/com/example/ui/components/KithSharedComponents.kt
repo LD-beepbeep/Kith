@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -54,6 +56,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -62,8 +65,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.SpotifyClient
+import com.example.data.WeatherForecast
+import com.example.ui.theme.FreePingContainer
+import com.example.ui.theme.FreePingGreen
 import com.example.ui.theme.KithIcons
 import com.example.ui.theme.LocalKithReducedMotion
+import com.example.ui.theme.MistBlueBento
+import com.example.ui.theme.MistBlueInk
+import com.example.ui.theme.MistySage
+import com.example.ui.theme.SageConfirmed
 import com.google.firebase.Timestamp
 import java.io.File
 import java.text.SimpleDateFormat
@@ -90,7 +100,7 @@ fun Base64Photo(
         LaunchedEffect(base64) { visible = true }
         val alpha by animateFloatAsState(
             targetValue = if (visible) 1f else 0f,
-            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220),
+            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
             label = "photo_fade"
         )
         Image(
@@ -120,16 +130,18 @@ fun FriendAvatarBubble(
     photoB64: String? = null,
     size: Dp = 42.dp,
     highlightRing: Boolean = false,
+    isFreeNow: Boolean = false,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentTint: Color = MaterialTheme.colorScheme.onPrimaryContainer
 ) {
-    val ringBrush = Brush.linearGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.tertiary
+    val ringBrush = when {
+        isFreeNow -> Brush.linearGradient(listOf(FreePingGreen, SageConfirmed))
+        highlightRing -> Brush.linearGradient(
+            listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
         )
-    )
-    val outerModifier = if (highlightRing) {
+        else -> null
+    }
+    val outerModifier = if (ringBrush != null) {
         Modifier
             .size(size)
             .background(ringBrush, CircleShape)
@@ -140,33 +152,148 @@ fun FriendAvatarBubble(
         Modifier.size(size)
     }
 
-    Box(modifier = outerModifier) {
-        Surface(
-            shape = CircleShape,
-            color = containerColor,
-            border = if (!highlightRing) {
-                BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
-            } else null,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (!photoB64.isNullOrBlank()) {
-                Base64Photo(
-                    base64 = photoB64,
-                    contentDescription = "Profile photo",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                )
-            } else {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = KithIcons.resolveIcon(iconKey),
-                        contentDescription = null,
-                        tint = contentTint,
-                        modifier = Modifier.size(size * 0.48f)
+    Box(modifier = Modifier.size(size)) {
+        Box(modifier = outerModifier) {
+            Surface(
+                shape = CircleShape,
+                color = containerColor,
+                border = if (ringBrush == null) {
+                    BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f))
+                } else null,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (!photoB64.isNullOrBlank()) {
+                    Base64Photo(
+                        base64 = photoB64,
+                        contentDescription = "Profile photo",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
                     )
+                } else {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = KithIcons.resolveIcon(iconKey),
+                            contentDescription = null,
+                            tint = contentTint,
+                            modifier = Modifier.size(size * 0.48f)
+                        )
+                    }
                 }
             }
+        }
+        if (isFreeNow) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size((size * 0.28f).coerceIn(10.dp, 14.dp))
+                    .clip(CircleShape)
+                    .background(FreePingGreen)
+                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+fun WeatherBadgePill(
+    forecast: WeatherForecast,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (forecast.isRainy) MistBlueBento else MistySage
+    val fg = if (forecast.isRainy) MistBlueInk else SageConfirmed
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = KithIcons.weatherIcon(forecast.isRainy, forecast.isCloudy),
+                contentDescription = forecast.condition,
+                tint = fg,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = forecast.badgeText,
+                style = MaterialTheme.typography.labelMedium,
+                color = fg,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun BatteryBadgePill(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.BatteryChargingFull,
+                contentDescription = "Battery",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+fun FreeStatusPill(
+    label: String = "Free now",
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        color = FreePingContainer,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(FreePingGreen)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = FreePingGreen,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -229,45 +356,6 @@ fun VoiceClipPill(
 }
 
 @Composable
-fun StickerBadge(
-    stickerKey: String,
-    modifier: Modifier = Modifier
-) {
-    val sticker = remember(stickerKey) { KithIcons.resolveSticker(stickerKey) } ?: return
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f)),
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = sticker.icon,
-                contentDescription = sticker.label,
-                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier.size(18.dp)
-            )
-            Column {
-                Text(
-                    text = sticker.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                )
-                Text(
-                    text = sticker.tagline,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.78f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun SpotifyTrackCard(
     title: String,
     artist: String,
@@ -279,7 +367,7 @@ fun SpotifyTrackCard(
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
         modifier = modifier
             .fillMaxWidth()
             .clickable {
@@ -300,11 +388,11 @@ fun SpotifyTrackCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                 )
             } else {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     modifier = Modifier.size(48.dp)
                 ) {
@@ -343,7 +431,7 @@ fun SpotifyTrackCard(
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),

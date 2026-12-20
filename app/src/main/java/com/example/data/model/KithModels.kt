@@ -20,9 +20,7 @@ enum class PostMediaType(val label: String) {
 
 enum class PostCommentType {
     TEXT,
-    VOICE,
-    STICKER,
-    JOKE;
+    VOICE;
 
     companion object {
         fun fromRaw(raw: String?): PostCommentType =
@@ -43,13 +41,16 @@ enum class MomentMediaType(val label: String) {
 }
 
 enum class ChatThreadType {
-    CLUB,
+    CLUB, // Legacy value kept only for reading old docs — treated as GROUP everywhere in UI
     DM,
     GROUP;
 
     companion object {
-        fun fromRaw(raw: String?): ChatThreadType =
-            entries.firstOrNull { it.name == raw } ?: CLUB
+        fun fromRaw(raw: String?): ChatThreadType = when (raw) {
+            "DM" -> DM
+            "GROUP", "CLUB" -> GROUP
+            else -> GROUP
+        }
     }
 }
 
@@ -61,8 +62,8 @@ enum class ChatMessageType {
     PHOTO,
     VOICE,
     POLL,
-    POST_REPLY,
-    PLACE;
+    PLACE,
+    MEMORY;
 
     companion object {
         fun fromRaw(raw: String?): ChatMessageType =
@@ -72,10 +73,10 @@ enum class ChatMessageType {
 
 enum class EventCategory(val label: String, val iconKey: String) {
     DINNER("Dinner", "dinner"),
-    CONCERT("Live Music", "concert"),
+    CONCERT("Music", "concert"),
     OUTDOORS("Outdoors", "outdoors"),
-    MOVIE("Film Night", "movie"),
-    TRIP("Weekend Trip", "trip"),
+    MOVIE("Film", "movie"),
+    TRIP("Trip", "trip"),
     HANGOUT("Hangout", "hangout");
 
     companion object {
@@ -91,7 +92,7 @@ enum class RsvpStatus {
 }
 
 enum class EventStatus(val label: String) {
-    PROPOSED("Voting Open"),
+    PROPOSED("Voting"),
     CONFIRMED("Confirmed");
 
     companion object {
@@ -101,11 +102,11 @@ enum class EventStatus(val label: String) {
 }
 
 enum class PlaceCategory(val label: String, val iconKey: String) {
-    FAVORITE("Favorite", "favorite"),
-    RESTAURANT("Restaurant", "restaurant"),
-    VENUE("Concert Venue", "venue"),
-    HOLIDAY("Holiday Spot", "holiday"),
-    WISHLIST("Want to Visit", "wishlist");
+    FAVORITE("Saved", "favorite"),
+    RESTAURANT("Food", "restaurant"),
+    VENUE("Venues", "venue"),
+    HOLIDAY("Trips", "holiday"),
+    WISHLIST("Wishlist", "wishlist");
 
     companion object {
         fun fromRaw(raw: String?): PlaceCategory =
@@ -118,7 +119,7 @@ enum class CountdownCategory(val label: String, val iconKey: String) {
     HOLIDAY("Holiday", "holiday"),
     FESTIVAL("Festival", "festival"),
     CONCERT("Concert", "concert"),
-    TRIP("School / Group Trip", "trip"),
+    TRIP("Trip", "trip"),
     MILESTONE("Milestone", "milestone");
 
     companion object {
@@ -136,7 +137,7 @@ data class UserAccount(
     val handle: String = "",
     val avatarEmoji: String = "leaf",
     val avatarPhotoB64: String? = null,
-    val accentHex: String = "#2E5C49",
+    val accentHex: String = "#D9622B",
     val bio: String = "",
     val circleId: String? = null,
     val circleIds: List<String> = emptyList(),
@@ -145,6 +146,12 @@ data class UserAccount(
     val musicGenres: List<String> = emptyList(),
     val topArtists: List<String> = emptyList(),
     val spotifyProfileUrl: String? = null,
+    val homeAddressLabel: String? = null,
+    val homeLat: Double? = null,
+    val homeLng: Double? = null,
+    val shareHomeAddress: Boolean = false,
+    val shareBattery: Boolean = false,
+    val onboardingDone: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -155,12 +162,17 @@ data class Circle(
     @DocumentId val id: String = "",
     val name: String = "",
     val description: String = "",
+    val coverPhotoB64: String? = null,
     val ownerId: String = "",
+    val adminUids: List<String> = emptyList(),
     val memberUids: List<String> = emptyList(),
     val inviteCode: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isAdmin(uid: String): Boolean = uid == ownerId || uid in adminUids
+    fun isOwner(uid: String): Boolean = uid == ownerId
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -172,7 +184,7 @@ data class Invite(
     val createdByName: String = "",
     val active: Boolean = true,
     val usesCount: Long = 0L,
-    val maxUses: Long = 15L,
+    val maxUses: Long = 25L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -189,7 +201,7 @@ data class CircleMember(
     val bio: String = "",
     val avatarEmoji: String = "leaf",
     val avatarPhotoB64: String? = null,
-    val accentHex: String = "#2E5C49",
+    val accentHex: String = "#D9622B",
     val interests: List<String> = emptyList(),
     val pinnedPostIds: List<String> = emptyList(),
     val musicGenres: List<String> = emptyList(),
@@ -204,25 +216,21 @@ data class CircleMember(
     val longitude: Double? = null,
     val locationSharing: Boolean = false,
     val locationUpdatedAt: Timestamp? = null,
+    val freeStatusNote: String? = null,
+    val freeUntilEpochMs: Long? = null,
+    val batteryPercent: Int? = null,
+    val batteryUpdatedAtMs: Long? = null,
+    val shareBattery: Boolean = false,
+    val homeAddressLabel: String? = null,
+    val homeLat: Double? = null,
+    val homeLng: Double? = null,
+    val shareHomeAddress: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
-
-@Keep
-@IgnoreExtraProperties
-data class Club(
-    @DocumentId val id: String = "",
-    val circleId: String = "",
-    val creatorId: String = "",
-    val name: String = "",
-    val description: String = "",
-    val emoji: String = "vinyl",
-    val coverKey: String = "vinyl",
-    val accentHex: String = "#2E5C49",
-    val memberUids: List<String> = emptyList(),
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isFreeNow(nowMs: Long = System.currentTimeMillis()): Boolean =
+        (freeUntilEpochMs ?: 0L) > nowMs
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -251,6 +259,14 @@ data class MomentItem(
     fun mediaTypeEnum(): MomentMediaType = MomentMediaType.fromRaw(mediaType)
     fun isActive(nowMs: Long = System.currentTimeMillis()): Boolean =
         expiresAtEpochMs <= 0L || expiresAtEpochMs > nowMs
+
+    fun reactionsByKey(): Map<String, List<String>> =
+        reactionEntries.mapNotNull { entry ->
+            val sep = entry.indexOf('|')
+            if (sep > 0 && sep < entry.lastIndex) {
+                entry.substring(0, sep) to entry.substring(sep + 1)
+            } else null
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
 }
 
 @Keep
@@ -261,26 +277,22 @@ data class FeedPost(
     val authorId: String = "",
     val authorName: String = "",
     val authorEmoji: String = "leaf",
+    val threadId: String? = null,
+    val threadTitle: String? = null,
+    val linkedEventId: String? = null,
+    val linkedBucketId: String? = null,
     val clubId: String? = null,
     val clubName: String? = null,
     val mediaType: String = PostMediaType.NOTE.name,
     val caption: String = "",
     val mediaPreviewB64: String? = null,
     val localVideoPath: String? = null,
-    val originalBytes: Long? = null,
-    val compressedBytes: Long? = null,
-    val mediaResolution: String? = null,
     val videoDurationMs: Long? = null,
     val trackTitle: String? = null,
     val trackArtist: String? = null,
     val spotifyUrl: String? = null,
     val trackArtUrl: String? = null,
     val locationLabel: String? = null,
-    val insideJokeTag: String? = null,
-    val stickerKey: String? = null,
-    val quotedPostId: String? = null,
-    val quotedPostAuthor: String? = null,
-    val quotedPostSnippet: String? = null,
     val likedByUids: List<String> = emptyList(),
     val reactionEntries: List<String> = emptyList(),
     val commentCount: Long = 0L,
@@ -313,7 +325,6 @@ data class PostComment(
     val authorEmoji: String = "leaf",
     val text: String = "",
     val commentType: String = PostCommentType.TEXT.name,
-    val stickerKey: String? = null,
     val audioB64: String? = null,
     val audioDurationMs: Long? = null,
     val memberUids: List<String> = emptyList(),
@@ -342,10 +353,13 @@ data class CollectionPhoto(
 data class ChatThread(
     @DocumentId val id: String = "",
     val circleId: String = "",
-    val threadType: String = ChatThreadType.CLUB.name,
-    val clubId: String? = null,
+    val threadType: String = ChatThreadType.GROUP.name,
+    val creatorId: String? = null,
     val title: String = "",
-    val emoji: String = "chat",
+    val description: String = "",
+    val emoji: String = "coffee",
+    val coverPhotoB64: String? = null,
+    val pinnedMessageIds: List<String> = emptyList(),
     val memberUids: List<String> = emptyList(),
     val lastMessageText: String = "",
     val lastSenderName: String = "",
@@ -354,6 +368,7 @@ data class ChatThread(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun typeEnum(): ChatThreadType = ChatThreadType.fromRaw(threadType)
+    fun isGroup(): Boolean = typeEnum() != ChatThreadType.DM
 }
 
 @Keep
@@ -377,6 +392,7 @@ data class ChatMessage(
     val replyToSenderName: String? = null,
     val replyToSnippet: String? = null,
     val reactionEntries: List<String> = emptyList(),
+    val edited: Boolean = false,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -399,8 +415,8 @@ data class CircleEvent(
     val circleId: String = "",
     val creatorId: String = "",
     val creatorName: String = "",
-    val clubId: String? = null,
-    val clubName: String? = null,
+    val threadId: String? = null,
+    val threadTitle: String? = null,
     val title: String = "",
     val description: String = "",
     val category: String = EventCategory.HANGOUT.name,
@@ -415,6 +431,9 @@ data class CircleEvent(
     val maybeUids: List<String> = emptyList(),
     val declinedUids: List<String> = emptyList(),
     val checklistItems: List<String> = emptyList(),
+    val wrappedUp: Boolean = false,
+    val memoryNote: String? = null,
+    val memoryPhotoB64: String? = null,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -447,6 +466,8 @@ data class GroupPoll(
     val circleId: String = "",
     val creatorId: String = "",
     val creatorName: String = "",
+    val threadId: String? = null,
+    val threadTitle: String? = null,
     val question: String = "",
     val category: String = "General",
     val options: List<String> = emptyList(),
@@ -493,8 +514,11 @@ data class CirclePlace(
     val circleId: String = "",
     val creatorId: String = "",
     val creatorName: String = "",
+    val threadId: String? = null,
+    val threadTitle: String? = null,
     val title: String = "",
     val note: String = "",
+    val recommendedDish: String? = null,
     val category: String = PlaceCategory.FAVORITE.name,
     val addressLabel: String = "",
     val latitude: Double = 0.0,
@@ -515,9 +539,14 @@ data class BucketListItem(
     val circleId: String = "",
     val creatorId: String = "",
     val creatorName: String = "",
+    val threadId: String? = null,
+    val threadTitle: String? = null,
     val title: String = "",
     val description: String = "",
     val categoryKey: String = "spark",
+    val locationName: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val voteUids: List<String> = emptyList(),
     val completed: Boolean = false,
     val completedAtEpochMs: Long? = null,
@@ -550,6 +579,8 @@ data class CircleCountdown(
     val circleId: String = "",
     val creatorId: String = "",
     val creatorName: String = "",
+    val threadId: String? = null,
+    val threadTitle: String? = null,
     val title: String = "",
     val category: String = CountdownCategory.MILESTONE.name,
     val targetDateEpochMs: Long = 0L,

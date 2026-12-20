@@ -2,10 +2,10 @@ package com.example.data
 
 import com.example.data.model.BucketListItem
 import com.example.data.model.BucketPhoto
+import com.example.data.model.ChatThread
 import com.example.data.model.CircleCountdown
 import com.example.data.model.CircleEvent
 import com.example.data.model.CirclePlace
-import com.example.data.model.Club
 import com.example.data.model.CountdownCategory
 import com.example.data.model.EventCategory
 import com.example.data.model.EventStatus
@@ -144,12 +144,12 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
-    // --- Calendar Events ---
+    // --- Calendar Events (Linked to Group Chat Space, Edit, Delete, Memory Bridge) ---
 
     suspend fun createEvent(
         circleId: String,
         creatorName: String,
-        club: Club?,
+        linkedThread: ChatThread?,
         title: String,
         description: String,
         category: EventCategory,
@@ -161,35 +161,33 @@ class KithPlanningRepository(private val core: KithRepository) {
         longitude: Double?,
         checklistItems: List<String>,
         circleMemberUids: List<String>
-    ): Result<Unit> {
+    ): Result<String> {
         var path = "circles/$circleId/events"
         return try {
             val uid = core.requireUserId()
             val cleanTitle = title.trim().take(60)
-            require(cleanTitle.length >= 2) { "Event title must be at least 2 characters." }
+            require(cleanTitle.length >= 2) { "Plan title must be at least 2 characters." }
             val cleanLocation = locationName.trim().take(100)
             require(cleanLocation.isNotEmpty()) { "Location name is required." }
 
             val cleanProposed = proposedDateEpochs.filter { it > 0L }.distinct().sorted().take(8)
             val primaryDate = cleanProposed.firstOrNull() ?: eventDateEpochMs
-            require(primaryDate > 0L) { "Please pick a date for this activity." }
+            require(primaryDate > 0L) { "Please pick a date for this plan." }
 
             val initialVotes = if (status == EventStatus.PROPOSED && cleanProposed.isNotEmpty()) {
                 cleanProposed.map { "${it}|${uid}" }.take(250)
-            } else {
-                emptyList()
-            }
+            } else emptyList()
 
             val eventRef = db.collection("circles").document(circleId).collection("events").document()
             path = eventRef.path
-            val targetMembers = ((club?.memberUids ?: circleMemberUids) + uid).distinct().take(50)
+            val targetMembers = ((linkedThread?.memberUids ?: circleMemberUids) + uid).distinct().take(50)
 
             val payload = buildMap<String, Any> {
                 put("circleId", circleId)
                 put("creatorId", uid)
                 put("creatorName", creatorName.trim().take(50).ifBlank { "Friend" })
-                club?.id?.let { put("clubId", it) }
-                club?.name?.take(40)?.let { put("clubName", it) }
+                linkedThread?.id?.let { put("threadId", it) }
+                linkedThread?.title?.take(60)?.let { put("threadTitle", it) }
                 put("title", cleanTitle)
                 put("description", description.trim().take(400))
                 put("category", category.name)
@@ -204,13 +202,13 @@ class KithPlanningRepository(private val core: KithRepository) {
                 put("maybeUids", emptyList<String>())
                 put("declinedUids", emptyList<String>())
                 put("checklistItems", checklistItems.map { it.trim() }.filter { it.isNotBlank() }.take(30))
+                put("wrappedUp", false)
                 put("memberUids", targetMembers)
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-
             eventRef.set(payload).await()
-            Result.success(Unit)
+            Result.success(eventRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -219,19 +217,32 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
-    suspend fun toggleDateVote(circleId: String, event: CircleEvent, optionEpochMs: Long): Result<Unit> {
-        var path = "circles/$circleId/events/${event.id}"
+    suspend fun editEvent(
+        circleId: String,
+        eventId: String,
+        title: String,
+        description: String,
+        category: EventCategory,
+        locationName: String,
+        eventDateEpochMs: Long? = null
+    ): Result<Unit> {
+        val path = "circles/$circleId/events/$eventId"
         return try {
-            val uid = core.requireUserId()
-            val eventRef = db.collection("circles").document(circleId).collection("events").document(event.id)
-            path = eventRef.path
-            val entry = "${optionEpochMs}|${uid}"
-            val updated = if (entry in event.dateVoteEntries) {
-                event.dateVoteEntries.filter { it != entry }
-            } else {
-                (event.dateVoteEntries + entry).distinct().take(250)
+            core.requireUserId()
+            val cleanTitle = title.trim().take(60)
+            require(cleanTitle.length >= 2) { "Plan title must be at least 2 characters." }
+            val updates = buildMap<String, Any> {
+                put("title", cleanTitle)
+                put("description", description.trim().take(400))
+                put("category", category.name)
+                if (eventDateEpochMs != null && eventDateEpochMs > 0L) {
+                    put("eventDateEpochMs", eventDateEpochMs)
+                }
+                put("locationName", locationName.trim().take(100).ifBlank { "TBD" })
+                put("updatedAt", FieldValue.serverTimestamp())
             }
-            eventRef.update(mapOf("dateVoteEntries" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
+            db.collection("circles").document(circleId).collection("events").document(eventId)
+                .update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -242,49 +253,22 @@ class KithPlanningRepository(private val core: KithRepository) {
     }
 
     suspend fun addProposedDateOption(circleId: String, event: CircleEvent, newEpochMs: Long): Result<Unit> {
-        var path = "circles/$circleId/events/${event.id}"
+        val path = "circles/$circleId/events/${event.id}"
         return try {
             val uid = core.requireUserId()
-            require(newEpochMs > 0L) { "Invalid date option." }
-            val eventRef = db.collection("circles").document(circleId).collection("events").document(event.id)
-            path = eventRef.path
-            val baseOptions = if (event.proposedDateEpochs.isEmpty()) {
-                listOf(event.eventDateEpochMs, newEpochMs)
-            } else {
-                event.proposedDateEpochs + newEpochMs
-            }
-            val updatedOptions = baseOptions.distinct().sorted().take(8)
-            val updatedVotes = (event.dateVoteEntries + "${newEpochMs}|${uid}").distinct().take(250)
-            eventRef.update(
-                mapOf(
-                    "proposedDateEpochs" to updatedOptions,
-                    "dateVoteEntries" to updatedVotes,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun confirmWinningDate(circleId: String, event: CircleEvent, winningEpochMs: Long): Result<Unit> {
-        var path = "circles/$circleId/events/${event.id}"
-        return try {
-            val uid = core.requireUserId()
-            check(uid == event.creatorId) { "Only the organizer can lock the final date." }
-            val eventRef = db.collection("circles").document(circleId).collection("events").document(event.id)
-            path = eventRef.path
-            eventRef.update(
-                mapOf(
-                    "status" to EventStatus.CONFIRMED.name,
-                    "eventDateEpochMs" to winningEpochMs,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            require(newEpochMs > 0L) { "Pick a valid date." }
+            val updatedDates = (event.proposedDateEpochs + newEpochMs).distinct().sorted().take(8)
+            val entry = "${newEpochMs}|${uid}"
+            val updatedVotes = (event.dateVoteEntries + entry).distinct().take(250)
+            db.collection("circles").document(circleId).collection("events").document(event.id)
+                .update(
+                    mapOf(
+                        "proposedDateEpochs" to updatedDates,
+                        "dateVoteEntries" to updatedVotes,
+                        "status" to EventStatus.PROPOSED.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -298,24 +282,103 @@ class KithPlanningRepository(private val core: KithRepository) {
         circleId: String,
         event: CircleEvent,
         locationName: String,
-        latitude: Double?,
-        longitude: Double?
+        latitude: Double,
+        longitude: Double
     ): Result<Unit> {
-        var path = "circles/$circleId/events/${event.id}"
+        val path = "circles/$circleId/events/${event.id}"
         return try {
-            val uid = core.requireUserId()
-            check(uid == event.creatorId) { "Only the organizer can update the event location." }
-            val cleanLoc = locationName.trim().take(100)
-            require(cleanLoc.isNotEmpty()) { "Location name cannot be empty." }
-            val eventRef = db.collection("circles").document(circleId).collection("events").document(event.id)
-            path = eventRef.path
+            core.requireUserId()
+            db.collection("circles").document(circleId).collection("events").document(event.id)
+                .update(
+                    mapOf(
+                        "locationName" to locationName.trim().take(100).ifBlank { "Nearby" },
+                        "latitude" to latitude.coerceIn(-90.0, 90.0),
+                        "longitude" to longitude.coerceIn(-180.0, 180.0),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteEvent(circleId: String, eventId: String): Result<Unit> {
+        val path = "circles/$circleId/events/$eventId"
+        return try {
+            core.requireUserId()
+            db.collection("circles").document(circleId).collection("events").document(eventId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun wrapUpEventMemory(
+        circleId: String,
+        eventId: String,
+        note: String,
+        photoB64: String?
+    ): Result<Unit> {
+        val path = "circles/$circleId/events/$eventId"
+        return try {
+            core.requireUserId()
             val updates = buildMap<String, Any> {
-                put("locationName", cleanLoc)
-                latitude?.let { put("latitude", it.coerceIn(-90.0, 90.0)) }
-                longitude?.let { put("longitude", it.coerceIn(-180.0, 180.0)) }
+                put("wrappedUp", true)
+                note.trim().takeIf { it.isNotBlank() }?.take(300)?.let { put("memoryNote", it) }
+                photoB64?.takeIf { it.isNotBlank() }?.take(280_000)?.let { put("memoryPhotoB64", it) }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            eventRef.update(updates).await()
+            db.collection("circles").document(circleId).collection("events").document(eventId)
+                .update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleDateVote(circleId: String, event: CircleEvent, optionEpochMs: Long): Result<Unit> {
+        val path = "circles/$circleId/events/${event.id}"
+        return try {
+            val uid = core.requireUserId()
+            val entry = "${optionEpochMs}|${uid}"
+            val updated = if (entry in event.dateVoteEntries) {
+                event.dateVoteEntries.filter { it != entry }
+            } else {
+                (event.dateVoteEntries + entry).distinct().take(250)
+            }
+            db.collection("circles").document(circleId).collection("events").document(event.id)
+                .update(mapOf("dateVoteEntries" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun confirmWinningDate(circleId: String, event: CircleEvent, winningEpochMs: Long): Result<Unit> {
+        val path = "circles/$circleId/events/${event.id}"
+        return try {
+            core.requireUserId()
+            db.collection("circles").document(circleId).collection("events").document(event.id)
+                .update(
+                    mapOf(
+                        "eventDateEpochMs" to winningEpochMs,
+                        "status" to EventStatus.CONFIRMED.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -326,27 +389,26 @@ class KithPlanningRepository(private val core: KithRepository) {
     }
 
     suspend fun updateRsvp(circleId: String, event: CircleEvent, status: RsvpStatus): Result<Unit> {
-        var path = "circles/$circleId/events/${event.id}"
+        val path = "circles/$circleId/events/${event.id}"
         return try {
             val uid = core.requireUserId()
-            val eventRef = db.collection("circles").document(circleId).collection("events").document(event.id)
-            path = eventRef.path
             val going = event.goingUids.filter { it != uid }.toMutableList()
             val maybe = event.maybeUids.filter { it != uid }.toMutableList()
             val declined = event.declinedUids.filter { it != uid }.toMutableList()
             when (status) {
-                RsvpStatus.GOING -> going.add(uid)
-                RsvpStatus.MAYBE -> maybe.add(uid)
-                RsvpStatus.DECLINED -> declined.add(uid)
+                RsvpStatus.GOING -> going += uid
+                RsvpStatus.MAYBE -> maybe += uid
+                RsvpStatus.DECLINED -> declined += uid
             }
-            eventRef.update(
-                mapOf(
-                    "goingUids" to going.distinct().take(50),
-                    "maybeUids" to maybe.distinct().take(50),
-                    "declinedUids" to declined.distinct().take(50),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            db.collection("circles").document(circleId).collection("events").document(event.id)
+                .update(
+                    mapOf(
+                        "goingUids" to going.distinct().take(50),
+                        "maybeUids" to maybe.distinct().take(50),
+                        "declinedUids" to declined.distinct().take(50),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -357,17 +419,16 @@ class KithPlanningRepository(private val core: KithRepository) {
     }
 
     suspend fun updateEventChecklist(circleId: String, event: CircleEvent, newItems: List<String>): Result<Unit> {
-        var path = "circles/$circleId/events/${event.id}"
+        val path = "circles/$circleId/events/${event.id}"
         return try {
             core.requireUserId()
-            val eventRef = db.collection("circles").document(circleId).collection("events").document(event.id)
-            path = eventRef.path
-            eventRef.update(
-                mapOf(
-                    "checklistItems" to newItems.map { it.trim() }.filter { it.isNotBlank() }.take(30),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            db.collection("circles").document(circleId).collection("events").document(event.id)
+                .update(
+                    mapOf(
+                        "checklistItems" to newItems.map { it.trim() }.filter { it.isNotBlank() }.take(30),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -377,46 +438,48 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
-    // --- Group Decision Polls ---
+    // --- Group & Circle Polls ---
 
     suspend fun createPoll(
         circleId: String,
         creatorName: String,
+        linkedThread: ChatThread?,
         question: String,
         category: String,
         options: List<String>,
         allowMultiple: Boolean,
         deadlineEpochMs: Long,
         circleMemberUids: List<String>
-    ): Result<Unit> {
+    ): Result<String> {
         var path = "circles/$circleId/polls"
         return try {
             val uid = core.requireUserId()
-            val cleanQ = question.trim().take(140)
-            require(cleanQ.length >= 2) { "Question must be at least 2 characters." }
-            val cleanOpts = options.map { it.trim().take(80) }.filter { it.isNotBlank() }.distinct().take(8)
-            require(cleanOpts.size >= 2) { "Add at least 2 options." }
-            require(deadlineEpochMs > System.currentTimeMillis()) { "Deadline must be in the future." }
+            val cleanQuestion = question.trim().take(140)
+            require(cleanQuestion.length >= 2) { "Question must be at least 2 characters." }
+            val cleanOptions = options.map { it.trim().take(80) }.filter { it.isNotBlank() }.distinct().take(8)
+            require(cleanOptions.size >= 2) { "Add at least 2 options." }
+            val targetMembers = ((linkedThread?.memberUids ?: circleMemberUids) + uid).distinct().take(50)
 
             val ref = db.collection("circles").document(circleId).collection("polls").document()
             path = ref.path
-            ref.set(
-                mapOf(
-                    "circleId" to circleId,
-                    "creatorId" to uid,
-                    "creatorName" to creatorName.trim().take(50).ifBlank { "Friend" },
-                    "question" to cleanQ,
-                    "category" to category.trim().ifBlank { "General" }.take(40),
-                    "options" to cleanOpts,
-                    "allowMultiple" to allowMultiple,
-                    "deadlineEpochMs" to deadlineEpochMs,
-                    "voteEntries" to emptyList<String>(),
-                    "memberUids" to (circleMemberUids + uid).distinct().take(50),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
+            val payload = buildMap<String, Any> {
+                put("circleId", circleId)
+                put("creatorId", uid)
+                put("creatorName", creatorName.trim().take(50).ifBlank { "Friend" })
+                linkedThread?.id?.let { put("threadId", it) }
+                linkedThread?.title?.take(60)?.let { put("threadTitle", it) }
+                put("question", cleanQuestion)
+                put("category", category.trim().take(40).ifBlank { "General" })
+                put("options", cleanOptions)
+                put("allowMultiple", allowMultiple)
+                put("deadlineEpochMs", if (deadlineEpochMs > 0L) deadlineEpochMs else System.currentTimeMillis() + 86_400_000L * 2)
+                put("voteEntries", emptyList<String>())
+                put("memberUids", targetMembers)
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            ref.set(payload).await()
+            Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -425,28 +488,25 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
-    suspend fun togglePollVote(circleId: String, poll: GroupPoll, optionIndex: Int): Result<Unit> {
-        var path = "circles/$circleId/polls/${poll.id}"
+    suspend fun editPoll(
+        circleId: String,
+        pollId: String,
+        question: String,
+        category: String
+    ): Result<Unit> {
+        val path = "circles/$circleId/polls/$pollId"
         return try {
-            val uid = core.requireUserId()
-            if (poll.isClosed()) {
-                return Result.failure(IllegalStateException("Voting has closed for this poll."))
-            }
-            require(optionIndex in poll.options.indices) { "Invalid option." }
-            val targetEntry = "$optionIndex|$uid"
-            val updated = if (poll.allowMultiple) {
-                if (targetEntry in poll.voteEntries) {
-                    poll.voteEntries.filter { it != targetEntry }
-                } else {
-                    (poll.voteEntries + targetEntry).distinct().take(250)
-                }
-            } else {
-                val withoutUser = poll.voteEntries.filterNot { it.endsWith("|$uid") }
-                if (targetEntry in poll.voteEntries) withoutUser else (withoutUser + targetEntry).take(250)
-            }
-            val ref = db.collection("circles").document(circleId).collection("polls").document(poll.id)
-            path = ref.path
-            ref.update(mapOf("voteEntries" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
+            core.requireUserId()
+            val cleanQuestion = question.trim().take(140)
+            require(cleanQuestion.length >= 2) { "Question must be at least 2 characters." }
+            db.collection("circles").document(circleId).collection("polls").document(pollId)
+                .update(
+                    mapOf(
+                        "question" to cleanQuestion,
+                        "category" to category.trim().take(40).ifBlank { "General" },
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -456,45 +516,89 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
-    // --- Shared Places on Map ---
+    suspend fun deletePoll(circleId: String, pollId: String): Result<Unit> {
+        val path = "circles/$circleId/polls/$pollId"
+        return try {
+            core.requireUserId()
+            db.collection("circles").document(circleId).collection("polls").document(pollId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePollVote(circleId: String, poll: GroupPoll, optionIndex: Int): Result<Unit> {
+        val path = "circles/$circleId/polls/${poll.id}"
+        return try {
+            val uid = core.requireUserId()
+            if (poll.isClosed()) return Result.failure(IllegalStateException("This poll is already closed."))
+            val entry = "$optionIndex|$uid"
+            val updated = if (poll.allowMultiple) {
+                if (entry in poll.voteEntries) poll.voteEntries.filter { it != entry }
+                else (poll.voteEntries + entry).distinct().take(250)
+            } else {
+                val withoutMine = poll.voteEntries.filter { !it.endsWith("|$uid") }
+                if (entry in poll.voteEntries) withoutMine else (withoutMine + entry).take(250)
+            }
+            db.collection("circles").document(circleId).collection("polls").document(poll.id)
+                .update(mapOf("voteEntries" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Shared Map Places ---
 
     suspend fun createPlace(
         circleId: String,
         creatorName: String,
+        linkedThread: ChatThread?,
         title: String,
         note: String,
+        recommendedDish: String?,
         category: PlaceCategory,
         addressLabel: String,
         latitude: Double,
         longitude: Double,
         photoB64: String?,
         circleMemberUids: List<String>
-    ): Result<Unit> {
+    ): Result<String> {
         var path = "circles/$circleId/places"
         return try {
             val uid = core.requireUserId()
             val cleanTitle = title.trim().take(80)
-            require(cleanTitle.length >= 2) { "Place name must be at least 2 characters." }
+            require(cleanTitle.length >= 2) { "Spot name must be at least 2 characters." }
             val ref = db.collection("circles").document(circleId).collection("places").document()
             path = ref.path
+            val targetMembers = ((linkedThread?.memberUids ?: circleMemberUids) + uid).distinct().take(50)
             val payload = buildMap<String, Any> {
                 put("circleId", circleId)
                 put("creatorId", uid)
                 put("creatorName", creatorName.trim().take(50).ifBlank { "Friend" })
+                linkedThread?.id?.let { put("threadId", it) }
+                linkedThread?.title?.take(60)?.let { put("threadTitle", it) }
                 put("title", cleanTitle)
                 put("note", note.trim().take(240))
+                recommendedDish?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("recommendedDish", it) }
                 put("category", category.name)
-                put("addressLabel", addressLabel.trim().take(100))
+                put("addressLabel", addressLabel.trim().take(120))
                 put("latitude", latitude.coerceIn(-90.0, 90.0))
                 put("longitude", longitude.coerceIn(-180.0, 180.0))
                 photoB64?.takeIf { it.isNotBlank() }?.take(280_000)?.let { put("photoB64", it) }
                 put("upvotedByUids", listOf(uid))
-                put("memberUids", (circleMemberUids + uid).distinct().take(50))
+                put("memberUids", targetMembers)
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             ref.set(payload).await()
-            Result.success(Unit)
+            Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -503,18 +607,63 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
+    suspend fun editPlace(
+        circleId: String,
+        placeId: String,
+        title: String,
+        note: String,
+        recommendedDish: String?,
+        category: PlaceCategory,
+        addressLabel: String? = null
+    ): Result<Unit> {
+        val path = "circles/$circleId/places/$placeId"
+        return try {
+            core.requireUserId()
+            val updates = buildMap<String, Any> {
+                put("title", title.trim().take(80))
+                put("note", note.trim().take(240))
+                if (!recommendedDish.isNullOrBlank()) put("recommendedDish", recommendedDish.trim().take(100))
+                else put("recommendedDish", FieldValue.delete())
+                put("category", category.name)
+                if (addressLabel != null) put("addressLabel", addressLabel.trim().take(120))
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("circles").document(circleId).collection("places").document(placeId)
+                .update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePlace(circleId: String, placeId: String): Result<Unit> {
+        val path = "circles/$circleId/places/$placeId"
+        return try {
+            core.requireUserId()
+            db.collection("circles").document(circleId).collection("places").document(placeId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun togglePlaceUpvote(circleId: String, place: CirclePlace): Result<Unit> {
-        var path = "circles/$circleId/places/${place.id}"
+        val path = "circles/$circleId/places/${place.id}"
         return try {
             val uid = core.requireUserId()
             val updated = if (uid in place.upvotedByUids) {
-                place.upvotedByUids - uid
+                place.upvotedByUids.filter { it != uid }
             } else {
                 (place.upvotedByUids + uid).distinct().take(50)
             }
-            val ref = db.collection("circles").document(circleId).collection("places").document(place.id)
-            path = ref.path
-            ref.update(mapOf("upvotedByUids" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
+            db.collection("circles").document(circleId).collection("places").document(place.id)
+                .update(mapOf("upvotedByUids" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -529,34 +678,43 @@ class KithPlanningRepository(private val core: KithRepository) {
     suspend fun createBucketItem(
         circleId: String,
         creatorName: String,
+        linkedThread: ChatThread?,
         title: String,
         description: String,
         categoryKey: String,
+        locationName: String? = null,
+        latitude: Double? = null,
+        longitude: Double? = null,
         circleMemberUids: List<String>
-    ): Result<Unit> {
+    ): Result<String> {
         var path = "circles/$circleId/bucketList"
         return try {
             val uid = core.requireUserId()
             val cleanTitle = title.trim().take(100)
-            require(cleanTitle.length >= 2) { "Bucket list title must be at least 2 characters." }
+            require(cleanTitle.length >= 2) { "Idea title must be at least 2 characters." }
             val ref = db.collection("circles").document(circleId).collection("bucketList").document()
             path = ref.path
-            ref.set(
-                mapOf(
-                    "circleId" to circleId,
-                    "creatorId" to uid,
-                    "creatorName" to creatorName.trim().take(50).ifBlank { "Friend" },
-                    "title" to cleanTitle,
-                    "description" to description.trim().take(280),
-                    "categoryKey" to KithIcons.normalizeKey(categoryKey),
-                    "voteUids" to listOf(uid),
-                    "completed" to false,
-                    "memberUids" to (circleMemberUids + uid).distinct().take(50),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
+            val targetMembers = ((linkedThread?.memberUids ?: circleMemberUids) + uid).distinct().take(50)
+            val payload = buildMap<String, Any> {
+                put("circleId", circleId)
+                put("creatorId", uid)
+                put("creatorName", creatorName.trim().take(50).ifBlank { "Friend" })
+                linkedThread?.id?.let { put("threadId", it) }
+                linkedThread?.title?.take(60)?.let { put("threadTitle", it) }
+                put("title", cleanTitle)
+                put("description", description.trim().take(280))
+                put("categoryKey", KithIcons.normalizeKey(categoryKey))
+                locationName?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("locationName", it) }
+                latitude?.let { put("latitude", it.coerceIn(-90.0, 90.0)) }
+                longitude?.let { put("longitude", it.coerceIn(-180.0, 180.0)) }
+                put("voteUids", listOf(uid))
+                put("completed", false)
+                put("memberUids", targetMembers)
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            ref.set(payload).await()
+            Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -565,18 +723,55 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
+    suspend fun editBucketItem(
+        circleId: String,
+        itemId: String,
+        title: String,
+        description: String,
+        categoryKey: String
+    ): Result<Unit> {
+        val path = "circles/$circleId/bucketList/$itemId"
+        return try {
+            core.requireUserId()
+            val updates = buildMap<String, Any> {
+                put("title", title.trim().take(100))
+                put("description", description.trim().take(280))
+                put("categoryKey", KithIcons.normalizeKey(categoryKey))
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("circles").document(circleId).collection("bucketList").document(itemId)
+                .update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBucketItem(circleId: String, itemId: String): Result<Unit> {
+        val path = "circles/$circleId/bucketList/$itemId"
+        return try {
+            core.requireUserId()
+            db.collection("circles").document(circleId).collection("bucketList").document(itemId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleBucketVote(circleId: String, item: BucketListItem): Result<Unit> {
-        var path = "circles/$circleId/bucketList/${item.id}"
+        val path = "circles/$circleId/bucketList/${item.id}"
         return try {
             val uid = core.requireUserId()
-            val updated = if (uid in item.voteUids) {
-                item.voteUids - uid
-            } else {
-                (item.voteUids + uid).distinct().take(50)
-            }
-            val ref = db.collection("circles").document(circleId).collection("bucketList").document(item.id)
-            path = ref.path
-            ref.update(mapOf("voteUids" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
+            val updated = if (uid in item.voteUids) item.voteUids.filter { it != uid }
+            else (item.voteUids + uid).distinct().take(50)
+            db.collection("circles").document(circleId).collection("bucketList").document(item.id)
+                .update(mapOf("voteUids" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -593,11 +788,10 @@ class KithPlanningRepository(private val core: KithRepository) {
         note: String,
         photoB64: String?
     ): Result<Unit> {
-        var path = "circles/$circleId/bucketList/${item.id}"
+        val path = "circles/$circleId/bucketList/${item.id}"
         return try {
             val uid = core.requireUserId()
             val itemRef = db.collection("circles").document(circleId).collection("bucketList").document(item.id)
-            path = itemRef.path
             val batch = db.batch()
             val updates = buildMap<String, Any> {
                 put("completed", true)
@@ -607,7 +801,6 @@ class KithPlanningRepository(private val core: KithRepository) {
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             batch.update(itemRef, updates)
-
             if (!photoB64.isNullOrBlank() && photoB64.length >= 10) {
                 val photoRef = itemRef.collection("photos").document()
                 batch.set(
@@ -677,6 +870,7 @@ class KithPlanningRepository(private val core: KithRepository) {
     suspend fun createCountdown(
         circleId: String,
         creatorName: String,
+        linkedThread: ChatThread?,
         title: String,
         category: CountdownCategory,
         targetDateEpochMs: Long,
@@ -691,25 +885,55 @@ class KithPlanningRepository(private val core: KithRepository) {
             require(targetDateEpochMs > 0L) { "Pick a valid target date." }
             val ref = db.collection("circles").document(circleId).collection("countdowns").document()
             path = ref.path
-            ref.set(
-                mapOf(
-                    "circleId" to circleId,
-                    "creatorId" to uid,
-                    "creatorName" to creatorName.trim().take(50).ifBlank { "Friend" },
-                    "title" to cleanTitle,
-                    "category" to category.name,
-                    "targetDateEpochMs" to targetDateEpochMs,
-                    "note" to note.trim().take(200),
-                    "memberUids" to (circleMemberUids + uid).distinct().take(50),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val targetMembers = ((linkedThread?.memberUids ?: circleMemberUids) + uid).distinct().take(50)
+            val payload = buildMap<String, Any> {
+                put("circleId", circleId)
+                put("creatorId", uid)
+                put("creatorName", creatorName.trim().take(50).ifBlank { "Friend" })
+                linkedThread?.id?.let { put("threadId", it) }
+                linkedThread?.title?.take(60)?.let { put("threadTitle", it) }
+                put("title", cleanTitle)
+                put("category", category.name)
+                put("targetDateEpochMs", targetDateEpochMs)
+                put("note", note.trim().take(200))
+                put("memberUids", targetMembers)
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            ref.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun editCountdown(
+        circleId: String,
+        countdownId: String,
+        title: String,
+        category: CountdownCategory,
+        note: String
+    ): Result<Unit> {
+        val path = "circles/$circleId/countdowns/$countdownId"
+        return try {
+            core.requireUserId()
+            db.collection("circles").document(circleId).collection("countdowns").document(countdownId)
+                .update(
+                    mapOf(
+                        "title" to title.trim().take(80),
+                        "category" to category.name,
+                        "note" to note.trim().take(200),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

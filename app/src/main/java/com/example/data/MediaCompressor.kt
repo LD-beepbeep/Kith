@@ -154,41 +154,65 @@ object MediaCompressor {
             maxDimension = preset.maxVideoDimension
         )
 
+        val orientedSrcW = if (rotation % 180 != 0) rawHeight else rawWidth
+        val orientedSrcH = if (rotation % 180 != 0) rawWidth else rawHeight
         val videoDir = File(context.filesDir, "kith_videos").apply { mkdirs() }
         val outFile = File(videoDir, "kith_${System.currentTimeMillis()}.mp4")
 
-        val transcoded = VideoTranscoder.transcodeAndResize(
-            context = context,
-            sourceUri = uri,
-            outputFile = outFile,
-            targetWidth = targetW,
-            targetHeight = targetH,
-            targetBitrateBps = preset.videoBitrateBps,
-            maxDurationMs = preset.maxVideoDurationMs
-        )
+        val maxDim = max(orientedSrcW, orientedSrcH)
+        val withinDuration = durationMs in 1L..preset.maxVideoDurationMs
+        val underSizeBudget = originalBytes in 1L..6_000_000L
+        val alreadyOptimized = maxDim <= preset.maxVideoDimension + 64 && withinDuration && underSizeBudget
 
-        val remuxed = if (!transcoded) {
+        var transcoded = false
+        val remuxed = when {
+            alreadyOptimized -> {
+                copyFallbackVideo(context, uri, outFile)
+                outFile.exists() && outFile.length() > 0L
+            }
+            underSizeBudget -> {
+                remuxTrimmedMp4(
+                    context = context,
+                    sourceUri = uri,
+                    outputFile = outFile,
+                    maxDurationMs = preset.maxVideoDurationMs
+                )
+            }
+            else -> false
+        }
+
+        if (!remuxed) {
+            transcoded = VideoTranscoder.transcodeAndResize(
+                context = context,
+                sourceUri = uri,
+                outputFile = outFile,
+                targetWidth = targetW,
+                targetHeight = targetH,
+                targetBitrateBps = preset.videoBitrateBps,
+                maxDurationMs = preset.maxVideoDurationMs
+            )
+        }
+
+        val finalRemuxed = if (!remuxed && !transcoded) {
             remuxTrimmedMp4(
                 context = context,
                 sourceUri = uri,
                 outputFile = outFile,
                 maxDurationMs = preset.maxVideoDurationMs
             )
-        } else false
+        } else remuxed
 
-        val compressedVideoBytes = if ((transcoded || remuxed) && outFile.exists() && outFile.length() > 0L) {
+        val compressedVideoBytes = if ((transcoded || finalRemuxed) && outFile.exists() && outFile.length() > 0L) {
             outFile.length()
         } else {
             copyFallbackVideo(context, uri, outFile)
             outFile.length()
         }
 
-        val orientedSrcW = if (rotation % 180 != 0) rawHeight else rawWidth
-        val orientedSrcH = if (rotation % 180 != 0) rawWidth else rawHeight
         val resLabel = when {
             transcoded && (targetW < orientedSrcW || targetH < orientedSrcH) ->
                 "${orientedSrcW}x${orientedSrcH} → ${targetW}x${targetH}"
-            transcoded -> "${targetW}x${targetH} (${preset.label})"
+            transcoded -> "${targetW}x${targetH}"
             else -> "${orientedSrcW}x${orientedSrcH}"
         }
 

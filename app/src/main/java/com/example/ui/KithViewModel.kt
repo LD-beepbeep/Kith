@@ -6,15 +6,13 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ActivityNotification
-import com.example.data.AppearanceMode
-import com.example.data.CardDensity
+import com.example.data.CalendarBusyBlock
 import com.example.data.CompressedMediaResult
 import com.example.data.CompressionPreset
-import com.example.data.CornerStyle
+import com.example.data.DeviceContextHelper
 import com.example.data.KithNotificationHelper
 import com.example.data.KithPlanningRepository
 import com.example.data.KithRepository
-import com.example.data.KithThemePreset
 import com.example.data.KithUserSettings
 import com.example.data.LocationHelper
 import com.example.data.MediaCompressor
@@ -23,6 +21,8 @@ import com.example.data.ResolvedLocation
 import com.example.data.SettingsPreferences
 import com.example.data.SpotifyClient
 import com.example.data.SpotifyTrackMetadata
+import com.example.data.WeatherForecast
+import com.example.data.WeatherService
 import com.example.data.model.BucketListItem
 import com.example.data.model.BucketPhoto
 import com.example.data.model.ChatMessage
@@ -33,7 +33,6 @@ import com.example.data.model.CircleCountdown
 import com.example.data.model.CircleEvent
 import com.example.data.model.CircleMember
 import com.example.data.model.CirclePlace
-import com.example.data.model.Club
 import com.example.data.model.CollectionPhoto
 import com.example.data.model.CountdownCategory
 import com.example.data.model.EventCategory
@@ -48,6 +47,8 @@ import com.example.data.model.PostCommentType
 import com.example.data.model.PostMediaType
 import com.example.data.model.RsvpStatus
 import com.example.data.model.UserAccount
+import com.example.widget.KithWidgetCache
+import com.example.widget.KithWidgetSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -63,6 +64,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -74,7 +78,6 @@ data class CircleSpaceData(
     val userAccount: UserAccount,
     val circle: Circle,
     val members: List<CircleMember>,
-    val clubs: List<Club>,
     val moments: List<MomentItem>,
     val posts: List<FeedPost>,
     val collectionPhotos: List<CollectionPhoto>,
@@ -87,6 +90,22 @@ data class CircleSpaceData(
 ) {
     val currentMember: CircleMember?
         get() = members.firstOrNull { it.userId == userAccount.userId }
+
+    val groupThreads: List<ChatThread>
+        get() = threads.filter { it.isGroup() }
+
+    fun freeFriends(currentUid: String, nowMs: Long = System.currentTimeMillis()): List<CircleMember> =
+        members.filter { it.userId != currentUid && it.isFreeNow(nowMs) }
+
+    fun nextUpcomingEvent(nowMs: Long = System.currentTimeMillis()): CircleEvent? =
+        events
+            .filter { !it.wrappedUp }
+            .mapNotNull { ev ->
+                val t = ev.eventDateEpochMs.takeIf { it > 0L } ?: ev.leadingProposedDateEpochMs()
+                if (t != null && t >= nowMs - 6 * 3_600_000L) ev to t else null
+            }
+            .minByOrNull { it.second }
+            ?.first
 }
 
 sealed interface GateState {
@@ -101,6 +120,7 @@ class KithViewModel(
     private val planningRepository: KithPlanningRepository,
     private val settingsPreferences: SettingsPreferences,
     private val notificationHelper: KithNotificationHelper,
+    private val appContext: Context,
     val currentUserId: String
 ) : ViewModel() {
 
@@ -158,7 +178,6 @@ class KithViewModel(
     private fun observeCircleSpace(account: UserAccount, circleId: String): Flow<GateState> {
         val circleFlow = repository.observeCircle(circleId).toSafeUiState("circle")
         val membersFlow = repository.observeCircleMembers(circleId, currentUserId).toSafeUiState("members")
-        val clubsFlow = repository.observeClubs(circleId, currentUserId).toSafeUiState("clubs")
         val momentsFlow = repository.observeMoments(circleId, currentUserId).toSafeUiState("moments")
         val postsFlow = repository.observePosts(circleId, currentUserId).toSafeUiState("posts")
         val collectionsFlow = repository.observeCollectionPhotos(circleId, currentUserId).toSafeUiState("collections")
@@ -172,7 +191,6 @@ class KithViewModel(
         return combine(
             circleFlow,
             membersFlow,
-            clubsFlow,
             momentsFlow,
             postsFlow,
             collectionsFlow,
@@ -188,28 +206,26 @@ class KithViewModel(
             @Suppress("UNCHECKED_CAST")
             val mState = flows[1] as UiState<List<CircleMember>>
             @Suppress("UNCHECKED_CAST")
-            val clState = flows[2] as UiState<List<Club>>
+            val moState = flows[2] as UiState<List<MomentItem>>
             @Suppress("UNCHECKED_CAST")
-            val moState = flows[3] as UiState<List<MomentItem>>
+            val pState = flows[3] as UiState<List<FeedPost>>
             @Suppress("UNCHECKED_CAST")
-            val pState = flows[4] as UiState<List<FeedPost>>
+            val colState = flows[4] as UiState<List<CollectionPhoto>>
             @Suppress("UNCHECKED_CAST")
-            val colState = flows[5] as UiState<List<CollectionPhoto>>
+            val tState = flows[5] as UiState<List<ChatThread>>
             @Suppress("UNCHECKED_CAST")
-            val tState = flows[6] as UiState<List<ChatThread>>
+            val eState = flows[6] as UiState<List<CircleEvent>>
             @Suppress("UNCHECKED_CAST")
-            val eState = flows[7] as UiState<List<CircleEvent>>
+            val pollState = flows[7] as UiState<List<GroupPoll>>
             @Suppress("UNCHECKED_CAST")
-            val pollState = flows[8] as UiState<List<GroupPoll>>
+            val placeState = flows[8] as UiState<List<CirclePlace>>
             @Suppress("UNCHECKED_CAST")
-            val placeState = flows[9] as UiState<List<CirclePlace>>
+            val bucketState = flows[9] as UiState<List<BucketListItem>>
             @Suppress("UNCHECKED_CAST")
-            val bucketState = flows[10] as UiState<List<BucketListItem>>
-            @Suppress("UNCHECKED_CAST")
-            val cdState = flows[11] as UiState<List<CircleCountdown>>
+            val cdState = flows[10] as UiState<List<CircleCountdown>>
 
             val allStates = listOf(
-                cState, mState, clState, moState, pState, colState,
+                cState, mState, moState, pState, colState,
                 tState, eState, pollState, placeState, bucketState, cdState
             )
             val firstError = allStates.filterIsInstance<UiState.Error>().firstOrNull()
@@ -238,7 +254,6 @@ class KithViewModel(
                     userAccount = account,
                     circle = circle,
                     members = members,
-                    clubs = (clState as UiState.Success<List<Club>>).data,
                     moments = (moState as UiState.Success<List<MomentItem>>).data,
                     posts = (pState as UiState.Success<List<FeedPost>>).data,
                     collectionPhotos = (colState as UiState.Success<List<CollectionPhoto>>).data,
@@ -253,11 +268,19 @@ class KithViewModel(
         }
     }
 
+    private val _weatherByKey = MutableStateFlow<Map<String, WeatherForecast>>(emptyMap())
+    val weatherByKey: StateFlow<Map<String, WeatherForecast>> = _weatherByKey.asStateFlow()
+
+    private val _busyBlocks = MutableStateFlow<List<CalendarBusyBlock>>(emptyList())
+    val busyBlocks: StateFlow<List<CalendarBusyBlock>> = _busyBlocks.asStateFlow()
+
     private val baselineCircleIds = mutableSetOf<String>()
     private val knownMomentIds = mutableSetOf<String>()
     private val knownPollIds = mutableSetOf<String>()
     private val knownThreadStamps = mutableMapOf<String, Long>()
     private val knownBucketIds = mutableSetOf<String>()
+    private val knownFreeUntilByUid = mutableMapOf<String, Long>()
+    private var lastBatterySyncedCircleId: String? = null
 
     init {
         viewModelScope.launch {
@@ -265,42 +288,84 @@ class KithViewModel(
                 if (state is GateState.Active) {
                     val space = state.space
                     val cid = space.circle.id
+                    val now = System.currentTimeMillis()
+                    val cfg = settings.value
+
+                    // Sync opt-in battery percentage once per circle open
+                    if (lastBatterySyncedCircleId != cid) {
+                        lastBatterySyncedCircleId = cid
+                        if (cfg.shareBattery) {
+                            refreshBatteryIfOptedIn(cid, true)
+                        }
+                        if (cfg.showCalendarBusy) {
+                            refreshCalendarBusyBlocks()
+                        }
+                    }
+
+                    // Fetch Open-Meteo weather for upcoming events & outdoor bucket list items
+                    refreshWeatherForSpace(space)
+
+                    // Update Android Home Screen Widget snapshot
+                    pushWidgetUpdate(space)
+
                     if (cid !in baselineCircleIds) {
                         baselineCircleIds += cid
                         space.moments.forEach { knownMomentIds += it.id }
                         space.polls.forEach { knownPollIds += it.id }
                         space.bucketList.forEach { knownBucketIds += it.id }
+                        space.members.forEach { m ->
+                            knownFreeUntilByUid[m.userId] = m.freeUntilEpochMs ?: 0L
+                        }
                         space.threads.forEach { t ->
                             knownThreadStamps[t.id] = (t.lastMessageAt ?: t.updatedAt)?.toDate()?.time ?: 0L
                         }
                     } else {
-                        val cfg = settings.value
+                        // I'm Free / IRL Ping alert (opens direct chat on tap)
+                        space.members.filter { it.userId != currentUserId }.forEach { m ->
+                            val prevUntil = knownFreeUntilByUid[m.userId] ?: 0L
+                            val currUntil = m.freeUntilEpochMs ?: 0L
+                            if (currUntil > prevUntil && m.isFreeNow(now)) {
+                                knownFreeUntilByUid[m.userId] = currUntil
+                                notificationHelper.maybeNotify(
+                                    settings = cfg,
+                                    category = NotificationCategory.FREE_PINGS,
+                                    notifId = ("free_${m.userId}").hashCode(),
+                                    title = "${m.displayName} is free right now",
+                                    body = m.freeStatusNote.orEmpty().ifBlank { "Tap to message them directly." },
+                                    openTab = "chats",
+                                    openDmUid = m.userId
+                                )
+                            } else if (currUntil != prevUntil) {
+                                knownFreeUntilByUid[m.userId] = currUntil
+                            }
+                        }
+
                         space.moments.firstOrNull { it.id !in knownMomentIds && it.authorId != currentUserId }?.let { m ->
-                            knownMomentIds += m.id
                             notificationHelper.maybeNotify(
                                 cfg, NotificationCategory.MOMENTS, m.id.hashCode(),
                                 "${m.authorName} shared a Moment",
-                                m.caption.ifBlank { m.trackTitle ?: m.mediaTypeEnum().label }
+                                m.caption.ifBlank { m.trackTitle ?: m.mediaTypeEnum().label },
+                                openTab = "feed"
                             )
                         }
                         space.moments.forEach { knownMomentIds += it.id }
 
                         space.polls.firstOrNull { it.id !in knownPollIds && it.creatorId != currentUserId }?.let { p ->
-                            knownPollIds += p.id
                             notificationHelper.maybeNotify(
                                 cfg, NotificationCategory.POLLS, p.id.hashCode(),
                                 "New poll in ${space.circle.name}",
-                                p.question
+                                p.question,
+                                openTab = "plans"
                             )
                         }
                         space.polls.forEach { knownPollIds += it.id }
 
                         space.bucketList.firstOrNull { it.id !in knownBucketIds && it.creatorId != currentUserId }?.let { b ->
-                            knownBucketIds += b.id
                             notificationHelper.maybeNotify(
                                 cfg, NotificationCategory.BUCKET_LIST, b.id.hashCode(),
                                 "New bucket list idea",
-                                b.title
+                                b.title,
+                                openTab = "plans"
                             )
                         }
                         space.bucketList.forEach { knownBucketIds += it.id }
@@ -315,7 +380,9 @@ class KithViewModel(
                                 notificationHelper.maybeNotify(
                                     cfg, NotificationCategory.MESSAGES, t.id.hashCode(),
                                     t.title,
-                                    "${t.lastSenderName}: ${t.lastMessageText}"
+                                    "${t.lastSenderName}: ${t.lastMessageText}",
+                                    openTab = "chats",
+                                    openThreadId = t.id
                                 )
                             } else if (stamp > prev) {
                                 knownThreadStamps[t.id] = stamp
@@ -324,6 +391,85 @@ class KithViewModel(
                     }
                 }
             }
+        }
+    }
+
+    private fun refreshWeatherForSpace(space: CircleSpaceData) {
+        viewModelScope.launch {
+            val updates = _weatherByKey.value.toMutableMap()
+            var changed = false
+            val now = System.currentTimeMillis()
+            space.events.take(8).forEach { ev ->
+                val lat = ev.latitude
+                val lng = ev.longitude
+                val targetMs = ev.eventDateEpochMs.takeIf { it > 0L } ?: ev.leadingProposedDateEpochMs() ?: now
+                if (lat != null && lng != null && !updates.containsKey("ev_${ev.id}")) {
+                    WeatherService.getForecast(lat, lng, targetMs)?.let { fc ->
+                        updates["ev_${ev.id}"] = fc
+                        changed = true
+                    }
+                }
+            }
+            space.bucketList.filter { !it.completed }.take(6).forEach { b ->
+                val lat = b.latitude
+                val lng = b.longitude
+                if (lat != null && lng != null && !updates.containsKey("bk_${b.id}")) {
+                    WeatherService.getForecast(lat, lng, now)?.let { fc ->
+                        updates["bk_${b.id}"] = fc
+                        changed = true
+                    }
+                }
+            }
+            if (changed) {
+                _weatherByKey.value = updates
+                pushWidgetUpdate(space)
+            }
+        }
+    }
+
+    private fun pushWidgetUpdate(space: CircleSpaceData) {
+        val nextEv = space.nextUpcomingEvent()
+        val freeList = space.freeFriends(currentUserId)
+        val weather = nextEv?.let { _weatherByKey.value["ev_${it.id}"]?.badgeText }
+            ?: _weatherByKey.value.values.firstOrNull()?.badgeText
+            ?: "Open Kith"
+        val planMeta = if (nextEv != null) {
+            val t = nextEv.eventDateEpochMs.takeIf { it > 0L } ?: nextEv.leadingProposedDateEpochMs() ?: 0L
+            val fmt = if (t > 0L) SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault()).format(Date(t)) else "Date voting"
+            "$fmt · ${nextEv.locationName.ifBlank { space.circle.name }}"
+        } else {
+            "Tap to propose a plan with your circle"
+        }
+        val freeLabel = when (freeList.size) {
+            0 -> "No one marked free yet"
+            1 -> "${freeList.first().displayName} is free"
+            else -> "${freeList.first().displayName} + ${freeList.size - 1} free"
+        }
+        KithWidgetCache.saveAndRefresh(
+            appContext,
+            KithWidgetSnapshot(
+                circleName = space.circle.name,
+                planTitle = nextEv?.title ?: "No upcoming plan yet",
+                planMeta = planMeta,
+                weatherBadge = weather,
+                freeLabel = freeLabel,
+                firstFreeUid = freeList.firstOrNull()?.userId
+            )
+        )
+    }
+
+    fun refreshCalendarBusyBlocks() {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val end = now + 14L * 86_400_000L
+            _busyBlocks.value = DeviceContextHelper.loadBusyBlocks(appContext, now - 86_400_000L, end)
+        }
+    }
+
+    fun refreshBatteryIfOptedIn(circleId: String, shareEnabled: Boolean) {
+        viewModelScope.launch {
+            val pct = if (shareEnabled) DeviceContextHelper.readBatteryPercent(appContext) else null
+            repository.updateBatteryStatus(circleId, shareEnabled, pct)
         }
     }
 
@@ -436,20 +582,62 @@ class KithViewModel(
         _syncedProposalLocation.value = null
     }
 
-    // --- Settings ---
+    // --- Auto-Saving Settings ---
 
-    fun setThemePreset(preset: KithThemePreset) = viewModelScope.launch { settingsPreferences.setThemePreset(preset) }
-    fun setAppearanceMode(mode: AppearanceMode) = viewModelScope.launch { settingsPreferences.setAppearanceMode(mode) }
-    fun setCornerStyle(style: CornerStyle) = viewModelScope.launch { settingsPreferences.setCornerStyle(style) }
-    fun setCardDensity(density: CardDensity) = viewModelScope.launch { settingsPreferences.setCardDensity(density) }
-    fun setMediaQuality(preset: CompressionPreset) = viewModelScope.launch { settingsPreferences.setCompressionPreset(preset) }
-    fun setStartOnOverview(enabled: Boolean) = viewModelScope.launch { settingsPreferences.setStartOnOverview(enabled) }
-    fun setDefaultGhostLocation(enabled: Boolean) = viewModelScope.launch { settingsPreferences.setDefaultGhostLocation(enabled) }
+    fun setShareBattery(circleId: String, enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setShareBattery(enabled)
+        refreshBatteryIfOptedIn(circleId, enabled)
+    }
+
+    fun setDefaultGhostLocation(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setDefaultGhostLocation(enabled)
+    }
+
+    fun setShowCalendarBusy(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setShowCalendarBusy(enabled)
+        if (enabled) refreshCalendarBusyBlocks() else _busyBlocks.value = emptyList()
+    }
+
+    fun setShareNowSpinning(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setShareNowSpinning(enabled)
+    }
+
+    fun setMediaDataSaver(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setMediaDataSaver(enabled)
+    }
+
     fun setNotificationToggle(category: String, enabled: Boolean) = viewModelScope.launch {
         settingsPreferences.setNotificationToggle(category, enabled)
     }
 
-    // --- Circles & Invites ---
+    fun markFeedSeen(epochMs: Long = System.currentTimeMillis()) = viewModelScope.launch {
+        settingsPreferences.setLastSeenFeedEpochMs(epochMs)
+    }
+
+    fun completeOnboarding(circleId: String?) = viewModelScope.launch {
+        settingsPreferences.setOnboardingCompleted(true)
+        repository.markOnboardingDone()
+        if (circleId != null && settings.value.shareBattery) {
+            refreshBatteryIfOptedIn(circleId, true)
+        }
+    }
+
+    // --- I'm Free / IRL Ping ---
+
+    fun toggleFreeStatus(space: CircleSpaceData, freeNow: Boolean, note: String = "", durationHours: Int = 2) {
+        viewModelScope.launch {
+            val untilMs = if (freeNow) System.currentTimeMillis() + durationHours * 3_600_000L else 0L
+            repository.setFreeStatus(space.circle.id, freeNow, note.trim(), durationHours)
+                .onSuccess {
+                    _actionMessage.value = if (freeNow) "Marked free for ${durationHours}h" else "Status cleared"
+                }
+                .onFailure {
+                    _actionMessage.value = it.localizedMessage ?: "Could not update availability."
+                }
+        }
+    }
+
+    // --- Circles & Admin Governance ---
 
     fun switchCircle(circleId: String) {
         viewModelScope.launch {
@@ -478,7 +666,7 @@ class KithViewModel(
                 displayName = displayName,
                 handle = handle,
                 avatarEmoji = emoji,
-                accentHex = "#2E5C49",
+                accentHex = "#D9622B",
                 musicGenres = genres,
                 topArtists = artists
             )
@@ -500,7 +688,7 @@ class KithViewModel(
         emoji: String,
         genres: List<String>,
         artists: List<String>,
-        seedStarterClubs: Boolean,
+        seedStarterSpaces: Boolean = true,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -512,10 +700,10 @@ class KithViewModel(
                 displayName = displayName,
                 handle = handle,
                 avatarEmoji = emoji,
-                accentHex = "#2E5C49",
+                accentHex = "#D9622B",
                 musicGenres = genres,
                 topArtists = artists,
-                seedStarterClubs = seedStarterClubs
+                seedStarterGroups = seedStarterSpaces
             )
             res.onSuccess {
                 _actionMessage.value = "Created $circleName"
@@ -527,12 +715,46 @@ class KithViewModel(
         }
     }
 
-    // --- Media & Spotify (Compression happens quietly without noisy telemetry) ---
+    fun updateCircleIdentity(
+        space: CircleSpaceData,
+        name: String,
+        description: String,
+        coverPhotoB64: String?
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.updateCircleIdentity(space.circle, name, description, coverPhotoB64)
+                .onSuccess { _actionMessage.value = "Circle updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update circle." }
+            _isBusy.value = false
+        }
+    }
+
+    fun toggleCircleAdmin(space: CircleSpaceData, targetUid: String, makeAdmin: Boolean) {
+        viewModelScope.launch {
+            repository.toggleCircleAdmin(space.circle, targetUid, makeAdmin)
+                .onSuccess { _actionMessage.value = if (makeAdmin) "Promoted to admin" else "Removed admin role" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update admin role." }
+        }
+    }
+
+    fun removeCircleMember(space: CircleSpaceData, targetUid: String) {
+        viewModelScope.launch {
+            repository.removeCircleMember(space.circle, targetUid)
+                .onSuccess { _actionMessage.value = "Member removed" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not remove member." }
+        }
+    }
+
+    // --- Media & Spotify (quiet, fast optimization) ---
+
+    private fun activePreset(): CompressionPreset =
+        if (settings.value.mediaDataSaver) CompressionPreset.COMPACT else CompressionPreset.BALANCED
 
     fun compressSelectedPhoto(context: Context, uri: Uri) {
         viewModelScope.launch {
             _isCompressingMedia.value = true
-            runCatching { MediaCompressor.compressPhoto(context, uri, settings.value.compressionPreset) }
+            runCatching { MediaCompressor.compressPhoto(context, uri, activePreset()) }
                 .onSuccess { _compressedMedia.value = it }
                 .onFailure { _actionMessage.value = "Could not load selected photo." }
             _isCompressingMedia.value = false
@@ -542,7 +764,7 @@ class KithViewModel(
     fun compressSelectedVideo(context: Context, uri: Uri) {
         viewModelScope.launch {
             _isCompressingMedia.value = true
-            runCatching { MediaCompressor.compressAndResizeVideo(context, uri, settings.value.compressionPreset) }
+            runCatching { MediaCompressor.compressAndResizeVideo(context, uri, activePreset()) }
                 .onSuccess { _compressedMedia.value = it }
                 .onFailure { _actionMessage.value = "Could not prepare selected video." }
             _isCompressingMedia.value = false
@@ -554,7 +776,7 @@ class KithViewModel(
             _isBusy.value = true
             runCatching { MediaCompressor.compressPhoto(context, uri, CompressionPreset.COMPACT) }
                 .onSuccess { onReady(it.previewBase64) }
-                .onFailure { _actionMessage.value = "Could not prepare profile photo." }
+                .onFailure { _actionMessage.value = "Could not prepare photo." }
             _isBusy.value = false
         }
     }
@@ -594,7 +816,7 @@ class KithViewModel(
             repository.createMoment(
                 circleId = space.circle.id,
                 authorName = me.displayName,
-                authorIcon = me.avatarEmoji,
+                authorEmoji = me.avatarEmoji,
                 mediaType = mediaType,
                 caption = caption,
                 mediaPreviewB64 = mediaPreviewB64,
@@ -616,6 +838,22 @@ class KithViewModel(
         }
     }
 
+    fun editMomentCaption(circleId: String, momentId: String, caption: String) {
+        viewModelScope.launch {
+            repository.editMoment(circleId, momentId, caption)
+                .onSuccess { _actionMessage.value = "Moment updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update moment." }
+        }
+    }
+
+    fun deleteMoment(circleId: String, momentId: String) {
+        viewModelScope.launch {
+            repository.deleteMoment(circleId, momentId)
+                .onSuccess { _actionMessage.value = "Moment deleted" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not delete moment." }
+        }
+    }
+
     fun markMomentViewed(circleId: String, moment: MomentItem) {
         viewModelScope.launch {
             repository.markMomentViewed(circleId, moment)
@@ -628,21 +866,18 @@ class KithViewModel(
         }
     }
 
-    // --- Posts & Interactions ---
+    // --- Posts & Comments ---
 
     fun publishPost(
         space: CircleSpaceData,
-        club: Club?,
+        linkedThread: ChatThread?,
         mediaType: PostMediaType,
         caption: String,
         trackTitle: String?,
         trackArtist: String?,
         spotifyUrl: String?,
         trackArtUrl: String?,
-        locationLabel: String?,
-        insideJokeTag: String? = null,
-        stickerKey: String? = null,
-        quotedPost: FeedPost? = null
+        locationLabel: String?
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -651,7 +886,6 @@ class KithViewModel(
                 circleId = space.circle.id,
                 authorName = me.displayName,
                 authorEmoji = me.avatarEmoji,
-                club = club,
                 mediaType = mediaType,
                 caption = caption,
                 compressedMedia = _compressedMedia.value,
@@ -660,19 +894,34 @@ class KithViewModel(
                 spotifyUrl = spotifyUrl,
                 trackArtUrl = trackArtUrl,
                 locationLabel = locationLabel,
-                insideJokeTag = insideJokeTag,
-                stickerKey = stickerKey,
-                quotedPost = quotedPost,
-                circleMemberUids = space.circle.memberUids
+                threadId = linkedThread?.id,
+                threadTitle = linkedThread?.title,
+                targetMemberUids = space.circle.memberUids
             )
             res.onSuccess {
                 _compressedMedia.value = null
                 _resolvedSpotifyTrack.value = null
-                _actionMessage.value = "Shared to ${club?.name ?: space.circle.name}"
+                _actionMessage.value = "Shared to ${linkedThread?.title ?: space.circle.name}"
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "Could not publish post."
             }
             _isBusy.value = false
+        }
+    }
+
+    fun editPost(circleId: String, postId: String, caption: String, locationLabel: String?) {
+        viewModelScope.launch {
+            repository.editPost(circleId, postId, caption, locationLabel)
+                .onSuccess { _actionMessage.value = "Post updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update post." }
+        }
+    }
+
+    fun deletePost(circleId: String, postId: String) {
+        viewModelScope.launch {
+            repository.deletePost(circleId, postId)
+                .onSuccess { _actionMessage.value = "Post deleted" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not delete post." }
         }
     }
 
@@ -688,7 +937,6 @@ class KithViewModel(
         post: FeedPost,
         text: String,
         commentType: PostCommentType = PostCommentType.TEXT,
-        stickerKey: String? = null,
         audioB64: String? = null,
         audioDurationMs: Long? = null
     ) {
@@ -701,10 +949,16 @@ class KithViewModel(
                 authorEmoji = me.avatarEmoji,
                 text = text,
                 commentType = commentType,
-                stickerKey = stickerKey,
                 audioB64 = audioB64,
                 audioDurationMs = audioDurationMs
             ).onFailure { _actionMessage.value = it.localizedMessage ?: "Could not post reply." }
+        }
+    }
+
+    fun deleteComment(circleId: String, post: FeedPost, commentId: String) {
+        viewModelScope.launch {
+            repository.deleteComment(circleId, post.id, commentId)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not delete reply." }
         }
     }
 
@@ -719,37 +973,7 @@ class KithViewModel(
         }
     }
 
-    // --- Clubs ---
-
-    fun createClub(
-        space: CircleSpaceData,
-        name: String,
-        description: String,
-        iconKey: String,
-        coverKey: String,
-        accentHex: String,
-        selectedMemberUids: List<String>
-    ) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            repository.createClub(
-                circleId = space.circle.id,
-                name = name,
-                description = description,
-                iconKey = iconKey,
-                coverKey = coverKey,
-                accentHex = accentHex,
-                memberUids = selectedMemberUids.ifEmpty { space.circle.memberUids }
-            ).onSuccess {
-                _actionMessage.value = "Created $name"
-            }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "Could not create club."
-            }
-            _isBusy.value = false
-        }
-    }
-
-    // --- Personal Photo Collections ---
+    // --- Photo Collections ---
 
     fun addPhotoToCollection(
         context: Context,
@@ -788,12 +1012,12 @@ class KithViewModel(
         }
     }
 
-    // --- Messaging ---
+    // --- Messaging & Group Spaces ---
 
     fun startDm(space: CircleSpaceData, friend: CircleMember, onOpened: (String) -> Unit) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
-            repository.openOrCreateDmThread(space.circle.id, me, friend)
+            repository.openOrCreateDmThread(space.circle.id, me, friend, space.threads)
                 .onSuccess { threadId ->
                     openChatThread(space.circle.id, threadId)
                     onOpened(threadId)
@@ -807,7 +1031,9 @@ class KithViewModel(
     fun createGroupChat(
         space: CircleSpaceData,
         title: String,
+        description: String,
         iconKey: String,
+        coverPhotoB64: String?,
         memberUids: List<String>,
         onOpened: (String) -> Unit
     ) {
@@ -818,15 +1044,47 @@ class KithViewModel(
                 circleId = space.circle.id,
                 creatorName = me.displayName,
                 title = title,
+                description = description,
                 iconKey = iconKey,
+                coverPhotoB64 = coverPhotoB64,
                 memberUids = memberUids
             ).onSuccess { threadId ->
                 openChatThread(space.circle.id, threadId)
                 onOpened(threadId)
             }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "Could not start group chat."
+                _actionMessage.value = it.localizedMessage ?: "Could not create group space."
             }
             _isBusy.value = false
+        }
+    }
+
+    fun updateGroupThread(
+        space: CircleSpaceData,
+        threadId: String,
+        title: String,
+        description: String,
+        iconKey: String,
+        coverPhotoB64: String?,
+        memberUids: List<String>
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.updateGroupThread(space.circle.id, threadId, title, description, iconKey, coverPhotoB64, memberUids)
+                .onSuccess { _actionMessage.value = "Group updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update group." }
+            _isBusy.value = false
+        }
+    }
+
+    fun deleteGroupThread(space: CircleSpaceData, threadId: String, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            repository.deleteGroupThread(space.circle.id, threadId)
+                .onSuccess {
+                    _activeThreadId.value = null
+                    _actionMessage.value = "Group removed"
+                    onDeleted()
+                }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not delete group." }
         }
     }
 
@@ -862,6 +1120,27 @@ class KithViewModel(
             ).onFailure {
                 _actionMessage.value = it.localizedMessage ?: "Message failed to send."
             }
+        }
+    }
+
+    fun editMessage(circleId: String, threadId: String, messageId: String, newText: String) {
+        viewModelScope.launch {
+            repository.editMessage(circleId, threadId, messageId, newText)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not edit message." }
+        }
+    }
+
+    fun deleteMessage(circleId: String, threadId: String, messageId: String) {
+        viewModelScope.launch {
+            repository.deleteMessage(circleId, threadId, messageId)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not delete message." }
+        }
+    }
+
+    fun togglePinMessage(circleId: String, thread: ChatThread, messageId: String) {
+        viewModelScope.launch {
+            repository.togglePinMessage(circleId, thread, messageId)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not pin message." }
         }
     }
 
@@ -918,7 +1197,7 @@ class KithViewModel(
                 senderName = me.displayName,
                 senderEmoji = me.avatarEmoji,
                 text = post.caption.ifBlank { post.trackTitle ?: "Shared post" },
-                messageType = ChatMessageType.POST_REPLY,
+                messageType = ChatMessageType.TEXT,
                 attachmentTitle = "From ${post.authorName}",
                 attachmentSubtitle = post.caption.ifBlank { post.trackTitle ?: post.mediaTypeEnum().label }.take(120)
             ).onSuccess {
@@ -940,7 +1219,7 @@ class KithViewModel(
                 text = "Vote on: ${poll.question}",
                 messageType = ChatMessageType.POLL,
                 attachmentTitle = poll.question,
-                attachmentSubtitle = "${poll.options.size} options • ${poll.totalUniqueVoters()} voted"
+                attachmentSubtitle = "${poll.options.size} options · ${poll.totalUniqueVoters()} voted"
             ).onSuccess {
                 _actionMessage.value = "Shared poll to ${thread.title}"
             }
@@ -958,14 +1237,14 @@ class KithViewModel(
                 text = place.note.ifBlank { "Check out ${place.title}" },
                 messageType = ChatMessageType.PLACE,
                 attachmentTitle = place.title,
-                attachmentSubtitle = "${place.categoryEnum().label} • ${place.addressLabel}"
+                attachmentSubtitle = "${place.categoryEnum().label} · ${place.addressLabel}"
             ).onSuccess {
-                _actionMessage.value = "Shared place to ${thread.title}"
+                _actionMessage.value = "Shared spot to ${thread.title}"
             }
         }
     }
 
-    // --- Location & Shared Map Places ---
+    // --- Location & Saved Map Spots ---
 
     fun checkInWithGps(context: Context, circleId: String, note: String) {
         viewModelScope.launch {
@@ -974,15 +1253,15 @@ class KithViewModel(
                 onSuccess = { resolved ->
                     repository.updateMyLocation(
                         circleId = circleId,
-                        sharingEnabled = true,
+                        sharing = true,
                         locationLabel = resolved.label,
                         locationNote = note.ifBlank { "Checked in nearby" },
                         latitude = resolved.latitude,
                         longitude = resolved.longitude
                     ).onSuccess {
-                        _actionMessage.value = "Pinned at ${resolved.label}"
+                        _actionMessage.value = "Checked in at ${resolved.label}"
                     }.onFailure {
-                        _actionMessage.value = it.localizedMessage ?: "Could not update location."
+                        _actionMessage.value = it.localizedMessage ?: "Could not update check-in."
                     }
                 },
                 onFailure = { err ->
@@ -1005,15 +1284,15 @@ class KithViewModel(
             _isBusy.value = true
             repository.updateMyLocation(
                 circleId = circleId,
-                sharingEnabled = sharingEnabled,
+                sharing = sharingEnabled,
                 locationLabel = spotLabel,
                 locationNote = note,
                 latitude = latitude,
                 longitude = longitude
             ).onSuccess {
-                _actionMessage.value = if (sharingEnabled) "Checked in at $spotLabel" else "Location hidden"
+                _actionMessage.value = if (sharingEnabled) "Checked in at $spotLabel" else "Check-in hidden"
             }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "Could not update location."
+                _actionMessage.value = it.localizedMessage ?: "Could not update check-in."
             }
             _isBusy.value = false
         }
@@ -1024,11 +1303,13 @@ class KithViewModel(
         space: CircleSpaceData,
         title: String,
         note: String,
+        recommendedDish: String,
         category: PlaceCategory,
         addressLabel: String,
         latitude: Double,
         longitude: Double,
-        photoUri: Uri?
+        photoUri: Uri?,
+        linkedThread: ChatThread?
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -1041,18 +1322,44 @@ class KithViewModel(
                 creatorName = me.displayName,
                 title = title,
                 note = note,
+                recommendedDish = recommendedDish,
                 category = category,
                 addressLabel = addressLabel,
                 latitude = latitude,
                 longitude = longitude,
                 photoB64 = photoB64,
+                linkedThread = linkedThread,
                 circleMemberUids = space.circle.memberUids
             ).onSuccess {
-                _actionMessage.value = "Pinned $title to circle map"
+                _actionMessage.value = "Saved $title"
             }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "Could not save place."
+                _actionMessage.value = it.localizedMessage ?: "Could not save spot."
             }
             _isBusy.value = false
+        }
+    }
+
+    fun editSharedPlace(
+        space: CircleSpaceData,
+        placeId: String,
+        title: String,
+        note: String,
+        recommendedDish: String,
+        category: PlaceCategory,
+        addressLabel: String
+    ) {
+        viewModelScope.launch {
+            planningRepository.editPlace(space.circle.id, placeId, title, note, recommendedDish, category, addressLabel)
+                .onSuccess { _actionMessage.value = "Spot updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update spot." }
+        }
+    }
+
+    fun deleteSharedPlace(circleId: String, placeId: String) {
+        viewModelScope.launch {
+            planningRepository.deletePlace(circleId, placeId)
+                .onSuccess { _actionMessage.value = "Spot deleted" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not delete spot." }
         }
     }
 
@@ -1062,7 +1369,7 @@ class KithViewModel(
         }
     }
 
-    // --- Events, Polls, Bucket List & Countdowns ---
+    // --- Events, Polls, Bucket List, Countdowns & Memory Bridge ---
 
     fun resolveGpsForProposal(context: Context) {
         viewModelScope.launch {
@@ -1082,7 +1389,7 @@ class KithViewModel(
 
     fun createEvent(
         space: CircleSpaceData,
-        club: Club?,
+        linkedThread: ChatThread?,
         title: String,
         description: String,
         category: EventCategory,
@@ -1100,7 +1407,7 @@ class KithViewModel(
             planningRepository.createEvent(
                 circleId = space.circle.id,
                 creatorName = me.displayName,
-                club = club,
+                linkedThread = linkedThread,
                 title = title,
                 description = description,
                 category = category,
@@ -1115,12 +1422,96 @@ class KithViewModel(
             ).onSuccess {
                 _syncedProposalLocation.value = null
                 _actionMessage.value = if (status == EventStatus.PROPOSED) {
-                    "Proposed \"$title\" for date voting"
+                    "Proposed \"$title\" for voting"
                 } else {
-                    "Added \"$title\" to shared calendar"
+                    "Added \"$title\" to calendar"
                 }
             }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "Could not create event."
+                _actionMessage.value = it.localizedMessage ?: "Could not create plan."
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun editEvent(
+        circleId: String,
+        eventId: String,
+        title: String,
+        description: String,
+        category: EventCategory,
+        locationName: String
+    ) {
+        viewModelScope.launch {
+            planningRepository.editEvent(circleId, eventId, title, description, category, locationName)
+                .onSuccess { _actionMessage.value = "Plan updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update plan." }
+        }
+    }
+
+    fun deleteEvent(circleId: String, eventId: String) {
+        viewModelScope.launch {
+            planningRepository.deleteEvent(circleId, eventId)
+                .onSuccess { _actionMessage.value = "Plan deleted" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not delete plan." }
+        }
+    }
+
+    fun wrapUpEventMemory(
+        context: Context,
+        space: CircleSpaceData,
+        event: CircleEvent,
+        note: String,
+        photoUri: Uri?,
+        shareToFeed: Boolean
+    ) {
+        val me = space.currentMember ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val compressed = photoUri?.let { uri ->
+                runCatching { MediaCompressor.compressPhoto(context, uri, CompressionPreset.COMPACT) }.getOrNull()
+            }
+            planningRepository.wrapUpEventMemory(
+                circleId = space.circle.id,
+                eventId = event.id,
+                note = note,
+                photoB64 = compressed?.previewBase64
+            ).onSuccess {
+                val linkedThread = event.threadId?.let { tid -> space.threads.firstOrNull { it.id == tid } }
+                if (linkedThread != null) {
+                    repository.sendMessage(
+                        circleId = space.circle.id,
+                        thread = linkedThread,
+                        senderName = me.displayName,
+                        senderEmoji = me.avatarEmoji,
+                        text = note.ifBlank { "Wrapped up ${event.title}" },
+                        messageType = ChatMessageType.MEMORY,
+                        attachmentTitle = event.title,
+                        attachmentSubtitle = "Memory from ${event.locationName}",
+                        mediaPreviewB64 = compressed?.previewBase64
+                    )
+                }
+                if (shareToFeed) {
+                    repository.createPost(
+                        circleId = space.circle.id,
+                        authorName = me.displayName,
+                        authorEmoji = me.avatarEmoji,
+                        mediaType = if (compressed != null) PostMediaType.PHOTO else PostMediaType.NOTE,
+                        caption = note.ifBlank { "Good times at ${event.title}" },
+                        compressedMedia = compressed,
+                        trackTitle = null,
+                        trackArtist = null,
+                        spotifyUrl = null,
+                        trackArtUrl = null,
+                        locationLabel = event.locationName,
+                        threadId = linkedThread?.id,
+                        threadTitle = linkedThread?.title,
+                        linkedEventId = event.id,
+                        targetMemberUids = space.circle.memberUids
+                    )
+                }
+                _actionMessage.value = "Memory saved"
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Could not save memory."
             }
             _isBusy.value = false
         }
@@ -1133,14 +1524,14 @@ class KithViewModel(
     fun addProposedDateOption(circleId: String, event: CircleEvent, newEpochMs: Long) {
         viewModelScope.launch {
             planningRepository.addProposedDateOption(circleId, event, newEpochMs)
-                .onSuccess { _actionMessage.value = "Suggested another date option" }
+                .onSuccess { _actionMessage.value = "Suggested another date" }
         }
     }
 
     fun confirmWinningDate(circleId: String, event: CircleEvent, winningEpochMs: Long) {
         viewModelScope.launch {
             planningRepository.confirmWinningDate(circleId, event, winningEpochMs)
-                .onSuccess { _actionMessage.value = "Date locked on shared calendar" }
+                .onSuccess { _actionMessage.value = "Date locked on calendar" }
         }
     }
 
@@ -1155,7 +1546,7 @@ class KithViewModel(
                         locationName = resolved.label,
                         latitude = resolved.latitude,
                         longitude = resolved.longitude
-                    ).onSuccess { _actionMessage.value = "Synced event spot to ${resolved.label}" }
+                    ).onSuccess { _actionMessage.value = "Synced spot to ${resolved.label}" }
                 },
                 onFailure = { err -> _actionMessage.value = err.localizedMessage ?: "Location unavailable." }
             )
@@ -1168,12 +1559,12 @@ class KithViewModel(
             _isBusy.value = true
             repository.updateMyLocation(
                 circleId = circleId,
-                sharingEnabled = true,
+                sharing = true,
                 locationLabel = event.locationName,
                 locationNote = "Heading to ${event.title}",
                 latitude = event.latitude,
                 longitude = event.longitude
-            ).onSuccess { _actionMessage.value = "Synced your Map pin to ${event.locationName}" }
+            ).onSuccess { _actionMessage.value = "Updated your check-in to ${event.locationName}" }
             _isBusy.value = false
         }
     }
@@ -1189,11 +1580,11 @@ class KithViewModel(
                 text = if (event.statusEnum() == EventStatus.PROPOSED) {
                     "Vote on dates for ${event.title}"
                 } else {
-                    "Calendar plan: ${event.title}"
+                    "Plan: ${event.title}"
                 },
                 messageType = ChatMessageType.EVENT,
                 attachmentTitle = event.title,
-                attachmentSubtitle = "$dateSummary • ${event.locationName}"
+                attachmentSubtitle = "$dateSummary · ${event.locationName}"
             ).onSuccess { _actionMessage.value = "Shared \"${event.title}\" to ${thread.title}" }
         }
     }
@@ -1212,7 +1603,8 @@ class KithViewModel(
         category: String,
         options: List<String>,
         allowMultiple: Boolean,
-        deadlineEpochMs: Long
+        deadlineEpochMs: Long,
+        linkedThread: ChatThread?
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -1225,6 +1617,7 @@ class KithViewModel(
                 options = options,
                 allowMultiple = allowMultiple,
                 deadlineEpochMs = deadlineEpochMs,
+                linkedThread = linkedThread,
                 circleMemberUids = space.circle.memberUids
             ).onSuccess {
                 _actionMessage.value = "Poll opened"
@@ -1232,6 +1625,22 @@ class KithViewModel(
                 _actionMessage.value = it.localizedMessage ?: "Could not create poll."
             }
             _isBusy.value = false
+        }
+    }
+
+    fun editPoll(circleId: String, pollId: String, question: String, category: String) {
+        viewModelScope.launch {
+            planningRepository.editPoll(circleId, pollId, question, category)
+                .onSuccess { _actionMessage.value = "Poll updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update poll." }
+        }
+    }
+
+    fun deletePoll(circleId: String, pollId: String) {
+        viewModelScope.launch {
+            planningRepository.deletePoll(circleId, pollId)
+                .onSuccess { _actionMessage.value = "Poll deleted" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not delete poll." }
         }
     }
 
@@ -1246,7 +1655,9 @@ class KithViewModel(
         space: CircleSpaceData,
         title: String,
         description: String,
-        categoryKey: String
+        categoryKey: String,
+        locationName: String?,
+        linkedThread: ChatThread?
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -1257,13 +1668,33 @@ class KithViewModel(
                 title = title,
                 description = description,
                 categoryKey = categoryKey,
+                locationName = locationName,
+                latitude = null,
+                longitude = null,
+                linkedThread = linkedThread,
                 circleMemberUids = space.circle.memberUids
             ).onSuccess {
                 _actionMessage.value = "Added to bucket list"
             }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "Could not add bucket list item."
+                _actionMessage.value = it.localizedMessage ?: "Could not add idea."
             }
             _isBusy.value = false
+        }
+    }
+
+    fun editBucketItem(circleId: String, itemId: String, title: String, description: String, categoryKey: String) {
+        viewModelScope.launch {
+            planningRepository.editBucketItem(circleId, itemId, title, description, categoryKey)
+                .onSuccess { _actionMessage.value = "Updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update item." }
+        }
+    }
+
+    fun deleteBucketItem(circleId: String, itemId: String) {
+        viewModelScope.launch {
+            planningRepository.deleteBucketItem(circleId, itemId)
+                .onSuccess { _actionMessage.value = "Deleted" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not delete item." }
         }
     }
 
@@ -1271,27 +1702,61 @@ class KithViewModel(
         viewModelScope.launch { planningRepository.toggleBucketVote(circleId, item) }
     }
 
-    fun completeBucketItem(
+    fun completeBucketItemWithMemory(
         context: Context,
         space: CircleSpaceData,
         item: BucketListItem,
         note: String,
-        photoUri: Uri?
+        photoUri: Uri?,
+        shareToFeed: Boolean
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val photoB64 = photoUri?.let { uri ->
-                runCatching { MediaCompressor.compressPhoto(context, uri, CompressionPreset.COMPACT).previewBase64 }.getOrNull()
+            val compressed = photoUri?.let { uri ->
+                runCatching { MediaCompressor.compressPhoto(context, uri, CompressionPreset.COMPACT) }.getOrNull()
             }
             planningRepository.completeBucketItem(
                 circleId = space.circle.id,
                 item = item,
                 authorName = me.displayName,
                 note = note,
-                photoB64 = photoB64
+                photoB64 = compressed?.previewBase64
             ).onSuccess {
-                _actionMessage.value = "Marked completed"
+                val linkedThread = item.threadId?.let { tid -> space.threads.firstOrNull { it.id == tid } }
+                if (linkedThread != null) {
+                    repository.sendMessage(
+                        circleId = space.circle.id,
+                        thread = linkedThread,
+                        senderName = me.displayName,
+                        senderEmoji = me.avatarEmoji,
+                        text = note.ifBlank { "Checked off: ${item.title}" },
+                        messageType = ChatMessageType.MEMORY,
+                        attachmentTitle = item.title,
+                        attachmentSubtitle = "Bucket list completed",
+                        mediaPreviewB64 = compressed?.previewBase64
+                    )
+                }
+                if (shareToFeed) {
+                    repository.createPost(
+                        circleId = space.circle.id,
+                        authorName = me.displayName,
+                        authorEmoji = me.avatarEmoji,
+                        mediaType = if (compressed != null) PostMediaType.PHOTO else PostMediaType.NOTE,
+                        caption = note.ifBlank { "Checked off \"${item.title}\" from the bucket list" },
+                        compressedMedia = compressed,
+                        trackTitle = null,
+                        trackArtist = null,
+                        spotifyUrl = null,
+                        trackArtUrl = null,
+                        locationLabel = item.locationName,
+                        threadId = linkedThread?.id,
+                        threadTitle = linkedThread?.title,
+                        linkedBucketId = item.id,
+                        targetMemberUids = space.circle.memberUids
+                    )
+                }
+                _actionMessage.value = "Marked done & memory saved"
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "Could not complete item."
             }
@@ -1331,7 +1796,8 @@ class KithViewModel(
         title: String,
         category: CountdownCategory,
         targetDateEpochMs: Long,
-        note: String
+        note: String,
+        linkedThread: ChatThread?
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -1343,6 +1809,7 @@ class KithViewModel(
                 category = category,
                 targetDateEpochMs = targetDateEpochMs,
                 note = note,
+                linkedThread = linkedThread,
                 circleMemberUids = space.circle.memberUids
             ).onSuccess {
                 _actionMessage.value = "Countdown added"
@@ -1353,11 +1820,19 @@ class KithViewModel(
         }
     }
 
+    fun editCountdown(circleId: String, countdownId: String, title: String, category: CountdownCategory, note: String) {
+        viewModelScope.launch {
+            planningRepository.editCountdown(circleId, countdownId, title, category, note)
+                .onSuccess { _actionMessage.value = "Countdown updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update countdown." }
+        }
+    }
+
     fun deleteCountdown(circleId: String, countdownId: String) {
         viewModelScope.launch { planningRepository.deleteCountdown(circleId, countdownId) }
     }
 
-    // --- Profile & Invites ---
+    // --- Profile, Home Address & Invites ---
 
     fun updateProfileAndMusic(
         space: CircleSpaceData,
@@ -1373,7 +1848,12 @@ class KithViewModel(
         nowSpinningTitle: String?,
         nowSpinningArtist: String?,
         nowSpinningUrl: String?,
-        nowSpinningArtUrl: String?
+        nowSpinningArtUrl: String?,
+        homeAddressLabel: String? = null,
+        homeLat: Double? = null,
+        homeLng: Double? = null,
+        shareHomeAddress: Boolean = false,
+        shareBattery: Boolean = settings.value.shareBattery
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1391,8 +1871,15 @@ class KithViewModel(
                 nowSpinningTitle = nowSpinningTitle,
                 nowSpinningArtist = nowSpinningArtist,
                 nowSpinningUrl = nowSpinningUrl,
-                nowSpinningArtUrl = nowSpinningArtUrl
+                nowSpinningArtUrl = nowSpinningArtUrl,
+                homeAddressLabel = homeAddressLabel,
+                homeLat = homeLat,
+                homeLng = homeLng,
+                shareHomeAddress = shareHomeAddress,
+                shareBattery = shareBattery
             ).onSuccess {
+                settingsPreferences.setShareBattery(shareBattery)
+                refreshBatteryIfOptedIn(space.circle.id, shareBattery)
                 _actionMessage.value = "Profile saved"
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "Failed to save profile."

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -12,132 +13,114 @@ import kotlinx.coroutines.flow.map
 
 private val Context.kithSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "kith_settings")
 
-enum class KithThemePreset(val label: String, val subtitle: String) {
-    TERRACOTTA("Terracotta Paper", "Warm linen & terracotta"),
-    SAGE("Botanical Sage", "Calm forest & meadow"),
-    MIDNIGHT("Evening Slate", "Cool ink & twilight blue"),
-    COBALT("Coastal Cobalt", "Crisp sky & ocean ink"),
-    ROSEWOOD("Rosewood Studio", "Soft plum & warm clay");
-
-    companion object {
-        fun fromRaw(raw: String?): KithThemePreset =
-            entries.firstOrNull { it.name == raw } ?: SAGE
-    }
-}
-
-enum class AppearanceMode(val label: String) {
-    SYSTEM("System"),
-    LIGHT("Light"),
-    DARK("Dark");
-
-    companion object {
-        fun fromRaw(raw: String?): AppearanceMode =
-            entries.firstOrNull { it.name == raw } ?: SYSTEM
-    }
-}
-
-enum class CornerStyle(val label: String) {
-    ROUNDED("Rounded"),
-    SOFT("Soft"),
-    CRISP("Crisp");
-
-    companion object {
-        fun fromRaw(raw: String?): CornerStyle =
-            entries.firstOrNull { it.name == raw } ?: ROUNDED
-    }
-}
-
-enum class CardDensity(val label: String) {
-    SPACIOUS("Spacious"),
-    COZY("Compact");
-
-    companion object {
-        fun fromRaw(raw: String?): CardDensity =
-            entries.firstOrNull { it.name == raw } ?: SPACIOUS
-    }
-}
-
 data class KithUserSettings(
-    val themePreset: KithThemePreset = KithThemePreset.SAGE,
-    val appearanceMode: AppearanceMode = AppearanceMode.SYSTEM,
-    val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
-    val cardDensity: CardDensity = CardDensity.SPACIOUS,
-    val compressionPreset: CompressionPreset = CompressionPreset.BALANCED,
-    val startOnOverview: Boolean = true,
+    val onboardingCompleted: Boolean = false,
+    val shareBattery: Boolean = false,
     val defaultGhostLocation: Boolean = false,
+    val showCalendarBusy: Boolean = false,
+    val shareNowSpinning: Boolean = true,
     val notifyMessages: Boolean = true,
+    val notifyFreePings: Boolean = true,
     val notifyMoments: Boolean = true,
     val notifyPolls: Boolean = true,
     val notifyEventsCountdowns: Boolean = true,
-    val notifyBucketList: Boolean = true
+    val notifyBucketList: Boolean = true,
+    val mediaDataSaver: Boolean = false,
+    val lastSeenFeedEpochMs: Long = 0L,
+    val customInterests: List<String> = emptyList(),
+    val customGenres: List<String> = emptyList()
 )
 
 class SettingsPreferences(private val context: Context) {
     private object Keys {
-        val THEME_PRESET = stringPreferencesKey("theme_preset")
-        val APPEARANCE_MODE = stringPreferencesKey("appearance_mode")
-        val CORNER_STYLE = stringPreferencesKey("corner_style")
-        val CARD_DENSITY = stringPreferencesKey("card_density")
-        val MEDIA_QUALITY = stringPreferencesKey("media_quality")
-        val START_ON_OVERVIEW = booleanPreferencesKey("start_on_overview")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val SHARE_BATTERY = booleanPreferencesKey("share_battery")
         val DEFAULT_GHOST_LOCATION = booleanPreferencesKey("default_ghost_location")
+        val SHOW_CALENDAR_BUSY = booleanPreferencesKey("show_calendar_busy")
+        val SHARE_NOW_SPINNING = booleanPreferencesKey("share_now_spinning")
         val NOTIFY_MESSAGES = booleanPreferencesKey("notify_messages")
+        val NOTIFY_FREE_PINGS = booleanPreferencesKey("notify_free_pings")
         val NOTIFY_MOMENTS = booleanPreferencesKey("notify_moments")
         val NOTIFY_POLLS = booleanPreferencesKey("notify_polls")
         val NOTIFY_EVENTS_COUNTDOWNS = booleanPreferencesKey("notify_events_countdowns")
         val NOTIFY_BUCKET_LIST = booleanPreferencesKey("notify_bucket_list")
+        val MEDIA_DATA_SAVER = booleanPreferencesKey("media_data_saver")
+        val LAST_SEEN_FEED_MS = longPreferencesKey("last_seen_feed_ms")
+        val CUSTOM_INTERESTS = stringPreferencesKey("custom_interests_csv")
+        val CUSTOM_GENRES = stringPreferencesKey("custom_genres_csv")
     }
 
     val settingsFlow: Flow<KithUserSettings> = context.kithSettingsDataStore.data.map { prefs ->
         KithUserSettings(
-            themePreset = KithThemePreset.fromRaw(prefs[Keys.THEME_PRESET]),
-            appearanceMode = AppearanceMode.fromRaw(prefs[Keys.APPEARANCE_MODE]),
-            cornerStyle = CornerStyle.fromRaw(prefs[Keys.CORNER_STYLE]),
-            cardDensity = CardDensity.fromRaw(prefs[Keys.CARD_DENSITY]),
-            compressionPreset = CompressionPreset.entries.firstOrNull { it.name == prefs[Keys.MEDIA_QUALITY] }
-                ?: CompressionPreset.BALANCED,
-            startOnOverview = prefs[Keys.START_ON_OVERVIEW] ?: true,
+            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
+            shareBattery = prefs[Keys.SHARE_BATTERY] ?: false,
             defaultGhostLocation = prefs[Keys.DEFAULT_GHOST_LOCATION] ?: false,
+            showCalendarBusy = prefs[Keys.SHOW_CALENDAR_BUSY] ?: false,
+            shareNowSpinning = prefs[Keys.SHARE_NOW_SPINNING] ?: true,
             notifyMessages = prefs[Keys.NOTIFY_MESSAGES] ?: true,
+            notifyFreePings = prefs[Keys.NOTIFY_FREE_PINGS] ?: true,
             notifyMoments = prefs[Keys.NOTIFY_MOMENTS] ?: true,
             notifyPolls = prefs[Keys.NOTIFY_POLLS] ?: true,
             notifyEventsCountdowns = prefs[Keys.NOTIFY_EVENTS_COUNTDOWNS] ?: true,
-            notifyBucketList = prefs[Keys.NOTIFY_BUCKET_LIST] ?: true
+            notifyBucketList = prefs[Keys.NOTIFY_BUCKET_LIST] ?: true,
+            mediaDataSaver = prefs[Keys.MEDIA_DATA_SAVER] ?: false,
+            lastSeenFeedEpochMs = prefs[Keys.LAST_SEEN_FEED_MS] ?: 0L,
+            customInterests = decodeList(prefs[Keys.CUSTOM_INTERESTS]),
+            customGenres = decodeList(prefs[Keys.CUSTOM_GENRES])
         )
     }
 
-    suspend fun setThemePreset(preset: KithThemePreset) {
-        context.kithSettingsDataStore.edit { it[Keys.THEME_PRESET] = preset.name }
+    suspend fun setOnboardingCompleted(done: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.ONBOARDING_DONE] = done }
     }
 
-    suspend fun setAppearanceMode(mode: AppearanceMode) {
-        context.kithSettingsDataStore.edit { it[Keys.APPEARANCE_MODE] = mode.name }
-    }
-
-    suspend fun setCornerStyle(style: CornerStyle) {
-        context.kithSettingsDataStore.edit { it[Keys.CORNER_STYLE] = style.name }
-    }
-
-    suspend fun setCardDensity(density: CardDensity) {
-        context.kithSettingsDataStore.edit { it[Keys.CARD_DENSITY] = density.name }
-    }
-
-    suspend fun setCompressionPreset(preset: CompressionPreset) {
-        context.kithSettingsDataStore.edit { it[Keys.MEDIA_QUALITY] = preset.name }
-    }
-
-    suspend fun setStartOnOverview(enabled: Boolean) {
-        context.kithSettingsDataStore.edit { it[Keys.START_ON_OVERVIEW] = enabled }
+    suspend fun setShareBattery(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.SHARE_BATTERY] = enabled }
     }
 
     suspend fun setDefaultGhostLocation(enabled: Boolean) {
         context.kithSettingsDataStore.edit { it[Keys.DEFAULT_GHOST_LOCATION] = enabled }
     }
 
+    suspend fun setShowCalendarBusy(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.SHOW_CALENDAR_BUSY] = enabled }
+    }
+
+    suspend fun setShareNowSpinning(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.SHARE_NOW_SPINNING] = enabled }
+    }
+
+    suspend fun setMediaDataSaver(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.MEDIA_DATA_SAVER] = enabled }
+    }
+
+    suspend fun setLastSeenFeedEpochMs(epochMs: Long) {
+        context.kithSettingsDataStore.edit { it[Keys.LAST_SEEN_FEED_MS] = epochMs }
+    }
+
+    suspend fun addCustomInterest(tag: String) {
+        val clean = tag.trim().take(28)
+        if (clean.isBlank()) return
+        context.kithSettingsDataStore.edit { prefs ->
+            val current = decodeList(prefs[Keys.CUSTOM_INTERESTS])
+            prefs[Keys.CUSTOM_INTERESTS] = encodeList((current + clean).distinct().take(24))
+        }
+    }
+
+    suspend fun addCustomGenre(genre: String) {
+        val clean = genre.trim().take(28)
+        if (clean.isBlank()) return
+        context.kithSettingsDataStore.edit { prefs ->
+            val current = decodeList(prefs[Keys.CUSTOM_GENRES])
+            prefs[Keys.CUSTOM_GENRES] = encodeList((current + clean).distinct().take(24))
+        }
+    }
+
     suspend fun setNotificationToggle(category: String, enabled: Boolean) {
         context.kithSettingsDataStore.edit { prefs ->
             when (category) {
                 "messages" -> prefs[Keys.NOTIFY_MESSAGES] = enabled
+                "free" -> prefs[Keys.NOTIFY_FREE_PINGS] = enabled
                 "moments" -> prefs[Keys.NOTIFY_MOMENTS] = enabled
                 "polls" -> prefs[Keys.NOTIFY_POLLS] = enabled
                 "events" -> prefs[Keys.NOTIFY_EVENTS_COUNTDOWNS] = enabled
@@ -145,4 +128,10 @@ class SettingsPreferences(private val context: Context) {
             }
         }
     }
+
+    private fun encodeList(items: List<String>): String =
+        items.joinToString("\u001F")
+
+    private fun decodeList(raw: String?): List<String> =
+        raw?.split("\u001F")?.map { it.trim() }?.filter { it.isNotBlank() } ?: emptyList()
 }
