@@ -6,6 +6,7 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.ChatMessageType
 import com.example.data.model.ChatThread
 import com.example.data.model.ChatThreadType
+import com.example.data.model.CheckInHistoryEntry
 import com.example.data.model.Circle
 import com.example.data.model.CircleMember
 import com.example.data.model.CollectionPhoto
@@ -16,6 +17,7 @@ import com.example.data.model.MomentMediaType
 import com.example.data.model.PostComment
 import com.example.data.model.PostCommentType
 import com.example.data.model.PostMediaType
+import com.example.data.model.SpinningTrackItem
 import com.example.data.model.UserAccount
 import com.example.ui.theme.KithIcons
 import com.google.firebase.Firebase
@@ -276,7 +278,8 @@ class KithRepository(
         accentHex: String,
         musicGenres: List<String>,
         topArtists: List<String>,
-        seedStarterGroups: Boolean = true
+        seedStarterGroups: Boolean = true,
+        circleType: String = "FRIENDS"
     ): Result<String> {
         var path = "circles"
         return try {
@@ -312,6 +315,7 @@ class KithRepository(
                     "adminUids" to listOf(uid),
                     "memberUids" to listOf(uid),
                     "inviteCode" to inviteCode,
+                    "circleType" to if (circleType.equals("FAMILY", ignoreCase = true)) "FAMILY" else "FRIENDS",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -393,12 +397,17 @@ class KithRepository(
             batch.commit().await()
 
             if (seedStarterGroups) {
+                val isFamily = circleType.equals("FAMILY", ignoreCase = true)
                 createGroupThread(
                     circleId = circleId,
                     creatorName = cleanName,
-                    title = "Main Hangout",
-                    description = "General chat, plans, and quick check-ins for everyone.",
-                    iconKey = "coffee",
+                    title = if (isFamily) "Family Hub" else "Main Hangout",
+                    description = if (isFamily) {
+                        "Shared calendar, errands, dinner ideas, and family updates."
+                    } else {
+                        "General chat, plans, and quick check-ins for everyone."
+                    },
+                    iconKey = if (isFamily) "home" else "coffee",
                     memberUids = listOf(uid)
                 )
             }
@@ -832,7 +841,8 @@ class KithRepository(
         homeLat: Double? = null,
         homeLng: Double? = null,
         shareHomeAddress: Boolean? = null,
-        shareBattery: Boolean? = null
+        shareBattery: Boolean? = null,
+        spinningTracks: List<SpinningTrackItem>? = null
     ): Result<Unit> {
         var path = "circles/$circleId/members"
         return try {
@@ -862,14 +872,34 @@ class KithRepository(
                 put("interests", cleanInterests)
                 put("musicGenres", cleanGenres)
                 put("topArtists", cleanArtists)
-                if (!nowSpinningTitle.isNullOrBlank()) put("nowSpinningTitle", nowSpinningTitle.trim().take(100))
-                else put("nowSpinningTitle", FieldValue.delete())
-                if (!nowSpinningArtist.isNullOrBlank()) put("nowSpinningArtist", nowSpinningArtist.trim().take(80))
-                else put("nowSpinningArtist", FieldValue.delete())
-                if (!nowSpinningUrl.isNullOrBlank()) put("nowSpinningUrl", nowSpinningUrl.trim().take(300))
-                else put("nowSpinningUrl", FieldValue.delete())
-                if (!nowSpinningArtUrl.isNullOrBlank()) put("nowSpinningArtUrl", nowSpinningArtUrl.trim().take(400))
-                else put("nowSpinningArtUrl", FieldValue.delete())
+                if (spinningTracks != null) {
+                    val cleanTracks = spinningTracks.filter { it.title.isNotBlank() }.take(8)
+                    put("spinningTracks", cleanTracks.map { it.encode() })
+                    val first = cleanTracks.firstOrNull()
+                    if (first != null) {
+                        put("nowSpinningTitle", first.title.trim().take(100))
+                        if (first.artist.isNotBlank()) put("nowSpinningArtist", first.artist.trim().take(80))
+                        else put("nowSpinningArtist", FieldValue.delete())
+                        if (first.url.isNotBlank()) put("nowSpinningUrl", first.url.trim().take(300))
+                        else put("nowSpinningUrl", FieldValue.delete())
+                        if (first.artUrl.isNotBlank()) put("nowSpinningArtUrl", first.artUrl.trim().take(400))
+                        else put("nowSpinningArtUrl", FieldValue.delete())
+                    } else {
+                        put("nowSpinningTitle", FieldValue.delete())
+                        put("nowSpinningArtist", FieldValue.delete())
+                        put("nowSpinningUrl", FieldValue.delete())
+                        put("nowSpinningArtUrl", FieldValue.delete())
+                    }
+                } else {
+                    if (!nowSpinningTitle.isNullOrBlank()) put("nowSpinningTitle", nowSpinningTitle.trim().take(100))
+                    else put("nowSpinningTitle", FieldValue.delete())
+                    if (!nowSpinningArtist.isNullOrBlank()) put("nowSpinningArtist", nowSpinningArtist.trim().take(80))
+                    else put("nowSpinningArtist", FieldValue.delete())
+                    if (!nowSpinningUrl.isNullOrBlank()) put("nowSpinningUrl", nowSpinningUrl.trim().take(300))
+                    else put("nowSpinningUrl", FieldValue.delete())
+                    if (!nowSpinningArtUrl.isNullOrBlank()) put("nowSpinningArtUrl", nowSpinningArtUrl.trim().take(400))
+                    else put("nowSpinningArtUrl", FieldValue.delete())
+                }
                 if (homeAddressLabel != null) {
                     if (homeAddressLabel.isNotBlank()) put("homeAddressLabel", homeAddressLabel.trim().take(140))
                     else put("homeAddressLabel", FieldValue.delete())
@@ -1033,13 +1063,36 @@ class KithRepository(
             val memberRef = db.collection("circles").document(circleId).collection("members").document(uid)
             path = memberRef.path
             val updates = if (sharing && latitude != null && longitude != null) {
+                val cleanLabel = locationLabel?.trim()?.take(80).orEmpty().ifBlank { "Nearby" }
+                val cleanNote = locationNote?.trim()?.take(120).orEmpty()
+                val clampedLat = latitude.coerceIn(-90.0, 90.0)
+                val clampedLng = longitude.coerceIn(-180.0, 180.0)
+                val nowMs = System.currentTimeMillis()
+                val existingHistory = runCatching {
+                    val snap = memberRef.get().await()
+                    (snap.get("checkInHistory") as? List<*>)?.filterIsInstance<String>()
+                        ?.mapNotNull { CheckInHistoryEntry.decode(it) }
+                        ?: emptyList()
+                }.getOrDefault(emptyList())
+                val newEntry = CheckInHistoryEntry(
+                    label = cleanLabel,
+                    latitude = clampedLat,
+                    longitude = clampedLng,
+                    epochMs = nowMs,
+                    note = cleanNote
+                )
+                val mergedHistory = (listOf(newEntry) + existingHistory.filterNot {
+                    it.label.equals(cleanLabel, ignoreCase = true) && nowMs - it.epochMs < 5 * 60_000L
+                }).take(15).map { it.encode() }
+
                 buildMap<String, Any> {
                     put("locationSharing", true)
-                    put("locationLabel", locationLabel?.trim()?.take(80).orEmpty().ifBlank { "Nearby" })
-                    if (!locationNote.isNullOrBlank()) put("locationNote", locationNote.trim().take(120))
+                    put("locationLabel", cleanLabel)
+                    if (cleanNote.isNotBlank()) put("locationNote", cleanNote)
                     else put("locationNote", FieldValue.delete())
-                    put("latitude", latitude.coerceIn(-90.0, 90.0))
-                    put("longitude", longitude.coerceIn(-180.0, 180.0))
+                    put("latitude", clampedLat)
+                    put("longitude", clampedLng)
+                    put("checkInHistory", mergedHistory)
                     put("locationUpdatedAt", FieldValue.serverTimestamp())
                     put("updatedAt", FieldValue.serverTimestamp())
                 }
@@ -1313,6 +1366,9 @@ class KithRepository(
         return try {
             val uid = requireUserId()
             val cleanKey = KithIcons.normalizeKey(reactionKey)
+            if (cleanKey == "heart" && post.authorId == uid) {
+                return Result.failure(IllegalArgumentException("You can't like your own post."))
+            }
             val entry = "$cleanKey|$uid"
             val updatedReactions = if (entry in post.reactionEntries) {
                 post.reactionEntries.filter { it != entry }
@@ -1383,6 +1439,52 @@ class KithRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleCommentLike(circleId: String, postId: String, comment: PostComment): Result<Unit> {
+        val path = "circles/$circleId/posts/$postId/comments/${comment.id}"
+        return try {
+            val uid = requireUserId()
+            if (comment.authorId == uid) {
+                return Result.failure(IllegalArgumentException("You can't like your own reply."))
+            }
+            val updated = if (uid in comment.likedByUids) {
+                comment.likedByUids.filter { it != uid }
+            } else {
+                (comment.likedByUids + uid).distinct().take(100)
+            }
+            db.collection("circles").document(circleId)
+                .collection("posts").document(postId)
+                .collection("comments").document(comment.id)
+                .update(mapOf("likedByUids" to updated, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun editComment(circleId: String, postId: String, commentId: String, newText: String): Result<Unit> {
+        val path = "circles/$circleId/posts/$postId/comments/$commentId"
+        return try {
+            requireUserId()
+            val clean = newText.trim().take(300)
+            require(clean.isNotEmpty()) { "Reply cannot be empty." }
+            db.collection("circles").document(circleId)
+                .collection("posts").document(postId)
+                .collection("comments").document(commentId)
+                .update(mapOf("text" to clean, "edited" to true, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1610,6 +1712,48 @@ class KithRepository(
         }
     }
 
+    suspend fun markThreadRead(circleId: String, thread: ChatThread, readAtMs: Long = System.currentTimeMillis()): Result<Unit> {
+        val path = "circles/$circleId/threads/${thread.id}"
+        return try {
+            val uid = requireUserId()
+            val existing = thread.readReceiptEntries.filterNot { it.startsWith("$uid|") }
+            val updated = (existing + "$uid|$readAtMs").takeLast(50)
+            db.collection("circles").document(circleId).collection("threads").document(thread.id)
+                .update(mapOf("readReceiptEntries" to updated, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.failure(IllegalStateException("Could not update read receipt."))
+        }
+    }
+
+    suspend fun setThreadTyping(circleId: String, thread: ChatThread, isTyping: Boolean): Result<Unit> {
+        val path = "circles/$circleId/threads/${thread.id}"
+        return try {
+            val uid = requireUserId()
+            val now = System.currentTimeMillis()
+            val activeOthers = thread.typingEntries.filter { entry ->
+                val sep = entry.indexOf('|')
+                if (sep > 0 && sep < entry.lastIndex) {
+                    val entryUid = entry.substring(0, sep)
+                    val ts = entry.substring(sep + 1).toLongOrNull() ?: 0L
+                    entryUid != uid && now - ts in 0L..10_000L
+                } else false
+            }
+            val updated = if (isTyping) (activeOthers + "$uid|$now").takeLast(30) else activeOthers
+            db.collection("circles").document(circleId).collection("threads").document(thread.id)
+                .update(mapOf("typingEntries" to updated, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.failure(IllegalStateException("Could not update typing state."))
+        }
+    }
+
     suspend fun sendMessage(
         circleId: String,
         thread: ChatThread,
@@ -1624,7 +1768,7 @@ class KithRepository(
         audioB64: String? = null,
         audioDurationMs: Long? = null,
         replyTo: ChatMessage? = null
-    ): Result<Unit> {
+    ): Result<String> {
         var path = "circles/$circleId/threads/${thread.id}/messages"
         return try {
             val uid = requireUserId()
@@ -1638,6 +1782,7 @@ class KithRepository(
                     ChatMessageType.POLL -> attachmentTitle ?: "Shared a poll"
                     ChatMessageType.PLACE -> attachmentTitle ?: "Shared a spot"
                     ChatMessageType.MEMORY -> attachmentTitle ?: "Added a hangout memory"
+                    ChatMessageType.FILE -> attachmentTitle ?: "Shared a file"
                     ChatMessageType.TEXT -> ""
                 }
             }
@@ -1682,9 +1827,11 @@ class KithRepository(
                 ChatMessageType.POLL -> "Poll: ${attachmentTitle ?: cleanText}"
                 ChatMessageType.PLACE -> "Spot: ${attachmentTitle ?: cleanText}"
                 ChatMessageType.MEMORY -> "Memory: ${attachmentTitle ?: cleanText}"
+                ChatMessageType.FILE -> "File: ${attachmentTitle ?: cleanText}"
                 ChatMessageType.TEXT -> cleanText
             }.take(300)
 
+            val clearedTyping = thread.typingEntries.filterNot { it.startsWith("$uid|") }
             val batch = db.batch()
             batch.set(msgRef, msgPayload)
             batch.update(
@@ -1693,11 +1840,12 @@ class KithRepository(
                     "lastMessageText" to preview,
                     "lastSenderName" to senderName.trim().take(50).ifBlank { "Friend" },
                     "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "typingEntries" to clearedTyping,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
             batch.commit().await()
-            Result.success(Unit)
+            Result.success(msgRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

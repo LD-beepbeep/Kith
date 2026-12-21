@@ -11,6 +11,7 @@ import com.example.data.model.EventCategory
 import com.example.data.model.EventStatus
 import com.example.data.model.GroupPoll
 import com.example.data.model.PlaceCategory
+import com.example.data.model.PlanExpense
 import com.example.data.model.RsvpStatus
 import com.example.ui.theme.KithIcons
 import com.google.firebase.firestore.DocumentSnapshot
@@ -426,6 +427,27 @@ class KithPlanningRepository(private val core: KithRepository) {
                 .update(
                     mapOf(
                         "checklistItems" to newItems.map { it.trim() }.filter { it.isNotBlank() }.take(30),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateEventExpenses(circleId: String, eventId: String, expenses: List<PlanExpense>): Result<Unit> {
+        val path = "circles/$circleId/events/$eventId"
+        return try {
+            core.requireUserId()
+            val encoded = expenses.take(40).map { it.encode() }
+            db.collection("circles").document(circleId).collection("events").document(eventId)
+                .update(
+                    mapOf(
+                        "expenseEntries" to encoded,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()

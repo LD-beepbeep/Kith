@@ -89,7 +89,8 @@ fun CircleGateScreen(
         iconKey: String,
         genres: List<String>,
         artists: List<String>,
-        seedStarterGroup: Boolean
+        seedStarterGroup: Boolean,
+        circleType: String
     ) -> Unit,
     onBackOrSignOut: () -> Unit
 ) {
@@ -100,6 +101,7 @@ fun CircleGateScreen(
     var inviteCode by remember { mutableStateOf("") }
     var circleName by remember { mutableStateOf("") }
     var circleDescription by remember { mutableStateOf("Just our close circle.") }
+    var circleType by remember { mutableStateOf("FRIENDS") }
     var seedStarterGroup by remember { mutableStateOf(true) }
 
     var displayName by remember { mutableStateOf(defaultName) }
@@ -233,6 +235,37 @@ fun CircleGateScreen(
                                 maxLines = 2,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            Text(
+                                text = "Circle type",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                KithTonalPill(
+                                    text = "Friends",
+                                    selected = circleType == "FRIENDS",
+                                    onClick = { circleType = "FRIENDS" },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                KithTonalPill(
+                                    text = "Family",
+                                    selected = circleType == "FAMILY",
+                                    onClick = { circleType = "FAMILY" },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Text(
+                                text = if (circleType == "FAMILY") {
+                                    "Tailored for shared calendars, trips, and household lists."
+                                } else {
+                                    "Tailored for hangouts, bill splits, moments, and group chats."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -244,7 +277,7 @@ fun CircleGateScreen(
                                     onCheckedChange = { seedStarterGroup = it }
                                 )
                                 Text(
-                                    text = "Start with a Main Hangout group chat",
+                                    text = "Start with a starter group chat",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -373,7 +406,8 @@ fun CircleGateScreen(
                             selectedIconKey,
                             selectedGenres.toList(),
                             artists,
-                            seedStarterGroup
+                            seedStarterGroup,
+                            circleType
                         )
                     }
                 },

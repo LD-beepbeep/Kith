@@ -142,6 +142,7 @@ fun MapScreen(
     weatherByKey: Map<String, WeatherForecast>,
     defaultGhostLocation: Boolean,
     isBusy: Boolean,
+    defaultTravelMode: String = "WALK",
     onCheckInGps: (note: String) -> Unit,
     onCheckInManual: (
         sharingEnabled: Boolean,
@@ -1259,6 +1260,96 @@ fun MapScreen(
 
                 if (!freshFriend.locationNote.isNullOrBlank()) {
                     Text("\"${freshFriend.locationNote}\"", style = MaterialTheme.typography.bodyLarge)
+                }
+
+                val myCoords = remember(space.currentMember) {
+                    val m = space.currentMember
+                    val lat = m?.latitude ?: m?.homeLat
+                    val lng = m?.longitude ?: m?.homeLng
+                    if (lat != null && lng != null) lat to lng else null
+                }
+                val friendCoords = remember(freshFriend) {
+                    val lat = if (freshFriend.locationSharing) freshFriend.latitude else null
+                    val lng = if (freshFriend.locationSharing) freshFriend.longitude else null
+                    if (lat != null && lng != null) lat to lng else null
+                }
+                if (myCoords != null && friendCoords != null && freshFriend.userId != currentUserId) {
+                    val eta = com.example.data.TravelTimeHelper.formatEta(
+                        myCoords.first, myCoords.second, friendCoords.first, friendCoords.second, defaultTravelMode
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = extColors.sageBg,
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Rounded.Directions, contentDescription = null, tint = extColors.sageInk, modifier = Modifier.size(14.dp))
+                            Text(eta, style = MaterialTheme.typography.labelMedium, color = extColors.sageInk)
+                        }
+                    }
+                }
+
+                val history = remember(freshFriend.checkInHistory) {
+                    freshFriend.parsedCheckInHistory().take(5)
+                }
+                if (history.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Recent check-ins", style = MaterialTheme.typography.labelLarge)
+                        history.forEach { entry ->
+                            Surface(
+                                onClick = {
+                                    DeviceContextHelper.openNavigation(
+                                        context,
+                                        entry.latitude,
+                                        entry.longitude,
+                                        entry.label
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.label,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val minsAgo = ((System.currentTimeMillis() - entry.epochMs) / 60_000L).coerceAtLeast(0L)
+                                        val ago = when {
+                                            minsAgo < 2 -> "just now"
+                                            minsAgo < 60 -> "${minsAgo}m ago"
+                                            minsAgo < 1440 -> "${minsAgo / 60}h ago"
+                                            else -> "${minsAgo / 1440}d ago"
+                                        }
+                                        Text(
+                                            text = if (entry.note.isNotBlank()) "$ago · ${entry.note}" else ago,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Rounded.Directions,
+                                        contentDescription = "Navigate to check-in",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (showHome) {

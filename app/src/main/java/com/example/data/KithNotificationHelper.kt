@@ -41,6 +41,8 @@ class KithNotificationHelper(private val context: Context) {
         const val EXTRA_OPEN_TAB = "kith_open_tab"
         const val EXTRA_OPEN_DM_UID = "kith_open_dm_uid"
         const val EXTRA_OPEN_THREAD_ID = "kith_open_thread_id"
+        const val EXTRA_OPEN_PLANS_SECTION = "kith_open_plans_section"
+        const val EXTRA_OPEN_CIRCLE_ID = "kith_open_circle_id"
     }
 
     init {
@@ -86,7 +88,9 @@ class KithNotificationHelper(private val context: Context) {
         body: String,
         openTab: String? = null,
         openDmUid: String? = null,
-        openThreadId: String? = null
+        openThreadId: String? = null,
+        openPlansSection: String? = null,
+        openCircleId: String? = null
     ) {
         val enabled = when (category) {
             NotificationCategory.MESSAGES -> settings.notifyMessages
@@ -99,10 +103,13 @@ class KithNotificationHelper(private val context: Context) {
         if (!enabled || !canPostNotifications()) return
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
+            action = "com.aistudio.kith.OPEN_NOTIF_$notifId"
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (openTab != null) putExtra(EXTRA_OPEN_TAB, openTab)
             if (openDmUid != null) putExtra(EXTRA_OPEN_DM_UID, openDmUid)
             if (openThreadId != null) putExtra(EXTRA_OPEN_THREAD_ID, openThreadId)
+            if (openPlansSection != null) putExtra(EXTRA_OPEN_PLANS_SECTION, openPlansSection)
+            if (openCircleId != null) putExtra(EXTRA_OPEN_CIRCLE_ID, openCircleId)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,

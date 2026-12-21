@@ -91,9 +91,12 @@ fun GroupSpaceDrawerSheet(
     onOpenFriendProfile: (CircleMember) -> Unit,
     onOpenPlansTab: () -> Unit,
     onOpenMapTab: () -> Unit,
+    openToSettings: Boolean = false,
     onDismiss: () -> Unit
 ) {
-    var tab by remember { mutableStateOf(SpaceDrawerTab.OVERVIEW) }
+    var tab by remember(thread.id, openToSettings) {
+        mutableStateOf(if (openToSettings) SpaceDrawerTab.EDIT else SpaceDrawerTab.OVERVIEW)
+    }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val linkedEvents = remember(space.events, thread.id) { space.events.filter { it.threadId == thread.id } }

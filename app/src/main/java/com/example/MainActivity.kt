@@ -144,6 +144,8 @@ private data class PendingDeepLink(
     val tab: String? = null,
     val dmUid: String? = null,
     val threadId: String? = null,
+    val circleId: String? = null,
+    val plansSection: String? = null,
     val nonce: Long = System.nanoTime()
 )
 
@@ -187,10 +189,31 @@ class MainActivity : ComponentActivity() {
     private fun captureDeepLink(intent: Intent?) {
         if (intent == null) return
         val tab = intent.getStringExtra(KithNotificationHelper.EXTRA_OPEN_TAB)
+            ?: intent.getStringExtra("tab")
         val dmUid = intent.getStringExtra(KithNotificationHelper.EXTRA_OPEN_DM_UID)
+            ?: intent.getStringExtra("dmUid")
         val threadId = intent.getStringExtra(KithNotificationHelper.EXTRA_OPEN_THREAD_ID)
-        if (!tab.isNullOrBlank() || !dmUid.isNullOrBlank() || !threadId.isNullOrBlank()) {
-            pendingDeepLinkState.value = PendingDeepLink(tab = tab, dmUid = dmUid, threadId = threadId)
+            ?: intent.getStringExtra("threadId")
+        val circleId = intent.getStringExtra(KithNotificationHelper.EXTRA_OPEN_CIRCLE_ID)
+            ?: intent.getStringExtra("circleId")
+        val rawSection = intent.getStringExtra(KithNotificationHelper.EXTRA_OPEN_PLANS_SECTION)
+            ?: intent.getStringExtra("plansSection")
+            ?: intent.getStringExtra("category")
+        val mappedSection = when (rawSection?.lowercase()) {
+            "polls" -> "POLLS"
+            "bucket", "list" -> "BUCKET"
+            "countdowns", "countdown" -> "COUNTDOWNS"
+            "calendar", "events", "events_countdowns" -> "CALENDAR"
+            else -> null
+        }
+        if (!tab.isNullOrBlank() || !dmUid.isNullOrBlank() || !threadId.isNullOrBlank() || !circleId.isNullOrBlank() || mappedSection != null) {
+            pendingDeepLinkState.value = PendingDeepLink(
+                tab = tab,
+                dmUid = dmUid,
+                threadId = threadId,
+                circleId = circleId,
+                plansSection = mappedSection
+            )
         }
     }
 }
@@ -380,8 +403,18 @@ private fun KithAuthenticatedRoot(
                 onJoinWithInvite = { code, name, handle, iconKey, genres, artists ->
                     viewModel.joinWithInvite(code, name, handle, iconKey, genres, artists)
                 },
-                onCreateCircle = { cName, cDesc, name, handle, iconKey, genres, artists, seedStarter ->
-                    viewModel.createCircle(cName, cDesc, name, handle, iconKey, genres, artists, seedStarter)
+                onCreateCircle = { cName, cDesc, name, handle, iconKey, genres, artists, seedStarter, circleType ->
+                    viewModel.createCircle(
+                        circleName = cName,
+                        circleDesc = cDesc,
+                        displayName = name,
+                        handle = handle,
+                        emoji = iconKey,
+                        genres = genres,
+                        artists = artists,
+                        seedStarterSpaces = seedStarter,
+                        circleType = circleType
+                    )
                 },
                 onBackOrSignOut = { signOut(credentialManager, scope) }
             )
@@ -394,6 +427,7 @@ private fun KithAuthenticatedRoot(
                     space = space,
                     initialShareBattery = settings.shareBattery,
                     initialShowCalendarBusy = settings.showCalendarBusy,
+                    hasExistingCircle = space.userAccount.circleIds.size > 1 || space.userAccount.onboardingDone,
                     onSaveProfileBasics = { bio, interests, genres, homeLabel, homeLat, homeLng, shareHome, shareBattery ->
                         val me = space.currentMember
                         viewModel.updateProfileAndMusic(
@@ -497,6 +531,7 @@ private fun KithMainShell(
     var showProfileSheet by remember { mutableStateOf(false) }
     var viewingFriend by remember { mutableStateOf<CircleMember?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var openSettingsToCircle by remember { mutableStateOf(false) }
     var showCircleSwitcher by remember { mutableStateOf(false) }
     var showAddCircleFlow by remember { mutableStateOf(false) }
 
@@ -505,9 +540,13 @@ private fun KithMainShell(
     }
     val inFullScreenChat = currentTab == KithTab.CHATS && activeChatThreadId != null
 
-    // Handle notification & widget deep links
+    // Handle notification & widget deep links (including switching circle first if needed)
     LaunchedEffect(deepLink, space.circle.id, space.members.size) {
         val link = deepLink ?: return@LaunchedEffect
+        if (!link.circleId.isNullOrBlank() && link.circleId != space.circle.id) {
+            viewModel.switchCircle(link.circleId)
+            return@LaunchedEffect
+        }
         when {
             !link.dmUid.isNullOrBlank() -> {
                 val friend = space.members.firstOrNull { it.userId == link.dmUid }
@@ -525,7 +564,15 @@ private fun KithMainShell(
             }
             link.tab == "chats" -> currentTab = KithTab.CHATS
             link.tab == "map" -> currentTab = KithTab.MAP
-            link.tab == "plans" -> currentTab = KithTab.PLANS
+            link.tab == "plans" || link.plansSection != null -> {
+                plansInitialSection = when (link.plansSection) {
+                    "POLLS" -> PlansSection.POLLS
+                    "BUCKET" -> PlansSection.BUCKET
+                    "COUNTDOWNS" -> PlansSection.COUNTDOWNS
+                    else -> PlansSection.CALENDAR
+                }
+                currentTab = KithTab.PLANS
+            }
             link.tab == "feed" -> currentTab = KithTab.FEED
         }
         onConsumeDeepLink()
@@ -555,7 +602,7 @@ private fun KithMainShell(
                     onSuccess = { showAddCircleFlow = false }
                 )
             },
-            onCreateCircle = { cName, cDesc, name, handle, iconKey, genres, artists, seedStarter ->
+            onCreateCircle = { cName, cDesc, name, handle, iconKey, genres, artists, seedStarter, circleType ->
                 viewModel.createCircle(
                     circleName = cName,
                     circleDesc = cDesc,
@@ -565,6 +612,7 @@ private fun KithMainShell(
                     genres = genres.ifEmpty { me?.musicGenres ?: space.userAccount.musicGenres },
                     artists = artists.ifEmpty { me?.topArtists ?: space.userAccount.topArtists },
                     seedStarterSpaces = seedStarter,
+                    circleType = circleType,
                     onSuccess = { showAddCircleFlow = false }
                 )
             },
@@ -809,8 +857,8 @@ private fun KithMainShell(
                                     onStartVoiceRecord = { voiceRecorder.startRecording() },
                                     onStopVoiceRecord = { onClip -> voiceRecorder.stopRecording().onSuccess(onClip) },
                                     onTogglePlayAudio = { clipId, b64 -> voicePlayer.togglePlayback(clipId, b64) },
-                                    onPublishPost = { group, type, caption, title, artist, url, art, loc ->
-                                        viewModel.publishPost(space, group, type, caption, title, artist, url, art, loc)
+                                    onPublishPost = { group, type, caption, title, artist, url, art, loc, editedB64 ->
+                                        viewModel.publishPost(space, group, type, caption, title, artist, url, art, loc, editedB64)
                                     },
                                     onEditPost = { postId, caption, loc ->
                                         viewModel.editPost(space.circle.id, postId, caption, loc)
@@ -836,6 +884,13 @@ private fun KithMainShell(
                                     onDeleteComment = { post, commentId ->
                                         viewModel.deleteComment(space.circle.id, post, commentId)
                                     },
+                                    onToggleCommentLike = { post, comment ->
+                                        viewModel.toggleCommentLike(space.circle.id, post, comment)
+                                    },
+                                    onEditComment = { post, commentId, newText ->
+                                        viewModel.editComment(space.circle.id, post, commentId, newText)
+                                    },
+                                    defaultPhotoFilter = settings.defaultPhotoFilter,
                                     onOpenPlansTab = {
                                         plansInitialSection = PlansSection.CALENDAR
                                         currentTab = KithTab.PLANS
@@ -918,6 +973,17 @@ private fun KithMainShell(
                                         activeChatThreadId = null
                                         currentTab = KithTab.MAP
                                     },
+                                    onSendFileMessage = { thread, uri, replyTo ->
+                                        viewModel.sendFileMessage(context, space, thread, uri, replyTo)
+                                    },
+                                    onMarkThreadRead = { thread, readAtMs ->
+                                        viewModel.markThreadRead(space.circle.id, thread, readAtMs)
+                                    },
+                                    onSetThreadTyping = { thread, typing ->
+                                        viewModel.setThreadTyping(space.circle.id, thread, typing)
+                                    },
+                                    showReadReceipts = settings.showReadReceipts,
+                                    showTypingIndicator = settings.showTypingIndicator,
                                     onSendMessage = { thread, text, type, title, sub, url, audioB64, audioMs, replyTo ->
                                         viewModel.sendChatMessage(
                                             space = space,
@@ -942,6 +1008,7 @@ private fun KithMainShell(
                                     weatherByKey = weatherByKey,
                                     defaultGhostLocation = settings.defaultGhostLocation,
                                     isBusy = isBusy,
+                                    defaultTravelMode = settings.defaultTravelMode,
                                     onCheckInGps = { note -> viewModel.checkInWithGps(context, space.circle.id, note) },
                                     onCheckInManual = { sharing, spot, note, lat, lng ->
                                         viewModel.checkInManualSpot(space.circle.id, sharing, spot, note, lat, lng)
@@ -1021,7 +1088,14 @@ private fun KithMainShell(
                                     onAddBucketPhoto = { item, caption, uri -> viewModel.addBucketPhoto(context, space, item, caption, uri) },
                                     onCreateCountdown = { title, cat, targetMs, note, group -> viewModel.createCountdown(space, title, cat, targetMs, note, group) },
                                     onEditCountdown = { cdId, title, cat, note -> viewModel.editCountdown(space.circle.id, cdId, title, cat, note) },
-                                    onDeleteCountdown = { cd -> viewModel.deleteCountdown(space.circle.id, cd.id) }
+                                    onDeleteCountdown = { cd -> viewModel.deleteCountdown(space.circle.id, cd.id) },
+                                    defaultTravelMode = settings.defaultTravelMode,
+                                    onUpdateEventExpenses = { ev, next, toast ->
+                                        viewModel.updateEventExpenses(space.circle.id, ev.id, next, toast)
+                                    },
+                                    onSettleDebt = { bal ->
+                                        viewModel.settleAllWithMember(space, bal.otherUid, bal.otherName)
+                                    }
                                 )
                             }
                         }
@@ -1081,7 +1155,8 @@ private fun KithMainShell(
             isBusy = isBusy,
             onPrepareAvatarPhoto = { uri, onReady -> viewModel.prepareAvatarPhoto(context, uri, onReady) },
             onResolveSpotify = { url -> viewModel.resolveSpotifyLink(url) },
-            onSaveProfile = { name, handle, bio, iconKey, photoB64, interests, genres, artists, sProfile, sTitle, sArtist, sUrl, sArt, homeLabel, homeLat, homeLng, shareHome, shareBattery ->
+            autoSaveProfile = settings.autoSaveProfile,
+            onSaveProfile = { name, handle, bio, iconKey, photoB64, interests, genres, artists, sProfile, sTitle, sArtist, sUrl, sArt, homeLabel, homeLat, homeLng, shareHome, shareBattery, tracks, quiet ->
                 viewModel.updateProfileAndMusic(
                     space = space,
                     displayName = name,
@@ -1101,7 +1176,9 @@ private fun KithMainShell(
                     homeLat = homeLat,
                     homeLng = homeLng,
                     shareHomeAddress = shareHome,
-                    shareBattery = shareBattery
+                    shareBattery = shareBattery,
+                    spinningTracks = tracks,
+                    quiet = quiet
                 )
             },
             onTogglePinPost = { postId -> viewModel.togglePinPost(space, postId) },
@@ -1120,6 +1197,7 @@ private fun KithMainShell(
             currentUserId = currentUserId,
             settings = settings,
             isBusy = isBusy,
+            initialExpandCircle = openSettingsToCircle,
             onSetThemeId = { viewModel.setThemeId(it) },
             onSetNavBarStyle = { viewModel.setNavBarStyle(it) },
             onSetShareBattery = { viewModel.setShareBattery(space.circle.id, it) },
@@ -1128,6 +1206,13 @@ private fun KithMainShell(
             onSetShowPersonalCalendar = { viewModel.setShowPersonalCalendar(it) },
             onSetShareNowSpinning = { viewModel.setShareNowSpinning(it) },
             onSetMediaDataSaver = { viewModel.setMediaDataSaver(it) },
+            onSetShowReadReceipts = { viewModel.setShowReadReceipts(it) },
+            onSetShowTypingIndicator = { viewModel.setShowTypingIndicator(it) },
+            onSetDefaultPhotoFilter = { viewModel.setDefaultPhotoFilter(it) },
+            onSetDefaultTravelMode = { viewModel.setDefaultTravelMode(it) },
+            onSetHapticsEnabled = { viewModel.setHapticsEnabled(it) },
+            onSetAutoSaveProfile = { viewModel.setAutoSaveProfile(it) },
+            onResyncPushNotifications = { viewModel.resyncPushNotifications() },
             onSetNotificationToggle = { cat, enabled -> viewModel.setNotificationToggle(cat, enabled) },
             onSaveHomeSettings = { label, lat, lng, shareHome ->
                 val me = space.currentMember
@@ -1173,7 +1258,10 @@ private fun KithMainShell(
             onOpenFriendProfile = { viewingFriend = it },
             onOpenCircleManager = { showCircleSwitcher = true },
             onSignOut = onSignOut,
-            onDismiss = { showSettingsSheet = false }
+            onDismiss = {
+                showSettingsSheet = false
+                openSettingsToCircle = false
+            }
         )
     }
 
@@ -1185,6 +1273,10 @@ private fun KithMainShell(
                 activeChatThreadId = null
                 selectedThreadFilterId = null
                 viewModel.switchCircle(circle.id)
+            },
+            onOpenCircleSettings = {
+                openSettingsToCircle = true
+                showSettingsSheet = true
             },
             onAddAnotherCircle = { showAddCircleFlow = true },
             onDismiss = { showCircleSwitcher = false }

@@ -155,7 +155,15 @@ fun SettingsSheet(
     onOpenFriendProfile: (CircleMember) -> Unit,
     onOpenCircleManager: () -> Unit,
     onSignOut: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialExpandCircle: Boolean = false,
+    onSetShowReadReceipts: (Boolean) -> Unit = {},
+    onSetShowTypingIndicator: (Boolean) -> Unit = {},
+    onSetDefaultPhotoFilter: (String) -> Unit = {},
+    onSetDefaultTravelMode: (String) -> Unit = {},
+    onSetHapticsEnabled: (Boolean) -> Unit = {},
+    onSetAutoSaveProfile: (Boolean) -> Unit = {},
+    onResyncPushNotifications: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val ext = LocalKithExtendedColors.current
@@ -165,11 +173,12 @@ fun SettingsSheet(
     val me = space.currentMember
 
     var expandAppearance by remember { mutableStateOf(false) }
-    var expandCircle by remember { mutableStateOf(false) }
+    var expandCircle by remember(initialExpandCircle) { mutableStateOf(initialExpandCircle) }
     var expandPrivacy by remember { mutableStateOf(false) }
     var expandCalendar by remember { mutableStateOf(false) }
     var expandMusic by remember { mutableStateOf(false) }
     var expandNotifications by remember { mutableStateOf(false) }
+    var expandProfileFeedback by remember { mutableStateOf(false) }
 
     var activeInviteCode by remember(space.circle.inviteCode) { mutableStateOf(space.circle.inviteCode) }
     var copiedNotice by remember { mutableStateOf(false) }
@@ -672,6 +681,20 @@ fun SettingsSheet(
                             checked = settings.defaultGhostLocation,
                             onCheckedChange = onSetDefaultGhostLocation
                         )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Read receipts",
+                            subtitle = "Share when you read messages (shown in Message info)",
+                            checked = settings.showReadReceipts,
+                            onCheckedChange = onSetShowReadReceipts
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Typing indicators",
+                            subtitle = "Show when you're typing in direct & group chats",
+                            checked = settings.showTypingIndicator,
+                            onCheckedChange = onSetShowTypingIndicator
+                        )
                     }
                 }
             }
@@ -719,21 +742,52 @@ fun SettingsSheet(
                 }
             }
 
-            // 5. Music & Media
+            // 5. Music, Photos & Travel
             item(key = "section_music") {
                 SettingsCollapsibleCard(
-                    title = "Music & Media",
-                    subtitle = "Now Spinning & upload preferences",
+                    title = "Photos, Travel & Music",
+                    subtitle = "Default filter, ETA mode & upload quality",
                     icon = Icons.Rounded.MusicNote,
                     expanded = expandMusic,
                     onToggle = { expandMusic = !expandMusic },
                     reducedMotion = reducedMotion,
                     testTag = "settings_section_music"
                 ) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Default photo filter",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf("ORIGINAL" to "Original", "WARM" to "Warm", "FILM" to "Film", "NOIR" to "Noir", "FADE" to "Fade", "VIVID" to "Vivid"), key = { it.first }) { (key, label) ->
+                                KithTonalPill(
+                                    text = label,
+                                    selected = settings.defaultPhotoFilter.equals(key, ignoreCase = true),
+                                    onClick = { onSetDefaultPhotoFilter(key) }
+                                )
+                            }
+                        }
+                        SettingsDivider()
+                        Text(
+                            text = "Default travel mode for ETAs",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("WALK" to "Walk", "BIKE" to "Bike", "DRIVE" to "Drive").forEach { (key, label) ->
+                                KithTonalPill(
+                                    text = label,
+                                    selected = settings.defaultTravelMode.equals(key, ignoreCase = true),
+                                    onClick = { onSetDefaultTravelMode(key) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        SettingsDivider()
                         SettingsSwitchRow(
                             title = "Share Now Spinning",
-                            subtitle = "Show the Spotify track you pick on your profile",
+                            subtitle = "Show your spinning songs on your profile",
                             checked = settings.shareNowSpinning,
                             onCheckedChange = onSetShareNowSpinning
                         )
@@ -743,6 +797,35 @@ fun SettingsSheet(
                             subtitle = "Keeps shared photos and clips extra light for faster loading",
                             checked = settings.mediaDataSaver,
                             onCheckedChange = onSetMediaDataSaver
+                        )
+                    }
+                }
+            }
+
+            // 5b. Profile & Feedback
+            item(key = "section_profile_feedback") {
+                SettingsCollapsibleCard(
+                    title = "Profile & Feedback",
+                    subtitle = "Auto-save & touch haptics",
+                    icon = Icons.Rounded.AutoAwesome,
+                    expanded = expandProfileFeedback,
+                    onToggle = { expandProfileFeedback = !expandProfileFeedback },
+                    reducedMotion = reducedMotion,
+                    testTag = "settings_section_profile_feedback"
+                ) {
+                    Column {
+                        SettingsSwitchRow(
+                            title = "Auto-save profile edits",
+                            subtitle = "Save changes quietly as you type",
+                            checked = settings.autoSaveProfile,
+                            onCheckedChange = onSetAutoSaveProfile
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Haptic feedback",
+                            subtitle = "Subtle taps for reactions, toggles & voice notes",
+                            checked = settings.hapticsEnabled,
+                            onCheckedChange = onSetHapticsEnabled
                         )
                     }
                 }
@@ -818,6 +901,16 @@ fun SettingsSheet(
                                 ensureNotificationPermissionIfNeeded(it)
                                 onSetNotificationToggle("bucket", it)
                             }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        KithSecondaryButton(
+                            text = "Refresh push notifications",
+                            icon = Icons.Rounded.Refresh,
+                            onClick = {
+                                ensureNotificationPermissionIfNeeded(true)
+                                onResyncPushNotifications()
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -1108,6 +1201,7 @@ fun CircleSwitcherSheet(
     activeCircleId: String,
     onSelectCircle: (Circle) -> Unit,
     onAddAnotherCircle: () -> Unit,
+    onOpenCircleSettings: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val ext = LocalKithExtendedColors.current
@@ -1180,9 +1274,25 @@ fun CircleSwitcherSheet(
                             }
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(text = circle.name, style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(text = circle.name, style = MaterialTheme.typography.titleMedium)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (circle.isFamily()) ext.amberBg else MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = if (circle.isFamily()) "Family" else "Friends",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (circle.isFamily()) ext.amberInk else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Text(
-                                text = "${circle.memberUids.size} friends · ${circle.description.ifBlank { "Private circle" }}",
+                                text = "${circle.memberUids.size} members · ${circle.description.ifBlank { "Private circle" }}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1196,17 +1306,30 @@ fun CircleSwitcherSheet(
                 }
             }
 
-            item(key = "switcher_add") {
-                Spacer(modifier = Modifier.height(4.dp))
-                KithPrimaryButton(
-                    text = "Join or start another circle",
-                    icon = Icons.Rounded.Add,
-                    onClick = {
-                        onDismiss()
-                        onAddAnotherCircle()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+            item(key = "switcher_actions") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    KithSecondaryButton(
+                        text = "Circle settings",
+                        icon = Icons.Rounded.Tune,
+                        onClick = {
+                            onDismiss()
+                            onOpenCircleSettings()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    KithPrimaryButton(
+                        text = "Join or start another circle",
+                        icon = Icons.Rounded.Add,
+                        onClick = {
+                            onDismiss()
+                            onAddAnotherCircle()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

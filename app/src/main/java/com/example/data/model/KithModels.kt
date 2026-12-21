@@ -61,13 +61,115 @@ enum class ChatMessageType {
     VOICE,
     POLL,
     PLACE,
-    MEMORY;
+    MEMORY,
+    FILE;
 
     companion object {
         fun fromRaw(raw: String?): ChatMessageType =
             entries.firstOrNull { it.name == raw } ?: TEXT
     }
 }
+
+data class SpinningTrackItem(
+    val title: String,
+    val artist: String,
+    val url: String = "",
+    val artUrl: String = ""
+) {
+    fun encode(): String = listOf(title, artist, url, artUrl)
+        .joinToString("\u001F") { it.replace("\u001F", " ").trim() }
+
+    companion object {
+        fun decode(raw: String): SpinningTrackItem? {
+            val parts = raw.split("\u001F")
+            if (parts.isEmpty() || parts[0].isBlank()) return null
+            return SpinningTrackItem(
+                title = parts.getOrNull(0).orEmpty().trim(),
+                artist = parts.getOrNull(1).orEmpty().trim(),
+                url = parts.getOrNull(2).orEmpty().trim(),
+                artUrl = parts.getOrNull(3).orEmpty().trim()
+            )
+        }
+    }
+}
+
+data class CheckInHistoryEntry(
+    val label: String,
+    val latitude: Double,
+    val longitude: Double,
+    val epochMs: Long,
+    val note: String = ""
+) {
+    fun encode(): String = listOf(label, latitude.toString(), longitude.toString(), epochMs.toString(), note)
+        .joinToString("\u001F") { it.replace("\u001F", " ").trim() }
+
+    companion object {
+        fun decode(raw: String): CheckInHistoryEntry? {
+            val parts = raw.split("\u001F")
+            val label = parts.getOrNull(0)?.trim().orEmpty()
+            val lat = parts.getOrNull(1)?.toDoubleOrNull() ?: return null
+            val lng = parts.getOrNull(2)?.toDoubleOrNull() ?: return null
+            val ts = parts.getOrNull(3)?.toLongOrNull() ?: 0L
+            if (label.isBlank()) return null
+            return CheckInHistoryEntry(
+                label = label,
+                latitude = lat,
+                longitude = lng,
+                epochMs = ts,
+                note = parts.getOrNull(4).orEmpty().trim()
+            )
+        }
+    }
+}
+
+data class PlanExpense(
+    val id: String,
+    val payerUid: String,
+    val payerName: String,
+    val title: String,
+    val amountCents: Long,
+    val splitUids: List<String>,
+    val settledUids: List<String> = emptyList()
+) {
+    val shareCents: Long
+        get() = if (splitUids.isEmpty()) amountCents else (amountCents / splitUids.size.toLong()).coerceAtLeast(1L)
+
+    fun encode(): String = listOf(
+        id,
+        payerUid,
+        payerName.replace("|", " ").trim(),
+        title.replace("|", " ").trim(),
+        amountCents.toString(),
+        splitUids.distinct().joinToString(","),
+        settledUids.distinct().joinToString(",")
+    ).joinToString("|")
+
+    companion object {
+        fun decode(raw: String): PlanExpense? {
+            val parts = raw.split("|")
+            if (parts.size < 6) return null
+            val amount = parts[4].toLongOrNull() ?: return null
+            val splits = parts[5].split(",").map { it.trim() }.filter { it.isNotBlank() }
+            val settled = parts.getOrNull(6).orEmpty().split(",").map { it.trim() }.filter { it.isNotBlank() }
+            return PlanExpense(
+                id = parts[0],
+                payerUid = parts[1],
+                payerName = parts[2].ifBlank { "Friend" },
+                title = parts[3].ifBlank { "Expense" },
+                amountCents = amount.coerceAtLeast(0L),
+                splitUids = splits,
+                settledUids = settled
+            )
+        }
+    }
+}
+
+data class DebtBalance(
+    val otherUid: String,
+    val otherName: String,
+    /** Positive means they owe you; negative means you owe them. */
+    val netCents: Long
+)
 
 enum class EventCategory(val label: String, val iconKey: String) {
     DINNER("Dinner", "dinner"),
@@ -165,11 +267,13 @@ data class Circle(
     val adminUids: List<String> = emptyList(),
     val memberUids: List<String> = emptyList(),
     val inviteCode: String = "",
+    val circleType: String = "FRIENDS",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun isAdmin(uid: String): Boolean = uid == ownerId || uid in adminUids
     fun isOwner(uid: String): Boolean = uid == ownerId
+    fun isFamily(): Boolean = circleType.equals("FAMILY", ignoreCase = true)
 }
 
 @Keep
@@ -208,12 +312,14 @@ data class CircleMember(
     val nowSpinningArtist: String? = null,
     val nowSpinningUrl: String? = null,
     val nowSpinningArtUrl: String? = null,
+    val spinningTracks: List<String> = emptyList(),
     val locationLabel: String? = null,
     val locationNote: String? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
     val locationSharing: Boolean = false,
     val locationUpdatedAt: Timestamp? = null,
+    val checkInHistory: List<String> = emptyList(),
     val freeStatusNote: String? = null,
     val freeUntilEpochMs: Long? = null,
     val batteryPercent: Int? = null,
@@ -228,6 +334,26 @@ data class CircleMember(
 ) {
     fun isFreeNow(nowMs: Long = System.currentTimeMillis()): Boolean =
         (freeUntilEpochMs ?: 0L) > nowMs
+
+    fun parsedSpinningTracks(): List<SpinningTrackItem> {
+        val list = spinningTracks.mapNotNull { SpinningTrackItem.decode(it) }
+        if (list.isNotEmpty()) return list
+        val legacyTitle = nowSpinningTitle?.trim().orEmpty()
+        return if (legacyTitle.isNotBlank()) {
+            listOf(
+                SpinningTrackItem(
+                    title = legacyTitle,
+                    artist = nowSpinningArtist.orEmpty(),
+                    url = nowSpinningUrl.orEmpty(),
+                    artUrl = nowSpinningArtUrl.orEmpty()
+                )
+            )
+        } else emptyList()
+    }
+
+    fun parsedCheckInHistory(): List<CheckInHistoryEntry> =
+        checkInHistory.mapNotNull { CheckInHistoryEntry.decode(it) }
+            .sortedByDescending { it.epochMs }
 }
 
 @Keep
@@ -323,6 +449,8 @@ data class PostComment(
     val commentType: String = PostCommentType.TEXT.name,
     val audioB64: String? = null,
     val audioDurationMs: Long? = null,
+    val likedByUids: List<String> = emptyList(),
+    val edited: Boolean = false,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -356,6 +484,8 @@ data class ChatThread(
     val emoji: String = "coffee",
     val coverPhotoB64: String? = null,
     val pinnedMessageIds: List<String> = emptyList(),
+    val readReceiptEntries: List<String> = emptyList(),
+    val typingEntries: List<String> = emptyList(),
     val memberUids: List<String> = emptyList(),
     val lastMessageText: String = "",
     val lastSenderName: String = "",
@@ -365,6 +495,26 @@ data class ChatThread(
 ) {
     fun typeEnum(): ChatThreadType = ChatThreadType.fromRaw(threadType)
     fun isGroup(): Boolean = typeEnum() != ChatThreadType.DM
+
+    fun readTimestampByUid(): Map<String, Long> =
+        readReceiptEntries.mapNotNull { entry ->
+            val sep = entry.indexOf('|')
+            if (sep > 0 && sep < entry.lastIndex) {
+                val uid = entry.substring(0, sep)
+                val ts = entry.substring(sep + 1).toLongOrNull() ?: return@mapNotNull null
+                uid to ts
+            } else null
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.maxOrNull() ?: 0L }
+
+    fun activeTypingUids(excludeUid: String, nowMs: Long = System.currentTimeMillis()): List<String> =
+        typingEntries.mapNotNull { entry ->
+            val sep = entry.indexOf('|')
+            if (sep > 0 && sep < entry.lastIndex) {
+                val uid = entry.substring(0, sep)
+                val ts = entry.substring(sep + 1).toLongOrNull() ?: return@mapNotNull null
+                if (uid != excludeUid && nowMs - ts in 0L..7_000L) uid else null
+            } else null
+        }.distinct()
 }
 
 @Keep
@@ -427,6 +577,7 @@ data class CircleEvent(
     val maybeUids: List<String> = emptyList(),
     val declinedUids: List<String> = emptyList(),
     val checklistItems: List<String> = emptyList(),
+    val expenseEntries: List<String> = emptyList(),
     val wrappedUp: Boolean = false,
     val memoryNote: String? = null,
     val memoryPhotoB64: String? = null,
@@ -436,6 +587,9 @@ data class CircleEvent(
 ) {
     fun categoryEnum(): EventCategory = EventCategory.fromRaw(category)
     fun statusEnum(): EventStatus = EventStatus.fromRaw(status)
+
+    fun parsedExpenses(): List<PlanExpense> =
+        expenseEntries.mapNotNull { PlanExpense.decode(it) }
 
     fun votesForDate(epochMs: Long): List<String> {
         val prefix = "${epochMs}|"

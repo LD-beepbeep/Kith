@@ -100,6 +100,7 @@ import com.example.data.CalendarBusyBlock
 import com.example.data.DeviceCalendarEvent
 import com.example.data.DeviceContextHelper
 import com.example.data.ResolvedLocation
+import com.example.data.TravelTimeHelper
 import com.example.data.WeatherForecast
 import com.example.data.model.BucketListItem
 import com.example.data.model.BucketPhoto
@@ -108,13 +109,16 @@ import com.example.data.model.CircleCountdown
 import com.example.data.model.CircleEvent
 import com.example.data.model.CircleMember
 import com.example.data.model.CountdownCategory
+import com.example.data.model.DebtBalance
 import com.example.data.model.EventCategory
 import com.example.data.model.EventStatus
 import com.example.data.model.GroupPoll
+import com.example.data.model.PlanExpense
 import com.example.data.model.RsvpStatus
 import com.example.ui.CircleSpaceData
 import com.example.ui.UiState
 import com.example.ui.components.Base64Photo
+import com.example.ui.components.DebtSummaryBanner
 import com.example.ui.components.FriendAvatarBubble
 import com.example.ui.components.KithEmptyState
 import com.example.ui.components.KithPillTabBar
@@ -126,7 +130,10 @@ import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
 import com.example.ui.components.LocationSearchField
 import com.example.ui.components.MemoryBridgeSheet
+import com.example.ui.components.SplitTheBillSection
 import com.example.ui.components.WeatherBadgePill
+import com.example.ui.components.computeDebtBalances
+import com.example.ui.components.formatCents
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.theme.KithIcons
 import com.example.ui.theme.LocalKithBottomNavPadding
@@ -205,11 +212,15 @@ fun PlansScreen(
     onAddBucketPhoto: (BucketListItem, String, Uri) -> Unit,
     onCreateCountdown: (title: String, category: CountdownCategory, targetDateEpochMs: Long, note: String, linkedThread: ChatThread?) -> Unit,
     onEditCountdown: (countdownId: String, title: String, category: CountdownCategory, note: String) -> Unit,
-    onDeleteCountdown: (CircleCountdown) -> Unit
+    onDeleteCountdown: (CircleCountdown) -> Unit,
+    defaultTravelMode: String = "WALK",
+    onUpdateEventExpenses: (CircleEvent, List<PlanExpense>, String?) -> Unit = { _, _, _ -> },
+    onSettleDebt: (DebtBalance) -> Unit = {}
 ) {
     val context = LocalContext.current
     val reducedMotion = LocalKithReducedMotion.current
     val isAdmin = space.circle.isAdmin(currentUserId)
+    val isFamily = space.circle.isFamily()
     var section by remember(initialSection) { mutableStateOf(initialSection) }
 
     var showMonthGrid by remember { mutableStateOf(false) }
@@ -273,7 +284,14 @@ fun PlansScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             KithPillTabBar(
-                options = PlansSection.entries.map { KithTabOption(it, it.label) },
+                options = PlansSection.entries.map { sec ->
+                    val label = when {
+                        isFamily && sec == PlansSection.CALENDAR -> "Family"
+                        isFamily && sec == PlansSection.BUCKET -> "Trips & list"
+                        else -> sec.label
+                    }
+                    KithTabOption(sec, label)
+                },
                 selected = section,
                 onSelect = { section = it },
                 scrollable = true,
@@ -341,7 +359,10 @@ fun PlansScreen(
                             onOpenChecklist = { checklistEvent = it },
                             onEditEvent = { editingEvent = it },
                             onDeleteEvent = { deletingEvent = it },
-                            onWrapUpMemory = { wrapUpEvent = it }
+                            onWrapUpMemory = { wrapUpEvent = it },
+                            defaultTravelMode = defaultTravelMode,
+                            onUpdateEventExpenses = onUpdateEventExpenses,
+                            onSettleDebt = onSettleDebt
                         )
                     }
 
@@ -608,9 +629,29 @@ private fun CalendarSectionContent(
     onOpenChecklist: (CircleEvent) -> Unit,
     onEditEvent: (CircleEvent) -> Unit,
     onDeleteEvent: (CircleEvent) -> Unit,
-    onWrapUpMemory: (CircleEvent) -> Unit
+    onWrapUpMemory: (CircleEvent) -> Unit,
+    defaultTravelMode: String,
+    onUpdateEventExpenses: (CircleEvent, List<PlanExpense>, String?) -> Unit,
+    onSettleDebt: (DebtBalance) -> Unit
 ) {
     val extColors = LocalKithExtendedColors.current
+    val membersById = remember(space.members) { space.members.associateBy { it.userId } }
+    val debtBalances = remember(space.events, currentUserId, membersById) {
+        computeDebtBalances(space.events, currentUserId, membersById)
+    }
+    val myCoords = remember(space.currentMember) {
+        val m = space.currentMember
+        val lat = m?.latitude ?: m?.homeLat
+        val lng = m?.longitude ?: m?.homeLng
+        if (lat != null && lng != null) lat to lng else null
+    }
+    val isFamily = space.circle.isFamily()
+    val confirmedCount = remember(space.events) {
+        space.events.count { it.statusEnum() == EventStatus.CONFIRMED && !it.wrappedUp }
+    }
+    val votingCount = remember(space.events) {
+        space.events.count { it.statusEnum() == EventStatus.PROPOSED && !it.wrappedUp }
+    }
     val busyDayKeys = remember(busyBlocks, personalCalendarEvents) {
         (busyBlocks.map { it.dayKey } + personalCalendarEvents.map { it.dayKey }).toSet()
     }
@@ -665,6 +706,92 @@ private fun CalendarSectionContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp + LocalKithBottomNavPadding.current),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item(key = "plans_overview_strip") {
+            val netBalanceCents = debtBalances.sumOf { it.netCents }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = extColors.sageBg.copy(alpha = 0.65f),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(
+                            text = "$confirmedCount",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = extColors.sageInk
+                        )
+                        Text(
+                            text = if (isFamily) "Family plans" else "Confirmed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extColors.sageInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = extColors.amberBg.copy(alpha = 0.65f),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(
+                            text = "$votingCount",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = extColors.amberInk
+                        )
+                        Text(
+                            text = "Date votes",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extColors.amberInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(
+                            text = if (netBalanceCents == 0L) "Even" else formatCents(netBalanceCents),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (netBalanceCents > 0L) extColors.sageInk
+                            else if (netBalanceCents < 0L) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (netBalanceCents > 0L) "Owed to you"
+                            else if (netBalanceCents < 0L) "You owe"
+                            else "Balances",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (debtBalances.isNotEmpty()) {
+            item(key = "debt_summary_banner") {
+                DebtSummaryBanner(
+                    balances = debtBalances,
+                    onMarkSettled = onSettleDebt
+                )
+            }
+        }
+
         item(key = "calendar_card") {
             KithSurfaceCard(
                 contentPadding = PaddingValues(16.dp),
@@ -1186,9 +1313,12 @@ private fun CalendarSectionContent(
                 Box(modifier = Modifier.animateItem()) {
                     EventCard(
                     event = event,
+                    members = space.members,
                     currentUserId = currentUserId,
                     canManage = event.creatorId == currentUserId || isAdmin,
                     forecast = weatherByKey["ev_${event.id}"],
+                    myCoords = myCoords,
+                    defaultTravelMode = defaultTravelMode,
                     onToggleDateVote = { epoch -> onToggleDateVote(event, epoch) },
                     onSuggestDate = { onSuggestDate(event) },
                     onConfirmDate = { winningEpoch -> onConfirmDate(event, winningEpoch) },
@@ -1200,7 +1330,8 @@ private fun CalendarSectionContent(
                     onOpenChecklist = { onOpenChecklist(event) },
                     onEdit = { onEditEvent(event) },
                     onDelete = { onDeleteEvent(event) },
-                    onWrapUpMemory = { onWrapUpMemory(event) }
+                    onWrapUpMemory = { onWrapUpMemory(event) },
+                    onUpdateExpenses = { next, msg -> onUpdateEventExpenses(event, next, msg) }
                     )
                 }
             }
@@ -1220,9 +1351,12 @@ private fun LegendDot(color: Color, label: String) {
 @Composable
 private fun EventCard(
     event: CircleEvent,
+    members: List<CircleMember>,
     currentUserId: String,
     canManage: Boolean,
     forecast: WeatherForecast?,
+    myCoords: Pair<Double, Double>?,
+    defaultTravelMode: String,
     onToggleDateVote: (Long) -> Unit,
     onSuggestDate: () -> Unit,
     onConfirmDate: (Long) -> Unit,
@@ -1234,7 +1368,8 @@ private fun EventCard(
     onOpenChecklist: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onWrapUpMemory: () -> Unit
+    onWrapUpMemory: () -> Unit,
+    onUpdateExpenses: (List<PlanExpense>, String?) -> Unit
 ) {
     val context = LocalContext.current
     val extColors = LocalKithExtendedColors.current
@@ -1510,11 +1645,23 @@ private fun EventCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val etaText = if (myCoords != null && event.latitude != null && event.longitude != null) {
+                                TravelTimeHelper.formatEta(
+                                    myCoords.first,
+                                    myCoords.second,
+                                    event.latitude,
+                                    event.longitude,
+                                    defaultTravelMode
+                                )
+                            } else null
                             Text(
-                                text = if (event.latitude != null && event.longitude != null) "Tap to navigate"
-                                else "Tap to search in Maps",
+                                text = when {
+                                    etaText != null -> "$etaText · Tap to navigate"
+                                    event.latitude != null && event.longitude != null -> "Tap to navigate"
+                                    else -> "Tap to search in Maps"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (etaText != null) extColors.sageInk else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -1551,6 +1698,15 @@ private fun EventCard(
                         onClick = { onRsvp(RsvpStatus.DECLINED) }
                     )
                 }
+            }
+
+            if (status == EventStatus.CONFIRMED && !event.wrappedUp) {
+                SplitTheBillSection(
+                    event = event,
+                    members = members,
+                    currentUserId = currentUserId,
+                    onUpdateExpenses = onUpdateExpenses
+                )
             }
 
             HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)

@@ -43,17 +43,22 @@ import com.example.data.model.GroupPoll
 import com.example.data.model.MomentItem
 import com.example.data.model.MomentMediaType
 import com.example.data.model.PlaceCategory
+import android.util.Base64
+import com.example.data.model.PlanExpense
 import com.example.data.model.PostComment
 import com.example.data.model.PostCommentType
 import com.example.data.model.PostMediaType
 import com.example.data.model.RsvpStatus
+import com.example.data.model.SpinningTrackItem
 import com.example.data.model.UserAccount
 import com.example.widget.KithWidgetCache
 import com.example.widget.KithWidgetSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -383,7 +388,8 @@ class KithViewModel(
                                     title = "${m.displayName} is free right now",
                                     body = m.freeStatusNote.orEmpty().ifBlank { "Tap to message them directly." },
                                     openTab = "chats",
-                                    openDmUid = m.userId
+                                    openDmUid = m.userId,
+                                    openCircleId = cid
                                 )
                             } else if (currUntil != prevUntil) {
                                 knownFreeUntilByUid[m.userId] = currUntil
@@ -395,7 +401,8 @@ class KithViewModel(
                                 cfg, NotificationCategory.MOMENTS, m.id.hashCode(),
                                 "${m.authorName} shared a Moment",
                                 m.caption.ifBlank { m.trackTitle ?: m.mediaTypeEnum().label },
-                                openTab = "feed"
+                                openTab = "feed",
+                                openCircleId = cid
                             )
                         }
                         space.moments.forEach { knownMomentIds += it.id }
@@ -405,7 +412,9 @@ class KithViewModel(
                                 cfg, NotificationCategory.POLLS, p.id.hashCode(),
                                 "New poll in ${space.circle.name}",
                                 p.question,
-                                openTab = "plans"
+                                openTab = "plans",
+                                openCircleId = cid,
+                                openPlansSection = "polls"
                             )
                         }
                         space.polls.forEach { knownPollIds += it.id }
@@ -415,7 +424,9 @@ class KithViewModel(
                                 cfg, NotificationCategory.BUCKET_LIST, b.id.hashCode(),
                                 "New shared list idea",
                                 b.title,
-                                openTab = "plans"
+                                openTab = "plans",
+                                openCircleId = cid,
+                                openPlansSection = "bucket"
                             )
                         }
                         space.bucketList.forEach { knownBucketIds += it.id }
@@ -432,7 +443,8 @@ class KithViewModel(
                                     t.title,
                                     "${t.lastSenderName}: ${t.lastMessageText}",
                                     openTab = "chats",
-                                    openThreadId = t.id
+                                    openThreadId = t.id,
+                                    openCircleId = cid
                                 )
                             } else if (stamp > prev) {
                                 knownThreadStamps[t.id] = stamp
@@ -508,6 +520,29 @@ class KithViewModel(
             }
             else -> ""
         }
+        val countdownTitle = nextCountdown?.title ?: nextEv?.title ?: "No countdown yet"
+        val countdownDays = when {
+            nextCountdown != null -> {
+                val d = nextCountdown.daysRemaining(now)
+                if (d == 0L) "Today" else "${d}d"
+            }
+            nextEv != null -> {
+                val t = nextEv.eventDateEpochMs.takeIf { it > 0L } ?: nextEv.leadingProposedDateEpochMs() ?: 0L
+                if (t > now) {
+                    val d = ((t - now) / 86_400_000L)
+                    if (d == 0L) "Today" else "${d}d"
+                } else "—"
+            }
+            else -> "—"
+        }
+        val countdownDateLabel = when {
+            nextCountdown != null -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(nextCountdown.targetDateEpochMs))
+            nextEv != null -> {
+                val t = nextEv.eventDateEpochMs.takeIf { it > 0L } ?: nextEv.leadingProposedDateEpochMs() ?: 0L
+                if (t > 0L) SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(t)) else "Date voting"
+            }
+            else -> "Tap to add one"
+        }
         val freeLabel = when (freeList.size) {
             0 -> "No one marked free yet"
             1 -> "${freeList.first().displayName} is free"
@@ -516,12 +551,17 @@ class KithViewModel(
         KithWidgetCache.saveAndRefresh(
             appContext,
             KithWidgetSnapshot(
+                circleId = space.circle.id,
                 circleName = space.circle.name,
                 planTitle = nextEv?.title ?: "No upcoming plan yet",
                 planMeta = planMeta,
                 weatherBadge = weather,
                 countdownBadge = countdownBadge,
+                countdownTitle = countdownTitle,
+                countdownDays = countdownDays,
+                countdownDateLabel = countdownDateLabel,
                 freeLabel = freeLabel,
+                freeCount = freeList.size,
                 firstFreeUid = freeList.firstOrNull()?.userId
             )
         )
@@ -721,6 +761,42 @@ class KithViewModel(
         com.example.data.KithMessagingService.syncCurrentToken(appContext, updated)
     }
 
+    fun setShowReadReceipts(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setShowReadReceipts(enabled)
+    }
+
+    fun setShowTypingIndicator(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setShowTypingIndicator(enabled)
+    }
+
+    fun setDefaultPhotoFilter(filterId: String) = viewModelScope.launch {
+        settingsPreferences.setDefaultPhotoFilter(filterId)
+    }
+
+    fun setDefaultTravelMode(mode: String) = viewModelScope.launch {
+        settingsPreferences.setDefaultTravelMode(mode)
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setHapticsEnabled(enabled)
+    }
+
+    fun setAutoSaveProfile(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setAutoSaveProfile(enabled)
+    }
+
+    fun resyncPushNotifications() = viewModelScope.launch {
+        _isBusy.value = true
+        runCatching {
+            com.example.data.KithMessagingService.syncCurrentToken(appContext, settings.value)
+        }.onSuccess {
+            _actionMessage.value = "Push notifications refreshed"
+        }.onFailure {
+            _actionMessage.value = "Could not refresh notification token"
+        }
+        _isBusy.value = false
+    }
+
     private fun optimizeOlderOwnedPosts(space: CircleSpaceData) {
         val archiveCutoffMs = System.currentTimeMillis() - 7L * 86_400_000L
         val candidates = space.posts
@@ -822,6 +898,7 @@ class KithViewModel(
         genres: List<String>,
         artists: List<String>,
         seedStarterSpaces: Boolean = true,
+        circleType: String = "FRIENDS",
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -836,7 +913,8 @@ class KithViewModel(
                 accentHex = "#D9622B",
                 musicGenres = genres,
                 topArtists = artists,
-                seedStarterGroups = seedStarterSpaces
+                seedStarterGroups = seedStarterSpaces,
+                circleType = circleType
             )
             res.onSuccess { newCircleId ->
                 // Trigger creator onboarding flow whenever a brand new circle is created
@@ -1052,18 +1130,26 @@ class KithViewModel(
         trackArtist: String?,
         spotifyUrl: String?,
         trackArtUrl: String?,
-        locationLabel: String?
+        locationLabel: String?,
+        overridePhotoBase64: String? = null
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
             _isBusy.value = true
+            val mediaToSend = _compressedMedia.value?.let { base ->
+                if (mediaType == PostMediaType.PHOTO && !overridePhotoBase64.isNullOrBlank()) {
+                    base.copy(previewBase64 = overridePhotoBase64)
+                } else {
+                    base
+                }
+            }
             val res = repository.createPost(
                 circleId = space.circle.id,
                 authorName = me.displayName,
                 authorEmoji = me.avatarEmoji,
                 mediaType = mediaType,
                 caption = caption,
-                compressedMedia = _compressedMedia.value,
+                compressedMedia = mediaToSend,
                 trackTitle = trackTitle,
                 trackArtist = trackArtist,
                 spotifyUrl = spotifyUrl,
@@ -1101,6 +1187,10 @@ class KithViewModel(
     }
 
     fun toggleReaction(circleId: String, post: FeedPost, reactionKey: String) {
+        if (reactionKey == "heart" && post.authorId == currentUserId) {
+            _actionMessage.value = "You can't like your own post"
+            return
+        }
         viewModelScope.launch {
             repository.togglePostReaction(circleId, post, reactionKey)
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update reaction." }
@@ -1127,6 +1217,25 @@ class KithViewModel(
                 audioB64 = audioB64,
                 audioDurationMs = audioDurationMs
             ).onFailure { _actionMessage.value = it.localizedMessage ?: "Could not post reply." }
+        }
+    }
+
+    fun toggleCommentLike(circleId: String, post: FeedPost, comment: PostComment) {
+        if (comment.authorId == currentUserId) {
+            _actionMessage.value = "You can't like your own reply"
+            return
+        }
+        viewModelScope.launch {
+            repository.toggleCommentLike(circleId, post.id, comment)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update reply heart." }
+        }
+    }
+
+    fun editComment(circleId: String, post: FeedPost, commentId: String, newText: String) {
+        viewModelScope.launch {
+            repository.editComment(circleId, post.id, commentId, newText)
+                .onSuccess { _actionMessage.value = "Reply updated" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not edit reply." }
         }
     }
 
@@ -1348,6 +1457,85 @@ class KithViewModel(
                     },
                     onFailure = { _actionMessage.value = "Could not load photo." }
                 )
+            _isBusy.value = false
+        }
+    }
+
+    fun markThreadRead(circleId: String, thread: ChatThread, readAtMs: Long = System.currentTimeMillis()) {
+        if (!settings.value.showReadReceipts) return
+        val existingTs = thread.readTimestampByUid()[currentUserId] ?: 0L
+        if (readAtMs - existingTs < 1_500L) return
+        viewModelScope.launch {
+            repository.markThreadRead(circleId, thread, readAtMs)
+        }
+    }
+
+    fun setThreadTyping(circleId: String, thread: ChatThread, isTyping: Boolean) {
+        if (!settings.value.showTypingIndicator) return
+        viewModelScope.launch {
+            repository.setThreadTyping(circleId, thread, isTyping)
+        }
+    }
+
+    fun sendFileMessage(
+        context: Context,
+        space: CircleSpaceData,
+        thread: ChatThread,
+        uri: Uri,
+        replyTo: ChatMessage?
+    ) {
+        val me = space.currentMember ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val cr = context.contentResolver
+                    val mime = cr.getType(uri) ?: "application/octet-stream"
+                    var displayName = "attachment"
+                    var declaredSize = -1L
+                    cr.query(
+                        uri,
+                        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE),
+                        null, null, null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                            if (!cursor.isNull(1)) declaredSize = cursor.getLong(1)
+                        }
+                    }
+                    if (declaredSize > 200_000L) {
+                        error("File is too large (max 200 KB).")
+                    }
+                    val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("Could not read selected file.")
+                    if (bytes.size > 200_000) {
+                        error("File is too large (max 200 KB).")
+                    }
+                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    val kbLabel = if (bytes.size >= 1024) "${(bytes.size / 1024)} KB" else "${bytes.size} B"
+                    Triple(displayName.take(90), "$kbLabel · $mime".take(140), b64)
+                }
+            }.fold(
+                onSuccess = { (fileName, subtitle, b64) ->
+                    repository.sendMessage(
+                        circleId = space.circle.id,
+                        thread = thread,
+                        senderName = me.displayName,
+                        senderEmoji = me.avatarEmoji,
+                        text = fileName,
+                        messageType = ChatMessageType.FILE,
+                        attachmentTitle = fileName,
+                        attachmentSubtitle = subtitle,
+                        mediaPreviewB64 = b64,
+                        replyTo = replyTo
+                    ).onFailure {
+                        _actionMessage.value = it.localizedMessage ?: "File failed to send."
+                    }
+                },
+                onFailure = { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Could not attach file."
+                }
+            )
             _isBusy.value = false
         }
     }
@@ -1596,10 +1784,35 @@ class KithViewModel(
                 circleMemberUids = space.circle.memberUids
             ).onSuccess {
                 _syncedProposalLocation.value = null
+                if (linkedThread != null) {
+                    val dateMs = proposedDateEpochs.minOrNull() ?: eventDateEpochMs
+                    val dateLabel = if (dateMs > 0L) {
+                        SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault()).format(Date(dateMs))
+                    } else "Date voting"
+                    val summaryText = if (status == EventStatus.PROPOSED) {
+                        "Proposed plan: $title — vote on a date in Plans"
+                    } else {
+                        "New plan: $title"
+                    }
+                    repository.sendMessage(
+                        circleId = space.circle.id,
+                        thread = linkedThread,
+                        senderName = me.displayName,
+                        senderEmoji = me.avatarEmoji,
+                        text = summaryText,
+                        messageType = ChatMessageType.EVENT,
+                        attachmentTitle = title,
+                        attachmentSubtitle = "$dateLabel · $locationName"
+                    ).onSuccess { msgId ->
+                        repository.togglePinMessage(space.circle.id, linkedThread, msgId)
+                    }
+                }
                 _actionMessage.value = if (status == EventStatus.PROPOSED) {
-                    "Proposed \"$title\" for voting"
+                    if (linkedThread != null) "Proposed & pinned in ${linkedThread.title}"
+                    else "Proposed \"$title\" for voting"
                 } else {
-                    "Added \"$title\" to calendar"
+                    if (linkedThread != null) "Added & pinned in ${linkedThread.title}"
+                    else "Added \"$title\" to calendar"
                 }
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "Could not create plan."
@@ -1770,6 +1983,41 @@ class KithViewModel(
 
     fun updateChecklist(circleId: String, event: CircleEvent, items: List<String>) {
         viewModelScope.launch { planningRepository.updateEventChecklist(circleId, event, items) }
+    }
+
+    fun updateEventExpenses(circleId: String, eventId: String, expenses: List<PlanExpense>, toast: String? = null) {
+        viewModelScope.launch {
+            planningRepository.updateEventExpenses(circleId, eventId, expenses)
+                .onSuccess { if (!toast.isNullOrBlank()) _actionMessage.value = toast }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update expenses." }
+        }
+    }
+
+    fun settleAllWithMember(space: CircleSpaceData, otherUid: String, otherName: String) {
+        viewModelScope.launch {
+            var touched = 0
+            for (ev in space.events) {
+                val list = ev.parsedExpenses()
+                if (list.isEmpty()) continue
+                var changed = false
+                val updated = list.map { exp ->
+                    val involvesPair = (exp.payerUid == currentUserId && otherUid in exp.splitUids && otherUid !in exp.settledUids) ||
+                        (exp.payerUid == otherUid && currentUserId in exp.splitUids && currentUserId !in exp.settledUids)
+                    if (involvesPair) {
+                        changed = true
+                        val debtorUid = if (exp.payerUid == currentUserId) otherUid else currentUserId
+                        exp.copy(settledUids = (exp.settledUids + debtorUid).distinct())
+                    } else exp
+                }
+                if (changed) {
+                    touched++
+                    planningRepository.updateEventExpenses(space.circle.id, ev.id, updated)
+                }
+            }
+            if (touched > 0) {
+                _actionMessage.value = "Settled up with $otherName"
+            }
+        }
     }
 
     fun createPoll(
@@ -2028,10 +2276,12 @@ class KithViewModel(
         homeLat: Double? = null,
         homeLng: Double? = null,
         shareHomeAddress: Boolean = false,
-        shareBattery: Boolean = settings.value.shareBattery
+        shareBattery: Boolean = settings.value.shareBattery,
+        spinningTracks: List<SpinningTrackItem>? = null,
+        quiet: Boolean = false
     ) {
         viewModelScope.launch {
-            _isBusy.value = true
+            if (!quiet) _isBusy.value = true
             // Auto-geocode home address so friend homes pin accurately on the map
             val resolvedHome = if ((homeLat == null || homeLng == null || (homeLat == 0.0 && homeLng == 0.0)) && !homeAddressLabel.isNullOrBlank()) {
                 LocationHelper.geocodeSingle(appContext, homeAddressLabel)
@@ -2058,15 +2308,18 @@ class KithViewModel(
                 homeLat = finalHomeLat,
                 homeLng = finalHomeLng,
                 shareHomeAddress = shareHomeAddress,
-                shareBattery = shareBattery
+                shareBattery = shareBattery,
+                spinningTracks = spinningTracks
             ).onSuccess {
                 settingsPreferences.setShareBattery(shareBattery)
-                refreshBatteryIfOptedIn(space.circle.id, shareBattery)
-                _actionMessage.value = "Profile saved"
+                if (!quiet) {
+                    refreshBatteryIfOptedIn(space.circle.id, shareBattery)
+                    _actionMessage.value = "Profile saved"
+                }
             }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "Failed to save profile."
+                if (!quiet) _actionMessage.value = it.localizedMessage ?: "Failed to save profile."
             }
-            _isBusy.value = false
+            if (!quiet) _isBusy.value = false
         }
     }
 

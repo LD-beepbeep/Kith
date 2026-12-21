@@ -31,7 +31,13 @@ data class KithUserSettings(
     val customInterests: List<String> = emptyList(),
     val customGenres: List<String> = emptyList(),
     val themeId: String = "warm_sand",
-    val navBarStyle: String = "auto"
+    val navBarStyle: String = "auto",
+    val showReadReceipts: Boolean = true,
+    val showTypingIndicator: Boolean = true,
+    val defaultPhotoFilter: String = "original",
+    val defaultTravelMode: String = "drive",
+    val hapticsEnabled: Boolean = true,
+    val autoSaveProfile: Boolean = true
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -54,6 +60,12 @@ class SettingsPreferences(private val context: Context) {
         val CUSTOM_GENRES = stringPreferencesKey("custom_genres_csv")
         val THEME_ID = stringPreferencesKey("theme_id")
         val NAV_BAR_STYLE = stringPreferencesKey("nav_bar_style")
+        val SHOW_READ_RECEIPTS = booleanPreferencesKey("show_read_receipts")
+        val SHOW_TYPING_INDICATOR = booleanPreferencesKey("show_typing_indicator")
+        val DEFAULT_PHOTO_FILTER = stringPreferencesKey("default_photo_filter")
+        val DEFAULT_TRAVEL_MODE = stringPreferencesKey("default_travel_mode")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val AUTO_SAVE_PROFILE = booleanPreferencesKey("auto_save_profile")
     }
 
     val settingsFlow: Flow<KithUserSettings> = context.kithSettingsDataStore.data.map { prefs ->
@@ -75,7 +87,13 @@ class SettingsPreferences(private val context: Context) {
             customInterests = decodeList(prefs[Keys.CUSTOM_INTERESTS]),
             customGenres = decodeList(prefs[Keys.CUSTOM_GENRES]),
             themeId = prefs[Keys.THEME_ID] ?: "warm_sand",
-            navBarStyle = prefs[Keys.NAV_BAR_STYLE] ?: "auto"
+            navBarStyle = prefs[Keys.NAV_BAR_STYLE] ?: "auto",
+            showReadReceipts = prefs[Keys.SHOW_READ_RECEIPTS] ?: true,
+            showTypingIndicator = prefs[Keys.SHOW_TYPING_INDICATOR] ?: true,
+            defaultPhotoFilter = prefs[Keys.DEFAULT_PHOTO_FILTER] ?: "original",
+            defaultTravelMode = prefs[Keys.DEFAULT_TRAVEL_MODE] ?: "drive",
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            autoSaveProfile = prefs[Keys.AUTO_SAVE_PROFILE] ?: true
         )
     }
 
@@ -109,6 +127,30 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun setShareNowSpinning(enabled: Boolean) {
         context.kithSettingsDataStore.edit { it[Keys.SHARE_NOW_SPINNING] = enabled }
+    }
+
+    suspend fun setShowReadReceipts(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.SHOW_READ_RECEIPTS] = enabled }
+    }
+
+    suspend fun setShowTypingIndicator(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.SHOW_TYPING_INDICATOR] = enabled }
+    }
+
+    suspend fun setDefaultPhotoFilter(filterId: String) {
+        context.kithSettingsDataStore.edit { it[Keys.DEFAULT_PHOTO_FILTER] = filterId }
+    }
+
+    suspend fun setDefaultTravelMode(mode: String) {
+        context.kithSettingsDataStore.edit { it[Keys.DEFAULT_TRAVEL_MODE] = mode }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoSaveProfile(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.AUTO_SAVE_PROFILE] = enabled }
     }
 
     suspend fun setMediaDataSaver(enabled: Boolean) {

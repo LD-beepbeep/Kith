@@ -65,9 +65,13 @@ async function sendCirclePush({ targetUids, actorUid, category, title, body, dat
     data: payloadData,
     android: {
       priority: category === "messages" || category === "free" ? "high" : "normal",
+      ttl: 3600 * 1000 * 24,
       notification: {
         channelId,
         icon: "ic_kith_notif",
+        sound: "default",
+        tag: payloadData.threadId || payloadData.eventId || category,
+        clickAction: "OPEN_KITH_ACTIVITY",
       },
     },
   });
@@ -92,14 +96,21 @@ exports.onMessageCreated = onDocumentCreated(
   async (event) => {
     const msg = event.data?.data();
     if (!msg) return;
+    const body =
+      msg.messageType === "PHOTO" ? "Sent a photo" :
+      msg.messageType === "VOICE" ? "Sent a voice note" :
+      msg.messageType === "MUSIC" ? `Shared a song: ${msg.attachmentTitle || msg.text || ""}` :
+      msg.messageType === "FILE" ? `Sent a file: ${msg.attachmentTitle || "Attachment"}` :
+      msg.text || "New message";
     await sendCirclePush({
       targetUids: msg.memberUids,
       actorUid: msg.senderId,
       category: "messages",
       title: msg.senderName || "New message",
-      body: msg.messageType === "PHOTO" ? "Sent a photo" : msg.messageType === "VOICE" ? "Sent a voice note" : msg.text || "New message",
+      body,
       data: {
         tab: "chats",
+        circleId: event.params.circleId,
         threadId: event.params.threadId,
         eventId: event.params.messageId,
       },

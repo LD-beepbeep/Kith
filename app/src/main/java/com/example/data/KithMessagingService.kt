@@ -56,6 +56,13 @@ class KithMessagingService : FirebaseMessagingService() {
         val tab = data["tab"]
         val dmUid = data["dmUid"]
         val threadId = data["threadId"]
+        val circleId = data["circleId"]
+        val plansSection = when (data["category"]?.lowercase()) {
+            "polls" -> "polls"
+            "bucket", "list" -> "bucket"
+            "events", "countdowns" -> "calendar"
+            else -> data["plansSection"]
+        }
         val notifId = (data["eventId"] ?: "$title|$body").hashCode()
 
         serviceScope.launch {
@@ -70,7 +77,9 @@ class KithMessagingService : FirebaseMessagingService() {
                 body = body,
                 openTab = tab,
                 openDmUid = dmUid,
-                openThreadId = threadId
+                openThreadId = threadId,
+                openPlansSection = plansSection,
+                openCircleId = circleId
             )
         }
     }

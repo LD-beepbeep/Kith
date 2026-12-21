@@ -67,6 +67,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
@@ -180,7 +181,7 @@ private enum class ThreadFilter(val label: String) {
     GROUPS("Groups")
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatsScreen(
     space: CircleSpaceData,
@@ -208,6 +209,11 @@ fun ChatsScreen(
     onSeekAudio: (String, String, Float) -> Unit = { _, _, _ -> },
     onCycleAudioSpeed: () -> Unit = {},
     onSendPhotoMessage: (ChatThread, Uri, String, ChatMessage?) -> Unit,
+    onSendFileMessage: (ChatThread, Uri, ChatMessage?) -> Unit = { _, _, _ -> },
+    onMarkThreadRead: (ChatThread, Long) -> Unit = { _, _ -> },
+    onSetThreadTyping: (ChatThread, Boolean) -> Unit = { _, _ -> },
+    showReadReceipts: Boolean = true,
+    showTypingIndicator: Boolean = true,
     onToggleMessageReaction: (ChatThread, ChatMessage, String) -> Unit,
     onTogglePinMessage: (ChatThread, String) -> Unit,
     onEditMessage: (ChatThread, String, String) -> Unit,
@@ -255,6 +261,11 @@ fun ChatsScreen(
             onSeekAudio = onSeekAudio,
             onCycleAudioSpeed = onCycleAudioSpeed,
             onSendPhotoMessage = { uri, cap, reply -> onSendPhotoMessage(activeThread, uri, cap, reply) },
+            onSendFileMessage = { uri, reply -> onSendFileMessage(activeThread, uri, reply) },
+            onMarkThreadRead = { ts -> onMarkThreadRead(activeThread, ts) },
+            onSetThreadTyping = { isTyping -> onSetThreadTyping(activeThread, isTyping) },
+            showReadReceipts = showReadReceipts,
+            showTypingIndicator = showTypingIndicator,
             onToggleMessageReaction = { msg, key -> onToggleMessageReaction(activeThread, msg, key) },
             onTogglePinMessage = { msgId -> onTogglePinMessage(activeThread, msgId) },
             onEditMessage = { msgId, newText -> onEditMessage(activeThread, msgId, newText) },
@@ -273,6 +284,9 @@ fun ChatsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showNewDmSheet by remember { mutableStateOf(false) }
     var showNewGroupSheet by remember { mutableStateOf(false) }
+    var longPressedGroup by remember { mutableStateOf<ChatThread?>(null) }
+    var managingGroup by remember { mutableStateOf<Pair<ChatThread, Boolean>?>(null) }
+    val haptics = LocalHapticFeedback.current
 
     val otherMembers = remember(space.members, currentUserId) {
         space.members.filter { it.userId != currentUserId }
@@ -386,15 +400,26 @@ fun ChatsScreen(
                         space.bucketList.count { it.threadId == thread.id }
                 }
 
-                KithSurfaceCard(
-                    onClick = { onSelectThread(thread) },
+                Surface(
                     shape = MaterialTheme.shapes.large,
-                    contentPadding = PaddingValues(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
                         .animateItem()
+                        .clip(MaterialTheme.shapes.large)
+                        .combinedClickable(
+                            onClick = { onSelectThread(thread) },
+                            onLongClick = {
+                                if (thread.isGroup()) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    longPressedGroup = thread
+                                }
+                            }
+                        )
                 ) {
                     Row(
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -552,11 +577,41 @@ fun ChatsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text("New group space", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "Keep plans, saved spots, polls, and photos together inside one chat.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                KithSurfaceCard(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentPadding = PaddingValues(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        FriendAvatarBubble(
+                            iconKey = iconKey,
+                            photoB64 = coverB64,
+                            size = 52.dp,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentTint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = title.ifBlank { "Group name preview" },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (title.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${selectedUids.size + 1} members · Plans, spots & polls stay linked",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 KithTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -589,7 +644,21 @@ fun ChatsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (otherMembers.isNotEmpty()) {
-                    Text("Friends", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Members (${selectedUids.size + 1})", style = MaterialTheme.typography.labelLarge)
+                        TextButton(
+                            onClick = {
+                                selectedUids = if (selectedUids.size == otherMembers.size) emptySet()
+                                else otherMembers.map { it.userId }.toSet()
+                            }
+                        ) {
+                            Text(if (selectedUids.size == otherMembers.size) "Clear all" else "Select all")
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -625,6 +694,40 @@ fun ChatsScreen(
             }
         }
     }
+
+    longPressedGroup?.let { group ->
+        val canDelete = group.creatorId == currentUserId || space.circle.isAdmin(currentUserId)
+        GroupQuickActionsSheet(
+            thread = group,
+            canDelete = canDelete,
+            onOpenGroupSettings = { managingGroup = group to true },
+            onOpenLinkedSpace = { managingGroup = group to false },
+            onDeleteGroup = { onDeleteGroup(group.id) },
+            onDismiss = { longPressedGroup = null }
+        )
+    }
+
+    managingGroup?.let { (group, openToSettings) ->
+        GroupSpaceDrawerSheet(
+            space = space,
+            thread = group,
+            messages = emptyList(),
+            weatherByKey = weatherByKey,
+            currentUserId = currentUserId,
+            isAdmin = space.circle.isAdmin(currentUserId),
+            isBusy = isBusy,
+            openToSettings = openToSettings,
+            onPrepareCoverPhoto = onPrepareCoverPhoto,
+            onUpdateGroup = { title, desc, icon, cover, uids ->
+                onUpdateGroup(group.id, title, desc, icon, cover, uids)
+            },
+            onDeleteGroup = { onDeleteGroup(group.id) },
+            onOpenFriendProfile = onOpenFriendProfile,
+            onOpenPlansTab = onOpenPlansTab,
+            onOpenMapTab = onOpenMapTab,
+            onDismiss = { managingGroup = null }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -652,6 +755,11 @@ private fun ChatRoomView(
     onSeekAudio: (String, String, Float) -> Unit,
     onCycleAudioSpeed: () -> Unit,
     onSendPhotoMessage: (Uri, String, ChatMessage?) -> Unit,
+    onSendFileMessage: (Uri, ChatMessage?) -> Unit,
+    onMarkThreadRead: (Long) -> Unit,
+    onSetThreadTyping: (Boolean) -> Unit,
+    showReadReceipts: Boolean,
+    showTypingIndicator: Boolean,
     onToggleMessageReaction: (ChatMessage, String) -> Unit,
     onTogglePinMessage: (String) -> Unit,
     onEditMessage: (String, String) -> Unit,
@@ -685,12 +793,15 @@ private fun ChatRoomView(
     var messageText by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var selectedMenuMsg by remember { mutableStateOf<ChatMessage?>(null) }
+    var infoMsg by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMsg by remember { mutableStateOf<ChatMessage?>(null) }
     var showSearch by remember { mutableStateOf(false) }
     var inChatQuery by remember { mutableStateOf("") }
     var showSpaceDrawer by remember { mutableStateOf(false) }
     var showSharePicker by remember { mutableStateOf(false) }
     var showMusicPicker by remember { mutableStateOf(false) }
+    var typingClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var lastTypingSentMs by remember { mutableLongStateOf(0L) }
 
     // Floating reaction bursts & double-tap quick emoji picker state
     var quickReactMsg by remember { mutableStateOf<ChatMessage?>(null) }
@@ -758,6 +869,15 @@ private fun ChatRoomView(
         }
     }
 
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onSendFileMessage(uri, replyTarget)
+            replyTarget = null
+        }
+    }
+
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> if (granted) onStartVoiceRecord() }
@@ -773,6 +893,48 @@ private fun ChatRoomView(
     }
     val pinnedMessage = remember(allMessages, thread.pinnedMessageIds) {
         thread.pinnedMessageIds.lastOrNull()?.let { pid -> allMessages.firstOrNull { it.id == pid } }
+    }
+
+    // Mark thread as read when opened or when new messages arrive
+    LaunchedEffect(thread.id, allMessages.size, showReadReceipts) {
+        if (showReadReceipts && allMessages.isNotEmpty()) {
+            val latestTs = allMessages.lastOrNull()?.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+            onMarkThreadRead(latestTs.coerceAtLeast(System.currentTimeMillis()))
+        }
+    }
+
+    // Periodically refresh clock so stale typing indicators disappear automatically
+    LaunchedEffect(thread.typingEntries) {
+        if (thread.typingEntries.isNotEmpty()) {
+            typingClockMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(2_200L)
+            typingClockMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(5_200L)
+            typingClockMs = System.currentTimeMillis()
+        }
+    }
+
+    // Throttled live typing signal
+    LaunchedEffect(messageText, showTypingIndicator) {
+        if (!showTypingIndicator) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if (messageText.isNotBlank()) {
+            if (now - lastTypingSentMs > 2_500L) {
+                lastTypingSentMs = now
+                onSetThreadTyping(true)
+            }
+            kotlinx.coroutines.delay(3_600L)
+            onSetThreadTyping(false)
+            lastTypingSentMs = 0L
+        } else if (lastTypingSentMs > 0L) {
+            lastTypingSentMs = 0L
+            onSetThreadTyping(false)
+        }
+    }
+
+    val typingMemberNames = remember(thread.typingEntries, typingClockMs, membersById, currentUserId) {
+        thread.activeTypingUids(excludeUid = currentUserId, nowMs = typingClockMs)
+            .mapNotNull { uid -> membersById[uid]?.displayName?.substringBefore(" ") }
     }
 
     LaunchedEffect(visibleMessages.size) {
@@ -1151,6 +1313,21 @@ private fun ChatRoomView(
             )
         }
 
+        // Animated live typing indicator pill (shows who is typing in group chats)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = typingMemberNames.isNotEmpty(),
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(150))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            ) {
+                TypingIndicatorPill(typingNames = typingMemberNames)
+            }
+        }
+
         // Reply banner
         AnimatedVisibility(visible = replyTarget != null) {
             replyTarget?.let { rt ->
@@ -1427,9 +1604,21 @@ private fun ChatRoomView(
             onReply = { replyTarget = msg },
             pinLabel = if (isPinned) "Unpin message" else "Pin message",
             onPin = { onTogglePinMessage(msg.id) },
+            infoLabel = "Message info",
+            onInfo = { infoMsg = msg },
             onEdit = if (isMine && msg.typeEnum() == ChatMessageType.TEXT) { { editingMsg = msg } } else null,
             onDelete = if (isMine || isAdmin) { { onDeleteMessage(msg.id) } } else null,
             onDismiss = { selectedMenuMsg = null }
+        )
+    }
+
+    infoMsg?.let { msg ->
+        MessageInfoDialog(
+            message = msg,
+            thread = thread,
+            members = space.members,
+            currentUserId = currentUserId,
+            onDismiss = { infoMsg = null }
         )
     }
 
@@ -1509,6 +1698,25 @@ private fun ChatRoomView(
                         Column {
                             Text("Send music", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
                             Text("Search songs with 30s preview", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.82f))
+                        }
+                    }
+                }
+                KithSurfaceCard(
+                    onClick = {
+                        showSharePicker = false
+                        filePicker.launch(arrayOf("*/*"))
+                    },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    contentPadding = PaddingValues(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("share_file_chat_option")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Column {
+                            Text("Send small file", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Text("PDF, doc, or note up to 200 KB", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f))
                         }
                     }
                 }
@@ -2121,7 +2329,17 @@ private fun MessageBubbleRow(
                         }
                     }
 
-                    if (message.typeEnum() == ChatMessageType.MUSIC && !message.attachmentTitle.isNullOrBlank()) {
+                    if (message.typeEnum() == ChatMessageType.FILE) {
+                        val fileContext = LocalContext.current
+                        FileAttachmentCard(
+                            fileName = message.attachmentTitle ?: message.text,
+                            subtitle = message.attachmentSubtitle,
+                            base64Payload = message.mediaPreviewB64,
+                            isMine = isMine,
+                            textColor = textColor,
+                            context = fileContext
+                        )
+                    } else if (message.typeEnum() == ChatMessageType.MUSIC && !message.attachmentTitle.isNullOrBlank()) {
                         SpotifyTrackCard(
                             title = message.attachmentTitle,
                             artist = message.attachmentSubtitle.orEmpty(),
@@ -2151,7 +2369,7 @@ private fun MessageBubbleRow(
                         }
                     }
 
-                    if (!message.mediaPreviewB64.isNullOrBlank()) {
+                    if (!message.mediaPreviewB64.isNullOrBlank() && message.typeEnum() != ChatMessageType.FILE) {
                         Base64Photo(
                             base64 = message.mediaPreviewB64,
                             contentDescription = "Shared photo",

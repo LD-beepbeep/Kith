@@ -86,6 +86,7 @@ fun OnboardingScreen(
         shareBattery: Boolean
     ) -> Unit,
     onToggleCalendarBusy: (Boolean) -> Unit,
+    hasExistingCircle: Boolean = false,
     onFinish: () -> Unit
 ) {
     val me = space.currentMember
@@ -207,10 +208,24 @@ fun OnboardingScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Everything stays inside this circle. No public followers, no ads, no clutter.",
+                                    text = if (space.circle.isFamily()) {
+                                        "Tailored for your family calendar, trips, shared list, and quick check-ins."
+                                    } else {
+                                        "Everything stays inside this circle. No public followers, no ads, no clutter."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                            if (hasExistingCircle) {
+                                KithSecondaryButton(
+                                    text = "Keep existing info",
+                                    icon = Icons.Rounded.Check,
+                                    onClick = onFinish,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("onboarding_keep_existing_button")
                                 )
                             }
                         }
@@ -408,7 +423,11 @@ fun OnboardingScreen(
                     )
                 }
                 KithPrimaryButton(
-                    text = if (step == totalSteps - 1) "Enter ${space.circle.name}" else "Continue",
+                    text = when {
+                        step == totalSteps - 1 -> "Enter ${space.circle.name}"
+                        step == 0 && hasExistingCircle -> "Continue onboarding"
+                        else -> "Continue"
+                    },
                     onClick = {
                         if (step < totalSteps - 1) {
                             step += 1

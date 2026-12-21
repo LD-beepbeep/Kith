@@ -68,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.DeviceContextHelper
 import com.example.data.SpotifyTrackMetadata
 import com.example.data.model.CircleMember
+import com.example.data.model.SpinningTrackItem
 import com.example.ui.CircleSpaceData
+import kotlinx.coroutines.delay
 import com.example.ui.components.Base64Photo
 import com.example.ui.components.BatteryBadgePill
 import com.example.ui.components.FreeStatusPill
@@ -121,6 +123,9 @@ fun FriendProfileSheet(
     }
     val memberPhotos = remember(space.collectionPhotos, member.userId) {
         space.collectionPhotos.filter { it.ownerId == member.userId }
+    }
+    val friendTracks = remember(member.spinningTracks, member.nowSpinningTitle) {
+        member.parsedSpinningTracks()
     }
 
     ModalBottomSheet(
@@ -262,16 +267,21 @@ fun FriendProfileSheet(
                 }
             }
 
-            if (!member.nowSpinningTitle.isNullOrBlank()) {
+            if (friendTracks.isNotEmpty()) {
                 item(key = "friend_spinning") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        KithSectionHeader(title = "Now Spinning")
-                        SpotifyTrackCard(
-                            title = member.nowSpinningTitle,
-                            artist = member.nowSpinningArtist.orEmpty(),
-                            spotifyUrl = member.nowSpinningUrl,
-                            artUrl = member.nowSpinningArtUrl
+                        KithSectionHeader(
+                            title = if (friendTracks.size == 1) "Now Spinning" else "Spinning Songs",
+                            countBadge = if (friendTracks.size > 1) friendTracks.size.toString() else null
                         )
+                        friendTracks.forEach { track ->
+                            SpotifyTrackCard(
+                                title = track.title,
+                                artist = track.artist,
+                                spotifyUrl = track.url,
+                                artUrl = track.artUrl
+                            )
+                        }
                     }
                 }
             }
@@ -398,12 +408,15 @@ fun ProfileSheet(
         homeLat: Double?,
         homeLng: Double?,
         shareHomeAddress: Boolean,
-        shareBattery: Boolean
+        shareBattery: Boolean,
+        spinningTracks: List<SpinningTrackItem>,
+        quiet: Boolean
     ) -> Unit,
     onTogglePinPost: (String) -> Unit,
     onAddCollectionPhoto: (albumTitle: String, caption: String, uri: Uri) -> Unit,
     onDeleteCollectionPhoto: (photoId: String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    autoSaveProfile: Boolean = true
 ) {
     val me = space.currentMember
     val ext = LocalKithExtendedColors.current
@@ -435,6 +448,13 @@ fun ProfileSheet(
     var nowSpinningTitle by remember(me) { mutableStateOf(me?.nowSpinningTitle.orEmpty()) }
     var nowSpinningArtist by remember(me) { mutableStateOf(me?.nowSpinningArtist.orEmpty()) }
     var nowSpinningArtUrl by remember(me) { mutableStateOf(me?.nowSpinningArtUrl.orEmpty()) }
+    val spinningTracks = remember(me) {
+        mutableStateListOf<SpinningTrackItem>().apply {
+            addAll(me?.parsedSpinningTracks().orEmpty())
+        }
+    }
+    var autoSavedLabel by remember { mutableStateOf<String?>(null) }
+    var initialRenderSkipped by remember { mutableStateOf(false) }
 
     var homeAddressLabel by remember(me) {
         mutableStateOf(me?.homeAddressLabel ?: space.userAccount.homeAddressLabel.orEmpty())
@@ -473,7 +493,68 @@ fun ProfileSheet(
             nowSpinningTitle = resolvedSpotify.title
             nowSpinningArtist = resolvedSpotify.artist
             nowSpinningArtUrl = resolvedSpotify.thumbnailUrl.orEmpty()
+            val item = SpinningTrackItem(
+                title = resolvedSpotify.title,
+                artist = resolvedSpotify.artist,
+                url = spotifyLinkInput,
+                artUrl = resolvedSpotify.thumbnailUrl.orEmpty()
+            )
+            if (spinningTracks.none { it.title.equals(item.title, true) && it.artist.equals(item.artist, true) } && spinningTracks.size < 8) {
+                spinningTracks.add(0, item)
+            }
         }
+    }
+
+    LaunchedEffect(
+        autoSaveProfile,
+        subTab,
+        displayName,
+        handle,
+        bio,
+        iconKey,
+        avatarPhotoB64,
+        selectedInterests.toList(),
+        selectedGenres.toList(),
+        artistsInput,
+        spotifyProfileInput,
+        homeAddressLabel,
+        homeLat,
+        homeLng,
+        shareHomeAddress,
+        shareBattery,
+        spinningTracks.toList()
+    ) {
+        if (!autoSaveProfile || subTab != 1 || displayName.isBlank()) return@LaunchedEffect
+        if (!initialRenderSkipped) {
+            initialRenderSkipped = true
+            return@LaunchedEffect
+        }
+        autoSavedLabel = "Saving…"
+        delay(1100)
+        val primary = spinningTracks.firstOrNull()
+        onSaveProfile(
+            displayName,
+            handle,
+            bio,
+            iconKey,
+            avatarPhotoB64,
+            selectedInterests.toList(),
+            selectedGenres.toList(),
+            artistsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(8),
+            spotifyProfileInput.ifBlank { null },
+            primary?.title ?: nowSpinningTitle.ifBlank { null },
+            primary?.artist ?: nowSpinningArtist.ifBlank { null },
+            primary?.url ?: spotifyLinkInput.ifBlank { null },
+            primary?.artUrl ?: nowSpinningArtUrl.ifBlank { null },
+            homeAddressLabel.trim().ifBlank { null },
+            homeLat,
+            homeLng,
+            shareHomeAddress,
+            shareBattery,
+            spinningTracks.toList(),
+            true
+        )
+        autoSavedLabel = "Saved"
     }
 
     val myMoments = remember(space.moments, currentUserId) {
@@ -565,11 +646,23 @@ fun ProfileSheet(
             if (subTab == 0) {
                 val myGenres = me?.musicGenres ?: space.userAccount.musicGenres
                 val myArtists = me?.topArtists ?: space.userAccount.topArtists
-                if (nowSpinningTitle.isNotBlank() || myGenres.isNotEmpty() || myArtists.isNotEmpty()) {
+                if (spinningTracks.isNotEmpty() || nowSpinningTitle.isNotBlank() || myGenres.isNotEmpty() || myArtists.isNotEmpty()) {
                     item(key = "profile_music") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            KithSectionHeader(title = "Music")
-                            if (nowSpinningTitle.isNotBlank()) {
+                            KithSectionHeader(
+                                title = if (spinningTracks.size > 1) "Spinning Songs" else "Music",
+                                countBadge = if (spinningTracks.size > 1) spinningTracks.size.toString() else null
+                            )
+                            if (spinningTracks.isNotEmpty()) {
+                                spinningTracks.forEach { track ->
+                                    SpotifyTrackCard(
+                                        title = track.title,
+                                        artist = track.artist,
+                                        spotifyUrl = track.url ?: space.userAccount.spotifyProfileUrl,
+                                        artUrl = track.artUrl
+                                    )
+                                }
+                            } else if (nowSpinningTitle.isNotBlank()) {
                                 SpotifyTrackCard(
                                     title = nowSpinningTitle,
                                     artist = nowSpinningArtist,
@@ -1090,23 +1183,54 @@ fun ProfileSheet(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             com.example.ui.components.DeezerMusicSearchPicker(
-                                selectedTrackTitle = nowSpinningTitle,
-                                label = "Search Now Spinning song",
+                                selectedTrackTitle = "",
+                                label = "Add a Spinning Song (${spinningTracks.size}/8)",
                                 onTrackSelected = { track ->
-                                    nowSpinningTitle = track.title
-                                    nowSpinningArtist = track.artist
-                                    nowSpinningArtUrl = track.coverUrl.orEmpty()
-                                    spotifyLinkInput = track.externalUrl
+                                    val item = SpinningTrackItem(
+                                        title = track.title,
+                                        artist = track.artist,
+                                        url = track.externalUrl,
+                                        artUrl = track.coverUrl.orEmpty()
+                                    )
+                                    if (spinningTracks.none { it.title.equals(item.title, true) && it.artist.equals(item.artist, true) } && spinningTracks.size < 8) {
+                                        spinningTracks.add(item)
+                                    }
+                                    nowSpinningTitle = spinningTracks.firstOrNull()?.title ?: track.title
+                                    nowSpinningArtist = spinningTracks.firstOrNull()?.artist ?: track.artist
+                                    nowSpinningArtUrl = (spinningTracks.firstOrNull()?.artUrl ?: track.coverUrl).orEmpty()
+                                    spotifyLinkInput = spinningTracks.firstOrNull()?.url ?: track.externalUrl
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            if (nowSpinningTitle.isNotBlank()) {
-                                SpotifyTrackCard(
-                                    title = nowSpinningTitle,
-                                    artist = nowSpinningArtist,
-                                    spotifyUrl = spotifyLinkInput.ifBlank { null },
-                                    artUrl = nowSpinningArtUrl.ifBlank { null }
-                                )
+                            spinningTracks.forEachIndexed { idx, track ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        SpotifyTrackCard(
+                                            title = track.title,
+                                            artist = track.artist,
+                                            spotifyUrl = track.url,
+                                            artUrl = track.artUrl
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        spinningTracks.removeAt(idx)
+                                        val first = spinningTracks.firstOrNull()
+                                        nowSpinningTitle = first?.title.orEmpty()
+                                        nowSpinningArtist = first?.artist.orEmpty()
+                                        nowSpinningArtUrl = first?.artUrl.orEmpty()
+                                        spotifyLinkInput = first?.url.orEmpty()
+                                    }) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove song",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1130,34 +1254,46 @@ fun ProfileSheet(
                 }
 
                 item(key = "edit_save") {
-                    KithPrimaryButton(
-                        text = "Save profile",
-                        onClick = {
-                            onSaveProfile(
-                                displayName,
-                                handle,
-                                bio,
-                                iconKey,
-                                avatarPhotoB64,
-                                selectedInterests.toList(),
-                                selectedGenres.toList(),
-                                artistsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(8),
-                                spotifyProfileInput.ifBlank { null },
-                                nowSpinningTitle.ifBlank { null },
-                                nowSpinningArtist.ifBlank { null },
-                                spotifyLinkInput.ifBlank { null },
-                                nowSpinningArtUrl.ifBlank { null },
-                                homeAddressLabel.trim().ifBlank { null },
-                                homeLat,
-                                homeLng,
-                                shareHomeAddress,
-                                shareBattery
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (autoSaveProfile && autoSavedLabel != null) {
+                            Text(
+                                text = "Auto-save: $autoSavedLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        },
-                        enabled = !isBusy && displayName.isNotBlank(),
-                        isLoading = isBusy,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        }
+                        KithPrimaryButton(
+                            text = if (autoSaveProfile) "Save now" else "Save profile",
+                            onClick = {
+                                val primary = spinningTracks.firstOrNull()
+                                onSaveProfile(
+                                    displayName,
+                                    handle,
+                                    bio,
+                                    iconKey,
+                                    avatarPhotoB64,
+                                    selectedInterests.toList(),
+                                    selectedGenres.toList(),
+                                    artistsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(8),
+                                    spotifyProfileInput.ifBlank { null },
+                                    primary?.title ?: nowSpinningTitle.ifBlank { null },
+                                    primary?.artist ?: nowSpinningArtist.ifBlank { null },
+                                    primary?.url ?: spotifyLinkInput.ifBlank { null },
+                                    primary?.artUrl ?: nowSpinningArtUrl.ifBlank { null },
+                                    homeAddressLabel.trim().ifBlank { null },
+                                    homeLat,
+                                    homeLng,
+                                    shareHomeAddress,
+                                    shareBattery,
+                                    spinningTracks.toList(),
+                                    false
+                                )
+                            },
+                            enabled = !isBusy && displayName.isNotBlank(),
+                            isLoading = isBusy,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }

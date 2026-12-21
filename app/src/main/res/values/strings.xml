@@ -9,4 +9,15 @@
     <string name="widget_action_feed">Feed</string>
     <string name="widget_action_map">Map</string>
     <string name="widget_action_plans">Plans</string>
+    <string name="widget_label_hub">Kith Hub</string>
+    <string name="widget_label_free">Who\'s Free</string>
+    <string name="widget_label_countdown">Next Countdown</string>
+    <string name="widget_free_description">See how many circle friends are free right now and jump straight to chat.</string>
+    <string name="widget_countdown_description">Track the days left until your circle\'s next big plan or countdown.</string>
+    <string name="widget_free_header">FREE NOW</string>
+    <string name="widget_free_zero">0</string>
+    <string name="widget_countdown_header">COUNTDOWN</string>
+    <string name="widget_countdown_empty">No countdown yet</string>
+    <string name="widget_countdown_empty_sub">Tap to add one</string>
+    <string name="widget_countdown_days_default">—</string>
 </resources>

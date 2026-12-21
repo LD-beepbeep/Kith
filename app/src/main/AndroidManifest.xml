@@ -46,6 +46,10 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="OPEN_KITH_ACTIVITY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <meta-data
@@ -65,7 +69,8 @@
 
         <receiver
             android:name=".widget.KithHomeWidgetProvider"
-            android:exported="true">
+            android:exported="true"
+            android:label="@string/widget_label_hub">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -73,6 +78,40 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/kith_home_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".widget.KithFreeFriendsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_free">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kith_free_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.KithCountdownWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_countdown">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kith_countdown_widget_info" />
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

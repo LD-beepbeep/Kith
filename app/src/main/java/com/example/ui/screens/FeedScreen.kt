@@ -44,7 +44,10 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Groups
@@ -54,6 +57,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -117,11 +121,15 @@ import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
 import com.example.ui.components.LocationSearchField
+import com.example.ui.components.PhotoEditParams
+import com.example.ui.components.PhotoFilterEditor
+import com.example.ui.components.PhotoFilterPreset
 import com.example.ui.components.SpotifyTrackCard
 import com.example.ui.components.UnifiedReactRespondSheet
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.VoiceClipPill
 import com.example.ui.components.WeatherBadgePill
+import com.example.ui.components.bakePhotoEditsToBase64
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.components.formatRelativeTime
@@ -169,7 +177,8 @@ fun FeedScreen(
         trackArtist: String?,
         spotifyUrl: String?,
         trackArtUrl: String?,
-        locationLabel: String?
+        locationLabel: String?,
+        overridePhotoBase64: String?
     ) -> Unit,
     onEditPost: (postId: String, caption: String, locationLabel: String?) -> Unit,
     onDeletePost: (postId: String) -> Unit,
@@ -201,6 +210,9 @@ fun FeedScreen(
         audioDurationMs: Long?
     ) -> Unit,
     onDeleteComment: (post: FeedPost, commentId: String) -> Unit,
+    onToggleCommentLike: (post: FeedPost, comment: PostComment) -> Unit = { _, _ -> },
+    onEditComment: (post: FeedPost, commentId: String, newText: String) -> Unit = { _, _, _ -> },
+    defaultPhotoFilter: String = "ORIGINAL",
     onOpenPlansTab: () -> Unit,
     onStartDm: (CircleMember) -> Unit
 ) {
@@ -222,10 +234,7 @@ fun FeedScreen(
         (me?.pinnedPostIds ?: space.userAccount.pinnedPostIds).toSet()
     }
 
-    val filteredPosts = remember(space.posts, selectedThreadFilterId) {
-        if (selectedThreadFilterId == null) space.posts
-        else space.posts.filter { it.threadId == selectedThreadFilterId }
-    }
+    val filteredPosts = space.posts
 
     val snapshotSeenMs = remember(space.circle.id) { lastSeenFeedEpochMs }
     val newestPostMs = remember(space.posts) {
@@ -407,30 +416,7 @@ fun FeedScreen(
                 )
             }
 
-            // Group Space filter pills
-            if (space.groupThreads.isNotEmpty()) {
-                item(key = "group_filter_row") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            KithTonalPill(
-                                text = "All",
-                                selected = selectedThreadFilterId == null,
-                                onClick = { onSelectThreadFilter(null) }
-                            )
-                        }
-                        items(space.groupThreads, key = { it.id }) { thread ->
-                            KithTonalPill(
-                                text = thread.title,
-                                selected = selectedThreadFilterId == thread.id,
-                                icon = KithIcons.resolveIcon(thread.emoji),
-                                onClick = {
-                                    onSelectThreadFilter(if (selectedThreadFilterId == thread.id) null else thread.id)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
+            // Group-specific feed filtering removed; locations and plans remain group-scoped
 
             // "All Caught Up" banner when nothing newer than last visit
             if (filteredPosts.isNotEmpty() && !hasNewPosts) {
@@ -552,13 +538,14 @@ fun FeedScreen(
             resolvedSpotify = resolvedSpotify,
             isResolvingSpotify = isResolvingSpotify,
             isBusy = isBusy,
+            defaultPhotoFilter = defaultPhotoFilter,
             onPickPhoto = onPickPhoto,
             onPickVideo = onPickVideo,
             onClearMedia = onClearMedia,
             onResolveSpotify = onResolveSpotify,
             onClearSpotify = onClearSpotify,
-            onPublish = { thread, type, caption, title, artist, url, art, loc ->
-                onPublishPost(thread, type, caption, title, artist, url, art, loc)
+            onPublish = { thread, type, caption, title, artist, url, art, loc, editedB64 ->
+                onPublishPost(thread, type, caption, title, artist, url, art, loc, editedB64)
                 showComposer = false
             },
             onDismiss = {
@@ -692,6 +679,8 @@ fun FeedScreen(
                 onSubmitComment(freshPost, text, type, audioB64, audioMs)
             },
             onDeleteComment = { commentId -> onDeleteComment(freshPost, commentId) },
+            onToggleCommentLike = { comment -> onToggleCommentLike(freshPost, comment) },
+            onEditComment = { commentId, newText -> onEditComment(freshPost, commentId, newText) },
             onDismiss = {
                 activeCommentsPost = null
                 onCloseComments()
@@ -1190,15 +1179,19 @@ private fun FeedPostCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 1. Quick Heart toggle with animated pop
+                    // 1. Quick Heart toggle (disabled on user's own posts)
+                    val isOwnPost = post.authorId == currentUserId
                     Surface(
                         onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleReaction("heart")
+                            if (!isOwnPost) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleReaction("heart")
+                            }
                         },
+                        enabled = !isOwnPost,
                         shape = CircleShape,
                         color = if (isHearted) MaterialTheme.colorScheme.errorContainer
-                        else MaterialTheme.colorScheme.surfaceContainer,
+                        else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isOwnPost) 0.55f else 1f),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("post_heart_button")
@@ -1210,16 +1203,32 @@ private fun FeedPostCard(
                         ) {
                             Icon(
                                 imageVector = if (isHearted) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = if (isHearted) "Unlike post" else "Like post",
-                                tint = if (isHearted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                contentDescription = when {
+                                    isOwnPost -> "Your post likes"
+                                    isHearted -> "Unlike post"
+                                    else -> "Like post"
+                                },
+                                tint = when {
+                                    isHearted -> MaterialTheme.colorScheme.error
+                                    isOwnPost -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
                                 modifier = Modifier
                                     .size(18.dp)
                                     .scale(heartScale)
                             )
                             Text(
-                                text = if (heartUids.isNotEmpty()) "${heartUids.size}" else "Like",
+                                text = when {
+                                    heartUids.isNotEmpty() -> "${heartUids.size}"
+                                    isOwnPost -> "0"
+                                    else -> "Like"
+                                },
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (isHearted) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                                color = when {
+                                    isHearted -> MaterialTheme.colorScheme.onErrorContainer
+                                    isOwnPost -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -1285,6 +1294,7 @@ private fun PostComposerSheet(
     resolvedSpotify: SpotifyTrackMetadata?,
     isResolvingSpotify: Boolean,
     isBusy: Boolean,
+    defaultPhotoFilter: String,
     onPickPhoto: (Uri) -> Unit,
     onPickVideo: (Uri) -> Unit,
     onClearMedia: () -> Unit,
@@ -1298,7 +1308,8 @@ private fun PostComposerSheet(
         trackArtist: String?,
         spotifyUrl: String?,
         trackArtUrl: String?,
-        locationLabel: String?
+        locationLabel: String?,
+        overridePhotoBase64: String?
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1310,6 +1321,10 @@ private fun PostComposerSheet(
     var trackTitle by remember { mutableStateOf("") }
     var trackArtist by remember { mutableStateOf("") }
     var trackArtUrl by remember { mutableStateOf<String?>(null) }
+    var showAdvanced by remember { mutableStateOf(false) }
+    var photoEdits by remember(defaultPhotoFilter) {
+        mutableStateOf(PhotoEditParams(preset = PhotoFilterPreset.fromKey(defaultPhotoFilter)))
+    }
 
     LaunchedEffect(resolvedSpotify) {
         if (resolvedSpotify != null) {
@@ -1374,13 +1389,10 @@ private fun PostComposerSheet(
                         modifier = Modifier.fillMaxWidth()
                     )
                     compressedMedia?.previewBase64?.let { b64 ->
-                        Base64Photo(
+                        PhotoFilterEditor(
                             base64 = b64,
-                            contentDescription = "Post preview",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(200.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                            edits = photoEdits,
+                            onEditsChange = { photoEdits = it }
                         )
                     }
                 }
@@ -1470,46 +1482,9 @@ private fun PostComposerSheet(
                             artUrl = trackArtUrl
                         )
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        KithTextField(
-                            value = spotifyUrl,
-                            onValueChange = { spotifyUrl = it },
-                            label = "Or paste Spotify / music link",
-                            modifier = Modifier.weight(1f)
-                        )
-                        KithSecondaryButton(
-                            text = if (isResolvingSpotify) "..." else "Fetch",
-                            enabled = spotifyUrl.isNotBlank() && !isResolvingSpotify,
-                            onClick = { onResolveSpotify(spotifyUrl) }
-                        )
-                    }
                 }
 
                 PostMediaType.NOTE -> Unit
-            }
-
-            if (groupThreads.isNotEmpty()) {
-                Text("Link to group space (optional)", style = MaterialTheme.typography.labelLarge)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        KithTonalPill(
-                            text = "Whole circle",
-                            selected = selectedThread == null,
-                            onClick = { selectedThread = null }
-                        )
-                    }
-                    items(groupThreads, key = { it.id }) { thread ->
-                        KithTonalPill(
-                            text = thread.title,
-                            selected = selectedThread?.id == thread.id,
-                            icon = KithIcons.resolveIcon(thread.emoji),
-                            onClick = { selectedThread = if (selectedThread?.id == thread.id) null else thread }
-                        )
-                    }
-                }
             }
 
             KithTextField(
@@ -1520,14 +1495,100 @@ private fun PostComposerSheet(
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth()
             )
-            LocationSearchField(
-                value = locationLabel,
-                onValueChange = { locationLabel = it },
-                onLocationSelected = { resolved -> locationLabel = resolved.label },
-                label = "Location (optional)",
-                leadingIcon = Icons.Rounded.Place,
+
+            // Expandable Advanced Settings for optional extras
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth()
-            )
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAdvanced = !showAdvanced }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text("Advanced settings", style = MaterialTheme.typography.labelLarge)
+                        }
+                        Icon(
+                            if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (showAdvanced) "Hide advanced settings" else "Show advanced settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    AnimatedVisibility(visible = showAdvanced) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            LocationSearchField(
+                                value = locationLabel,
+                                onValueChange = { locationLabel = it },
+                                onLocationSelected = { resolved -> locationLabel = resolved.label },
+                                label = "Location (optional)",
+                                leadingIcon = Icons.Rounded.Place,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (groupThreads.isNotEmpty()) {
+                                Text("Link to group space", style = MaterialTheme.typography.labelLarge)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    item {
+                                        KithTonalPill(
+                                            text = "Whole circle",
+                                            selected = selectedThread == null,
+                                            onClick = { selectedThread = null }
+                                        )
+                                    }
+                                    items(groupThreads, key = { it.id }) { thread ->
+                                        KithTonalPill(
+                                            text = thread.title,
+                                            selected = selectedThread?.id == thread.id,
+                                            icon = KithIcons.resolveIcon(thread.emoji),
+                                            onClick = {
+                                                selectedThread = if (selectedThread?.id == thread.id) null else thread
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            if (mediaType == PostMediaType.MUSIC) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    KithTextField(
+                                        value = spotifyUrl,
+                                        onValueChange = { spotifyUrl = it },
+                                        label = "Paste music link",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    KithSecondaryButton(
+                                        text = if (isResolvingSpotify) "..." else "Fetch",
+                                        enabled = spotifyUrl.isNotBlank() && !isResolvingSpotify,
+                                        onClick = { onResolveSpotify(spotifyUrl) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             val ready = when (mediaType) {
                 PostMediaType.PHOTO, PostMediaType.VIDEO -> compressedMedia != null && !isCompressingMedia
@@ -1539,6 +1600,9 @@ private fun PostComposerSheet(
                 isLoading = isBusy,
                 enabled = ready && !isBusy,
                 onClick = {
+                    val editedPhotoB64 = if (mediaType == PostMediaType.PHOTO && compressedMedia?.previewBase64 != null && photoEdits.isEdited) {
+                        bakePhotoEditsToBase64(compressedMedia.previewBase64, photoEdits)
+                    } else null
                     onPublish(
                         selectedThread,
                         mediaType,
@@ -1547,7 +1611,8 @@ private fun PostComposerSheet(
                         trackArtist.ifBlank { null },
                         spotifyUrl.ifBlank { null },
                         trackArtUrl,
-                        locationLabel.ifBlank { null }
+                        locationLabel.ifBlank { null },
+                        editedPhotoB64
                     )
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -1570,14 +1635,47 @@ private fun CommentsBottomSheet(
     onTogglePlayAudio: (String, String) -> Unit,
     onSubmit: (String, PostCommentType, String?, Long?) -> Unit,
     onDeleteComment: (String) -> Unit,
+    onToggleCommentLike: (PostComment) -> Unit = {},
+    onEditComment: (String, String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var text by remember { mutableStateOf("") }
+    var editingComment by remember { mutableStateOf<PostComment?>(null) }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> if (granted) onStartVoiceRecord() }
+
+    editingComment?.let { target ->
+        var editDraft by remember(target.id) { mutableStateOf(target.text) }
+        AlertDialog(
+            onDismissRequest = { editingComment = null },
+            title = { Text("Edit reply") },
+            text = {
+                KithTextField(
+                    value = editDraft,
+                    onValueChange = { editDraft = it },
+                    label = "Reply",
+                    singleLine = false,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editDraft.isNotBlank(),
+                    onClick = {
+                        onEditComment(target.id, editDraft.trim())
+                        editingComment = null
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingComment = null }) { Text("Cancel") }
+            }
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1613,46 +1711,88 @@ private fun CommentsBottomSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             list.forEach { comment ->
+                                val isMine = comment.authorId == currentUserId
+                                val isLikedByMe = currentUserId in comment.likedByUids
                                 KithSurfaceCard(
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                                     contentPadding = PaddingValues(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(
-                                                text = "${comment.authorName} · ${formatRelativeTime(comment.createdAt)}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            if (!comment.audioB64.isNullOrBlank()) {
-                                                VoiceClipPill(
-                                                    clipId = "c_${comment.id}",
-                                                    audioB64 = comment.audioB64,
-                                                    durationMs = comment.audioDurationMs ?: 0L,
-                                                    isPlaying = playingClipId == "c_${comment.id}",
-                                                    onTogglePlay = onTogglePlayAudio
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = buildString {
+                                                        append("${comment.authorName} · ${formatRelativeTime(comment.createdAt)}")
+                                                        if (comment.edited) append(" · edited")
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                                if (!comment.audioB64.isNullOrBlank()) {
+                                                    VoiceClipPill(
+                                                        clipId = "c_${comment.id}",
+                                                        audioB64 = comment.audioB64,
+                                                        durationMs = comment.audioDurationMs ?: 0L,
+                                                        isPlaying = playingClipId == "c_${comment.id}",
+                                                        onTogglePlay = onTogglePlayAudio
+                                                    )
+                                                }
+                                                if (comment.text.isNotBlank()) {
+                                                    Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                                                }
                                             }
-                                            if (comment.text.isNotBlank()) {
-                                                Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    enabled = !isMine,
+                                                    onClick = { onToggleCommentLike(comment) }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                        contentDescription = if (isMine) "Your reply likes" else if (isLikedByMe) "Unlike reply" else "Like reply",
+                                                        tint = when {
+                                                            isLikedByMe -> MaterialTheme.colorScheme.error
+                                                            isMine -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                if (isMine && comment.commentType == PostCommentType.TEXT.name) {
+                                                    IconButton(onClick = { editingComment = comment }) {
+                                                        Icon(
+                                                            Icons.Rounded.Edit,
+                                                            contentDescription = "Edit reply",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (isMine || isAdmin) {
+                                                    IconButton(onClick = { onDeleteComment(comment.id) }) {
+                                                        Icon(
+                                                            Icons.Rounded.DeleteOutline,
+                                                            contentDescription = "Delete reply",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
-                                        if (comment.authorId == currentUserId || isAdmin) {
-                                            IconButton(onClick = { onDeleteComment(comment.id) }) {
-                                                Icon(
-                                                    Icons.Rounded.DeleteOutline,
-                                                    contentDescription = "Delete reply",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
+                                        if (comment.likedByUids.isNotEmpty()) {
+                                            Text(
+                                                text = "${comment.likedByUids.size} ${if (comment.likedByUids.size == 1) "like" else "likes"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                     }
                                 }
