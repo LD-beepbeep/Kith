@@ -121,9 +121,14 @@ import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
 import com.example.ui.components.LocationSearchField
+import com.example.ui.components.CropAspectPreset
+import com.example.ui.components.PhotoCropDialog
 import com.example.ui.components.PhotoEditParams
 import com.example.ui.components.PhotoFilterEditor
 import com.example.ui.components.PhotoFilterPreset
+import com.example.data.AnnualRecapHelper
+import com.example.ui.components.AnnualRecapBanner
+import com.example.ui.components.AnnualRecapSheet
 import com.example.ui.components.SpotifyTrackCard
 import com.example.ui.components.UnifiedReactRespondSheet
 import com.example.ui.components.VideoPlayerDialog
@@ -155,8 +160,6 @@ fun FeedScreen(
     isRecordingVoice: Boolean,
     playingClipId: String?,
     isBusy: Boolean,
-    selectedThreadFilterId: String?,
-    onSelectThreadFilter: (String?) -> Unit,
     onMarkFeedSeen: (Long) -> Unit,
     onToggleFreeStatus: (freeNow: Boolean, note: String, hours: Int) -> Unit,
     onOpenFriendProfile: (CircleMember) -> Unit,
@@ -213,6 +216,8 @@ fun FeedScreen(
     onToggleCommentLike: (post: FeedPost, comment: PostComment) -> Unit = { _, _ -> },
     onEditComment: (post: FeedPost, commentId: String, newText: String) -> Unit = { _, _, _ -> },
     defaultPhotoFilter: String = "ORIGINAL",
+    showDecemberRecap: Boolean = true,
+    onOpenAnnualRecap: () -> Unit = {},
     onOpenPlansTab: () -> Unit,
     onStartDm: (CircleMember) -> Unit
 ) {
@@ -225,6 +230,12 @@ fun FeedScreen(
     var editingPost by remember { mutableStateOf<FeedPost?>(null) }
     var shareTargetPost by remember { mutableStateOf<FeedPost?>(null) }
     var playingVideoPost by remember { mutableStateOf<FeedPost?>(null) }
+    val showRecapBanner = remember(showDecemberRecap) {
+        showDecemberRecap && AnnualRecapHelper.shouldShowDecemberBanner()
+    }
+    val recapStats = remember(space, showRecapBanner) {
+        if (showRecapBanner) AnnualRecapHelper.computeAnnualRecap(space) else null
+    }
 
     val extColors = LocalKithExtendedColors.current
     val membersById = remember(space.members) { space.members.associateBy { it.userId } }
@@ -264,6 +275,15 @@ fun FeedScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp + bottomNavPadding),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (recapStats != null) {
+                item(key = "annual_recap_banner", contentType = "recap_banner") {
+                    AnnualRecapBanner(
+                        stats = recapStats,
+                        onOpen = onOpenAnnualRecap
+                    )
+                }
+            }
+
             // Smooth staged progress banner when preparing/uploading a video
             item(key = "video_progress_banner") {
                 AnimatedVisibility(visible = videoUploadProgress != null) {
@@ -489,7 +509,6 @@ fun FeedScreen(
                                 onTapAuthor = {
                                     membersById[post.authorId]?.let(onOpenFriendProfile)
                                 },
-                                onTapGroupTag = { tid -> onOpenGroupChat(tid) },
                                 onToggleReaction = { key -> onToggleReaction(post, key) },
                                 onOpenComments = {
                                     activeCommentsPost = post
@@ -530,7 +549,6 @@ fun FeedScreen(
 
     if (showComposer) {
         PostComposerSheet(
-            groupThreads = space.groupThreads,
             compressedMedia = compressedMedia,
             isCompressingMedia = isCompressingMedia,
             videoUploadProgress = videoUploadProgress,
@@ -913,7 +931,6 @@ private fun FeedPostCard(
     author: CircleMember?,
     currentUserId: String,
     onTapAuthor: () -> Unit,
-    onTapGroupTag: (String) -> Unit,
     onToggleReaction: (String) -> Unit,
     onOpenComments: () -> Unit,
     onOpenUnifiedMenu: () -> Unit,
@@ -999,36 +1016,6 @@ private fun FeedPostCard(
                 }
 
                 // Top-right stays clean; reactions, reply, and more live distinctly in the bottom bar
-            }
-
-            // Linked Group Space badge (tapping opens that group chat!)
-            if (!post.threadId.isNullOrBlank() && !post.threadTitle.isNullOrBlank()) {
-                Surface(
-                    onClick = { onTapGroupTag(post.threadId) },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Groups,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = post.threadTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
             }
 
             when (post.mediaTypeEnum()) {
@@ -1286,7 +1273,6 @@ private fun FeedPostCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PostComposerSheet(
-    groupThreads: List<ChatThread>,
     compressedMedia: CompressedMediaResult?,
     isCompressingMedia: Boolean,
     videoUploadProgress: Float?,
@@ -1314,7 +1300,6 @@ private fun PostComposerSheet(
     onDismiss: () -> Unit
 ) {
     var mediaType by remember { mutableStateOf(PostMediaType.PHOTO) }
-    var selectedThread by remember { mutableStateOf<ChatThread?>(null) }
     var caption by remember { mutableStateOf("") }
     var locationLabel by remember { mutableStateOf("") }
     var spotifyUrl by remember { mutableStateOf("") }
@@ -1322,6 +1307,7 @@ private fun PostComposerSheet(
     var trackArtist by remember { mutableStateOf("") }
     var trackArtUrl by remember { mutableStateOf<String?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var photoEdits by remember(defaultPhotoFilter) {
         mutableStateOf(PhotoEditParams(preset = PhotoFilterPreset.fromKey(defaultPhotoFilter)))
     }
@@ -1335,10 +1321,26 @@ private fun PostComposerSheet(
     }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPickPhoto(uri)
+        if (uri != null) pendingCropUri = uri
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPickVideo(uri)
+    }
+
+    pendingCropUri?.let { uriToCrop ->
+        PhotoCropDialog(
+            sourceUri = uriToCrop,
+            title = "Crop feed photo",
+            isCircularMask = false,
+            allowAspectChange = true,
+            initialAspect = CropAspectPreset.LANDSCAPE,
+            maxOutputDim = 1080,
+            onDismiss = { pendingCropUri = null },
+            onCropped = { result ->
+                pendingCropUri = null
+                onPickPhoto(result.cacheUri)
+            }
+        )
     }
 
     ModalBottomSheet(
@@ -1545,28 +1547,6 @@ private fun PostComposerSheet(
                                 leadingIcon = Icons.Rounded.Place,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            if (groupThreads.isNotEmpty()) {
-                                Text("Link to group space", style = MaterialTheme.typography.labelLarge)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    item {
-                                        KithTonalPill(
-                                            text = "Whole circle",
-                                            selected = selectedThread == null,
-                                            onClick = { selectedThread = null }
-                                        )
-                                    }
-                                    items(groupThreads, key = { it.id }) { thread ->
-                                        KithTonalPill(
-                                            text = thread.title,
-                                            selected = selectedThread?.id == thread.id,
-                                            icon = KithIcons.resolveIcon(thread.emoji),
-                                            onClick = {
-                                                selectedThread = if (selectedThread?.id == thread.id) null else thread
-                                            }
-                                        )
-                                    }
-                                }
-                            }
                             if (mediaType == PostMediaType.MUSIC) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1604,7 +1584,7 @@ private fun PostComposerSheet(
                         bakePhotoEditsToBase64(compressedMedia.previewBase64, photoEdits)
                     } else null
                     onPublish(
-                        selectedThread,
+                        null,
                         mediaType,
                         caption.trim(),
                         trackTitle.ifBlank { null },

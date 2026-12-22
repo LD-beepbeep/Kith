@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +39,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,9 +51,45 @@ import com.example.data.model.CircleMember
 import com.example.data.model.DebtBalance
 import com.example.data.model.PlanExpense
 import com.example.ui.theme.LocalKithExtendedColors
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.rounded.History
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
+
+data class ExpenseHistoryItem(
+    val event: CircleEvent,
+    val expense: PlanExpense,
+    val debtorUids: List<String>,
+    val settledDebtorCount: Int,
+    val allSettled: Boolean,
+    val timestampMs: Long
+)
+
+fun computeExpenseHistory(events: List<CircleEvent>): List<ExpenseHistoryItem> {
+    return events.flatMap { ev ->
+        val ts = if (ev.eventDateEpochMs > 0L) ev.eventDateEpochMs
+        else ev.createdAt?.toDate()?.time ?: 0L
+        ev.parsedExpenses().map { exp ->
+            val debtors = exp.splitUids.filter { it != exp.payerUid }
+            val settledCount = debtors.count { it in exp.settledUids }
+            ExpenseHistoryItem(
+                event = ev,
+                expense = exp,
+                debtorUids = debtors,
+                settledDebtorCount = settledCount,
+                allSettled = debtors.isEmpty() || settledCount == debtors.size,
+                timestampMs = ts
+            )
+        }
+    }.sortedByDescending { it.timestampMs }
+}
 
 fun formatCents(cents: Long): String {
     val absCents = abs(cents)
@@ -96,10 +136,13 @@ fun computeDebtBalances(
 fun DebtSummaryBanner(
     balances: List<DebtBalance>,
     onMarkSettled: (DebtBalance) -> Unit,
+    onSendReminder: ((DebtBalance) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (balances.isEmpty()) return
     val ext = LocalKithExtendedColors.current
+    val haptics = LocalHapticFeedback.current
+    var remindedUids by remember { mutableStateOf(setOf<String>()) }
     val totalOwedToMe = balances.filter { it.netCents > 0L }.sumOf { it.netCents }
     val totalIOwe = balances.filter { it.netCents < 0L }.sumOf { abs(it.netCents) }
 
@@ -179,17 +222,58 @@ fun DebtSummaryBanner(
                                     color = if (owedToMe) ext.sageInk else MaterialTheme.colorScheme.error
                                 )
                             }
-                            TextButton(onClick = { onMarkSettled(bal) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = " Settled",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (owedToMe && onSendReminder != null) {
+                                    val alreadySent = bal.otherUid in remindedUids
+                                    TextButton(
+                                        onClick = {
+                                            if (!alreadySent) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                remindedUids = remindedUids + bal.otherUid
+                                                onSendReminder(bal)
+                                            }
+                                        },
+                                        enabled = !alreadySent,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.testTag("remind_debt_${bal.otherUid}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (alreadySent) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
+                                            contentDescription = if (alreadySent) "Reminder sent" else "Send friendly reminder",
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (alreadySent) " Sent" else " Remind",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onMarkSettled(bal)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = " Settled",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
@@ -205,10 +289,13 @@ fun SplitTheBillSection(
     event: CircleEvent,
     members: List<CircleMember>,
     currentUserId: String,
-    onUpdateExpenses: (List<PlanExpense>, String?) -> Unit
+    onUpdateExpenses: (List<PlanExpense>, String?) -> Unit,
+    onSendExpenseReminder: ((recipientUid: String, recipientName: String, amountCents: Long, expenseTitle: String) -> Unit)? = null
 ) {
     val expenses = remember(event.expenseEntries) { event.parsedExpenses() }
     var showAddDialog by remember { mutableStateOf(false) }
+    var remindedExpensePairs by remember { mutableStateOf(setOf<String>()) }
+    val haptics = LocalHapticFeedback.current
     val membersById = remember(members) { members.associateBy { it.userId } }
     val ext = LocalKithExtendedColors.current
 
@@ -296,40 +383,81 @@ fun SplitTheBillSection(
                         ) {
                             debtors.forEach { dUid ->
                                 val settled = dUid in exp.settledUids
-                                val dName = membersById[dUid]?.displayName?.substringBefore(" ") ?: "Friend"
-                                Surface(
-                                    onClick = {
-                                        val nextSettled = if (settled) exp.settledUids - dUid else (exp.settledUids + dUid).distinct()
-                                        val updated = expenses.map {
-                                            if (it.id == exp.id) it.copy(settledUids = nextSettled) else it
-                                        }
-                                        onUpdateExpenses(updated, if (settled) "Marked unpaid" else "$dName settled")
-                                    },
-                                    shape = CircleShape,
-                                    color = if (settled) ext.sageBg else MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    border = BorderStroke(
-                                        0.7.dp,
-                                        if (settled) ext.sageInk.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
-                                    )
+                                val dFullName = membersById[dUid]?.displayName ?: "Friend"
+                                val dName = dFullName.substringBefore(" ")
+                                val pairKey = "${exp.id}_$dUid"
+                                val canRemind = !settled && exp.payerUid == currentUserId && onSendExpenseReminder != null
+                                val alreadyReminded = pairKey in remindedExpensePairs
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    Surface(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val nextSettled = if (settled) exp.settledUids - dUid else (exp.settledUids + dUid).distinct()
+                                            val updated = expenses.map {
+                                                if (it.id == exp.id) it.copy(settledUids = nextSettled) else it
+                                            }
+                                            onUpdateExpenses(updated, if (settled) "Marked unpaid" else "$dName settled")
+                                        },
+                                        shape = CircleShape,
+                                        color = if (settled) ext.sageBg else MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        border = BorderStroke(
+                                            0.7.dp,
+                                            if (settled) ext.sageInk.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
+                                        )
                                     ) {
-                                        if (settled) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = null,
-                                                tint = ext.sageInk,
-                                                modifier = Modifier.size(13.dp)
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (settled) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = ext.sageInk,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = if (settled) "$dName paid" else "$dName · ${formatCents(exp.shareCents)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (settled) ext.sageInk else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
-                                        Text(
-                                            text = if (settled) "$dName paid" else "$dName · ${formatCents(exp.shareCents)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (settled) ext.sageInk else MaterialTheme.colorScheme.onSurface
-                                        )
+                                    }
+                                    if (canRemind) {
+                                        Surface(
+                                            onClick = {
+                                                if (!alreadyReminded) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    remindedExpensePairs = remindedExpensePairs + pairKey
+                                                    onSendExpenseReminder(dUid, dFullName, exp.shareCents, exp.title)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            color = if (alreadyReminded) ext.sageBg else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (alreadyReminded) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
+                                                    contentDescription = if (alreadyReminded) "Reminder sent" else "Remind $dName",
+                                                    tint = if (alreadyReminded) ext.sageInk else MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = if (alreadyReminded) "Sent" else "Remind",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (alreadyReminded) ext.sageInk else MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -446,3 +574,314 @@ fun SplitTheBillSection(
         )
     }
 }
+
+private enum class ExpenseHistoryFilter(val label: String) {
+    ALL("All"),
+    UNSETTLED("Unsettled"),
+    SETTLED("Settled")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DebtsTabContent(
+    events: List<CircleEvent>,
+    members: List<CircleMember>,
+    currentUserId: String,
+    bottomNavPadding: androidx.compose.ui.unit.Dp,
+    onUpdateEventExpenses: (CircleEvent, List<PlanExpense>, String?) -> Unit,
+    onSettleDebt: (DebtBalance) -> Unit,
+    onSendDebtReminder: (DebtBalance) -> Unit,
+    onSendExpenseReminder: (event: CircleEvent, recipientUid: String, recipientName: String, amountCents: Long, expenseTitle: String) -> Unit
+) {
+    val ext = LocalKithExtendedColors.current
+    val haptics = LocalHapticFeedback.current
+    val membersById = remember(members) { members.associateBy { it.userId } }
+    val balances = remember(events, currentUserId, membersById) {
+        computeDebtBalances(events, currentUserId, membersById)
+    }
+    val allHistory = remember(events) { computeExpenseHistory(events) }
+    var filter by remember { mutableStateOf(ExpenseHistoryFilter.ALL) }
+    var remindedPairs by remember { mutableStateOf(setOf<String>()) }
+    val filteredHistory = remember(allHistory, filter) {
+        when (filter) {
+            ExpenseHistoryFilter.ALL -> allHistory
+            ExpenseHistoryFilter.UNSETTLED -> allHistory.filter { !it.allSettled }
+            ExpenseHistoryFilter.SETTLED -> allHistory.filter { it.allSettled }
+        }
+    }
+    val totalOwedToMe = remember(balances) { balances.filter { it.netCents > 0L }.sumOf { it.netCents } }
+    val totalIOwe = remember(balances) { balances.filter { it.netCents < 0L }.sumOf { abs(it.netCents) } }
+    val totalSpent = remember(allHistory) { allHistory.sumOf { it.expense.amountCents } }
+    val settledCount = remember(allHistory) { allHistory.count { it.allSettled } }
+    val dateFmt = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp + bottomNavPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Overview KPI tiles
+        item(key = "debts_overview", contentType = "overview") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (totalOwedToMe > 0L) ext.sageBg else MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Owed to you", style = MaterialTheme.typography.labelSmall, color = if (totalOwedToMe > 0L) ext.sageInk else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(formatCents(totalOwedToMe), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = if (totalOwedToMe > 0L) ext.sageInk else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (totalIOwe > 0L) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("You owe", style = MaterialTheme.typography.labelSmall, color = if (totalIOwe > 0L) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(formatCents(totalIOwe), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = if (totalIOwe > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+
+        if (balances.isNotEmpty()) {
+            item(key = "debts_balances_banner", contentType = "balances") {
+                DebtSummaryBanner(
+                    balances = balances,
+                    onMarkSettled = onSettleDebt,
+                    onSendReminder = onSendDebtReminder
+                )
+            }
+        }
+
+        // Transaction history header + filters
+        item(key = "debts_history_header", contentType = "header") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Transaction history",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (allHistory.isNotEmpty()) {
+                        Text(
+                            text = "${formatCents(totalSpent)} total · $settledCount/${allHistory.size} settled",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExpenseHistoryFilter.entries.forEach { option ->
+                        val count = when (option) {
+                            ExpenseHistoryFilter.ALL -> allHistory.size
+                            ExpenseHistoryFilter.UNSETTLED -> allHistory.count { !it.allSettled }
+                            ExpenseHistoryFilter.SETTLED -> allHistory.count { it.allSettled }
+                        }
+                        KithTonalPill(
+                            text = "${option.label} ($count)",
+                            selected = filter == option,
+                            onClick = { filter = option },
+                            modifier = Modifier.testTag("debts_filter_${option.name.lowercase(Locale.US)}")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filteredHistory.isEmpty()) {
+            item(key = "debts_empty", contentType = "empty") {
+                KithEmptyState(
+                    icon = Icons.Rounded.ReceiptLong,
+                    title = if (allHistory.isEmpty()) "No shared bills yet" else "Nothing in ${filter.label.lowercase(Locale.US)}",
+                    subtitle = if (allHistory.isEmpty()) {
+                        "Open any plan and tap Add bill to split costs evenly. Every reimbursement and settled share is logged here."
+                    } else {
+                        "Try switching filters to view other shared bills and settled payments."
+                    }
+                )
+            }
+        } else {
+            items(
+                items = filteredHistory,
+                key = { "${it.event.id}_${it.expense.id}" },
+                contentType = { "expense_history" }
+            ) { item ->
+                val exp = item.expense
+                val eventExpenses = remember(item.event.expenseEntries) { item.event.parsedExpenses() }
+                KithSurfaceCard(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    contentPadding = PaddingValues(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = exp.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.event.title}${if (item.timestampMs > 0L) " · ${dateFmt.format(Date(item.timestampMs))}" else ""}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = formatCents(exp.amountCents),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (item.allSettled) ext.sageBg else MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = if (item.allSettled) "Settled" else "${item.settledDebtorCount}/${item.debtorUids.size} paid",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (item.allSettled) ext.sageInk else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "${if (exp.payerUid == currentUserId) "You" else exp.payerName} paid · ${formatCents(exp.shareCents)} per person (${exp.splitUids.size} people)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (item.debtorUids.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                item.debtorUids.forEach { dUid ->
+                                    val settled = dUid in exp.settledUids
+                                    val fullName = membersById[dUid]?.displayName ?: "Friend"
+                                    val shortName = if (dUid == currentUserId) "You" else fullName.substringBefore(" ")
+                                    val pairKey = "${item.event.id}_${exp.id}_$dUid"
+                                    val canRemind = !settled && exp.payerUid == currentUserId
+                                    val alreadyReminded = pairKey in remindedPairs
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Surface(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val nextSettled = if (settled) exp.settledUids - dUid else (exp.settledUids + dUid).distinct()
+                                                val updated = eventExpenses.map {
+                                                    if (it.id == exp.id) it.copy(settledUids = nextSettled) else it
+                                                }
+                                                onUpdateEventExpenses(
+                                                    item.event,
+                                                    updated,
+                                                    if (settled) "Marked unpaid" else "$shortName reimbursed"
+                                                )
+                                            },
+                                            shape = CircleShape,
+                                            color = if (settled) ext.sageBg else MaterialTheme.colorScheme.surfaceContainer,
+                                            border = BorderStroke(
+                                                0.7.dp,
+                                                if (settled) ext.sageInk.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
+                                            )
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                if (settled) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = ext.sageInk,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (settled) "$shortName settled" else "$shortName owes ${formatCents(exp.shareCents)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (settled) ext.sageInk else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                        if (canRemind) {
+                                            Surface(
+                                                onClick = {
+                                                    if (!alreadyReminded) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        remindedPairs = remindedPairs + pairKey
+                                                        onSendExpenseReminder(item.event, dUid, fullName, exp.shareCents, exp.title)
+                                                    }
+                                                },
+                                                shape = CircleShape,
+                                                color = if (alreadyReminded) ext.sageBg else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (alreadyReminded) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
+                                                        contentDescription = if (alreadyReminded) "Reminder sent" else "Remind $shortName",
+                                                        tint = if (alreadyReminded) ext.sageInk else MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (alreadyReminded) "Sent" else "Remind",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (alreadyReminded) ext.sageInk else MaterialTheme.colorScheme.onPrimaryContainer
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "debts_bottom_spacer") { Spacer(modifier = Modifier.height(8.dp)) }
+    }
+}
+

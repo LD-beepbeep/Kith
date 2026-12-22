@@ -85,7 +85,9 @@ import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
+import com.example.data.BirthdayHelper
 import com.example.ui.components.LocationSearchField
+import com.example.ui.components.PhotoCropDialog
 import com.example.ui.components.SpotifyTrackCard
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
@@ -410,6 +412,8 @@ fun ProfileSheet(
         shareHomeAddress: Boolean,
         shareBattery: Boolean,
         spinningTracks: List<SpinningTrackItem>,
+        birthdayMonth: Int?,
+        birthdayDay: Int?,
         quiet: Boolean
     ) -> Unit,
     onTogglePinPost: (String) -> Unit,
@@ -465,6 +469,9 @@ fun ProfileSheet(
         mutableStateOf(me?.shareHomeAddress ?: space.userAccount.shareHomeAddress)
     }
     var shareBattery by remember(shareBatteryInitial) { mutableStateOf(shareBatteryInitial) }
+    var birthdayMonth by remember(me) { mutableStateOf(me?.birthdayMonth ?: space.userAccount.birthdayMonth) }
+    var birthdayDay by remember(me) { mutableStateOf(me?.birthdayDay ?: space.userAccount.birthdayDay) }
+    var pendingAvatarCropUri by remember { mutableStateOf<Uri?>(null) }
 
     var albumTitle by remember { mutableStateOf("Camera Roll") }
     var albumCaption by remember { mutableStateOf("") }
@@ -474,8 +481,23 @@ fun ProfileSheet(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            onPrepareAvatarPhoto(uri) { b64 -> avatarPhotoB64 = b64 }
+            pendingAvatarCropUri = uri
         }
+    }
+
+    pendingAvatarCropUri?.let { uriToCrop ->
+        PhotoCropDialog(
+            sourceUri = uriToCrop,
+            title = "Crop profile photo",
+            isCircularMask = true,
+            allowAspectChange = false,
+            maxOutputDim = 512,
+            onDismiss = { pendingAvatarCropUri = null },
+            onCropped = { result ->
+                pendingAvatarCropUri = null
+                avatarPhotoB64 = result.jpegBase64
+            }
+        )
     }
 
     val collectionPicker = rememberLauncherForActivityResult(
@@ -522,7 +544,9 @@ fun ProfileSheet(
         homeLng,
         shareHomeAddress,
         shareBattery,
-        spinningTracks.toList()
+        spinningTracks.toList(),
+        birthdayMonth,
+        birthdayDay
     ) {
         if (!autoSaveProfile || subTab != 1 || displayName.isBlank()) return@LaunchedEffect
         if (!initialRenderSkipped) {
@@ -552,6 +576,8 @@ fun ProfileSheet(
             shareHomeAddress,
             shareBattery,
             spinningTracks.toList(),
+            birthdayMonth,
+            birthdayDay,
             true
         )
         autoSavedLabel = "Saved"
@@ -1001,6 +1027,56 @@ fun ProfileSheet(
                                 maxLines = 3,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            // Optional birthday (month & day only — shown in Countdowns)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (birthdayMonth != null && birthdayDay != null) {
+                                            "Birthday: ${BirthdayHelper.MONTH_SHORT[birthdayMonth!! - 1]} $birthdayDay"
+                                        } else {
+                                            "Birthday (optional, month & day)"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    if (birthdayMonth != null || birthdayDay != null) {
+                                        TextButton(onClick = {
+                                            birthdayMonth = null
+                                            birthdayDay = null
+                                        }) { Text("Clear") }
+                                    }
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(12) { idx ->
+                                        val m = idx + 1
+                                        KithTonalPill(
+                                            text = BirthdayHelper.MONTH_SHORT[idx],
+                                            selected = birthdayMonth == m,
+                                            onClick = {
+                                                birthdayMonth = m
+                                                val maxD = BirthdayHelper.maxDaysInMonth(m)
+                                                birthdayDay = (birthdayDay ?: 1).coerceIn(1, maxD)
+                                            }
+                                        )
+                                    }
+                                }
+                                birthdayMonth?.let { m ->
+                                    val maxD = BirthdayHelper.maxDaysInMonth(m)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(maxD) { idx ->
+                                            val d = idx + 1
+                                            KithTonalPill(
+                                                text = "$d",
+                                                selected = birthdayDay == d,
+                                                onClick = { birthdayDay = d }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1286,6 +1362,8 @@ fun ProfileSheet(
                                     shareHomeAddress,
                                     shareBattery,
                                     spinningTracks.toList(),
+                                    birthdayMonth,
+                                    birthdayDay,
                                     false
                                 )
                             },

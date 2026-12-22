@@ -65,6 +65,8 @@ import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
+import com.example.ui.components.CropAspectPreset
+import com.example.ui.components.PhotoCropDialog
 import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.theme.KithIcons
@@ -116,11 +118,29 @@ fun GroupSpaceDrawerSheet(
     var editIcon by remember(thread.id, thread.emoji) { mutableStateOf(thread.emoji) }
     var editCover by remember(thread.id, thread.coverPhotoB64) { mutableStateOf(thread.coverPhotoB64) }
     var editMembers by remember(thread.id, thread.memberUids) { mutableStateOf(thread.memberUids.toSet()) }
+    var pendingCoverCropUri by remember { mutableStateOf<Uri?>(null) }
 
     val coverPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) onPrepareCoverPhoto(uri) { b64 -> editCover = b64 }
+        if (uri != null) pendingCoverCropUri = uri
+    }
+
+    pendingCoverCropUri?.let { uriToCrop ->
+        PhotoCropDialog(
+            sourceUri = uriToCrop,
+            title = "Crop group picture",
+            isCircularMask = false,
+            allowAspectChange = true,
+            initialAspect = CropAspectPreset.WIDE,
+            availableAspects = listOf(CropAspectPreset.WIDE, CropAspectPreset.LANDSCAPE, CropAspectPreset.SQUARE),
+            maxOutputDim = 720,
+            onDismiss = { pendingCoverCropUri = null },
+            onCropped = { result ->
+                pendingCoverCropUri = null
+                editCover = result.jpegBase64
+            }
+        )
     }
 
     ModalBottomSheet(

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -209,6 +210,7 @@ fun UnifiedReactRespondSheet(
     replyLabel: String = "Reply",
     onReply: (() -> Unit)? = null,
     onShareToChat: (() -> Unit)? = null,
+    onCreateEvent: (() -> Unit)? = null,
     pinLabel: String? = null,
     onPin: (() -> Unit)? = null,
     infoLabel: String? = null,
@@ -326,6 +328,17 @@ fun UnifiedReactRespondSheet(
                             onClick = {
                                 onDismiss()
                                 onShareToChat()
+                            }
+                        )
+                    }
+                    if (onCreateEvent != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        UnifiedSheetRow(
+                            icon = Icons.Rounded.EventAvailable,
+                            label = "Turn into plan",
+                            onClick = {
+                                onDismiss()
+                                onCreateEvent()
                             }
                         )
                     }

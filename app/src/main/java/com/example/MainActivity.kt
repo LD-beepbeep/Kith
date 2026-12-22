@@ -154,6 +154,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.data.KithDiagnostics.installUncaughtHook()
+        com.example.data.KithDiagnostics.recordEvent("App", "MainActivity created")
         enableEdgeToEdge()
         captureDeepLink(intent)
         setContent {
@@ -525,7 +527,6 @@ private fun KithMainShell(
 
     var currentTab by remember { mutableStateOf(KithTab.FEED) }
     var plansInitialSection by remember { mutableStateOf(PlansSection.CALENDAR) }
-    var selectedThreadFilterId by remember { mutableStateOf<String?>(null) }
     var activeChatThreadId by remember { mutableStateOf<String?>(null) }
 
     var showProfileSheet by remember { mutableStateOf(false) }
@@ -534,6 +535,8 @@ private fun KithMainShell(
     var openSettingsToCircle by remember { mutableStateOf(false) }
     var showCircleSwitcher by remember { mutableStateOf(false) }
     var showAddCircleFlow by remember { mutableStateOf(false) }
+    var showAnnualRecap by remember { mutableStateOf(false) }
+    var pendingEventFromChat by remember { mutableStateOf<com.example.data.PlanDraft?>(null) }
 
     val freeFriendsCount = remember(space.members, currentUserId) {
         space.freeFriends(currentUserId).size
@@ -591,14 +594,19 @@ private fun KithMainShell(
             isBusy = isBusy,
             errorMessage = gateError,
             isAddingAdditionalCircle = true,
+            initialDisplayName = me?.displayName ?: space.userAccount.displayName,
+            initialHandle = me?.handle ?: space.userAccount.handle,
+            initialIconKey = me?.avatarEmoji ?: space.userAccount.avatarEmoji,
+            initialGenres = (me?.musicGenres ?: space.userAccount.musicGenres).distinct(),
+            initialArtists = (me?.topArtists ?: space.userAccount.topArtists).distinct(),
             onJoinWithInvite = { code, name, handle, iconKey, genres, artists ->
                 viewModel.joinWithInvite(
                     code = code,
                     displayName = name.ifBlank { me?.displayName ?: space.userAccount.displayName },
                     handle = handle.ifBlank { me?.handle ?: space.userAccount.handle },
                     emoji = me?.avatarEmoji ?: iconKey,
-                    genres = genres.ifEmpty { me?.musicGenres ?: space.userAccount.musicGenres },
-                    artists = artists.ifEmpty { me?.topArtists ?: space.userAccount.topArtists },
+                    genres = genres,
+                    artists = artists,
                     onSuccess = { showAddCircleFlow = false }
                 )
             },
@@ -609,8 +617,8 @@ private fun KithMainShell(
                     displayName = name.ifBlank { me?.displayName ?: space.userAccount.displayName },
                     handle = handle.ifBlank { me?.handle ?: space.userAccount.handle },
                     emoji = me?.avatarEmoji ?: iconKey,
-                    genres = genres.ifEmpty { me?.musicGenres ?: space.userAccount.musicGenres },
-                    artists = artists.ifEmpty { me?.topArtists ?: space.userAccount.topArtists },
+                    genres = genres,
+                    artists = artists,
                     seedStarterSpaces = seedStarter,
                     circleType = circleType,
                     onSuccess = { showAddCircleFlow = false }
@@ -837,8 +845,6 @@ private fun KithMainShell(
                                     isRecordingVoice = isRecordingVoice,
                                     playingClipId = playingClipId,
                                     isBusy = isBusy,
-                                    selectedThreadFilterId = selectedThreadFilterId,
-                                    onSelectThreadFilter = { selectedThreadFilterId = it },
                                     onMarkFeedSeen = { viewModel.markFeedSeen(it) },
                                     onToggleFreeStatus = { freeNow, note, hours ->
                                         viewModel.toggleFreeStatus(space, freeNow, note, hours)
@@ -891,6 +897,8 @@ private fun KithMainShell(
                                         viewModel.editComment(space.circle.id, post, commentId, newText)
                                     },
                                     defaultPhotoFilter = settings.defaultPhotoFilter,
+                                    showDecemberRecap = settings.showDecemberRecap,
+                                    onOpenAnnualRecap = { showAnnualRecap = true },
                                     onOpenPlansTab = {
                                         plansInitialSection = PlansSection.CALENDAR
                                         currentTab = KithTab.PLANS
@@ -973,6 +981,30 @@ private fun KithMainShell(
                                         activeChatThreadId = null
                                         currentTab = KithTab.MAP
                                     },
+                                    onCreatePollInThread = { thread, q, opts, multi ->
+                                        viewModel.createPoll(
+                                            space = space,
+                                            question = q,
+                                            category = "General",
+                                            options = opts,
+                                            allowMultiple = multi,
+                                            deadlineEpochMs = 0L,
+                                            linkedThread = if (thread.isGroup()) thread else null
+                                        )
+                                    },
+                                    onCreateEventFromMessage = { thread, msg ->
+                                        val cleanTitle = msg.text.ifBlank { msg.attachmentTitle.orEmpty() }
+                                            .trim()
+                                            .take(48)
+                                        pendingEventFromChat = com.example.data.PlanDraft(
+                                            title = cleanTitle,
+                                            description = "From chat message by ${msg.senderName}",
+                                            linkedThreadId = if (thread.isGroup()) thread.id else null
+                                        )
+                                        activeChatThreadId = null
+                                        plansInitialSection = PlansSection.CALENDAR
+                                        currentTab = KithTab.PLANS
+                                    },
                                     onSendFileMessage = { thread, uri, replyTo ->
                                         viewModel.sendFileMessage(context, space, thread, uri, replyTo)
                                     },
@@ -1052,11 +1084,11 @@ private fun KithMainShell(
                                     syncedProposalLocation = syncedProposalLocation,
                                     onResolveProposalGps = { viewModel.resolveGpsForProposal(context) },
                                     onClearProposalLocation = { viewModel.clearProposalLocation() },
-                                    onCreateEvent = { group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist ->
-                                        viewModel.createEvent(space, group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist)
+                                    onCreateEvent = { group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence ->
+                                        viewModel.createEvent(space, group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence)
                                     },
-                                    onEditEvent = { eventId, title, desc, cat, loc ->
-                                        viewModel.editEvent(space.circle.id, eventId, title, desc, cat, loc)
+                                    onEditEvent = { eventId, title, desc, cat, loc, recurrence ->
+                                        viewModel.editEvent(space.circle.id, eventId, title, desc, cat, loc, recurrence)
                                     },
                                     onDeleteEvent = { eventId -> viewModel.deleteEvent(space.circle.id, eventId) },
                                     onWrapUpEventMemory = { ev, note, uri, shareToFeed ->
@@ -1095,7 +1127,41 @@ private fun KithMainShell(
                                     },
                                     onSettleDebt = { bal ->
                                         viewModel.settleAllWithMember(space, bal.otherUid, bal.otherName)
-                                    }
+                                    },
+                                    onSendDebtReminder = { bal ->
+                                        viewModel.sendDebtReminder(
+                                            space = space,
+                                            recipientUid = bal.otherUid,
+                                            recipientName = bal.otherName,
+                                            amountCents = kotlin.math.abs(bal.netCents)
+                                        )
+                                    },
+                                    onSendExpenseReminder = { ev, recUid, recName, cents, expTitle ->
+                                        viewModel.sendDebtReminder(
+                                            space = space,
+                                            recipientUid = recUid,
+                                            recipientName = recName,
+                                            amountCents = cents,
+                                            eventId = ev.id,
+                                            eventTitle = "$expTitle (${ev.title})"
+                                        )
+                                    },
+                                    planDraft = remember(settings.planDraftRaw) { com.example.data.PlanDraft.decode(settings.planDraftRaw) },
+                                    onSavePlanDraft = { viewModel.savePlanDraft(it) },
+                                    onClearPlanDraft = { viewModel.clearPlanDraft() },
+                                    customTemplates = remember(settings.customPlanTemplatesRaw) {
+                                        com.example.data.ChecklistTemplate.decodeList(settings.customPlanTemplatesRaw)
+                                    },
+                                    onSaveCustomTemplate = { viewModel.saveCustomPlanTemplate(it) },
+                                    onDeleteCustomTemplate = { viewModel.deleteCustomPlanTemplate(it) },
+                                    onStartDm = { friend ->
+                                        viewModel.startDm(space, friend) { threadId ->
+                                            activeChatThreadId = threadId
+                                            currentTab = KithTab.CHATS
+                                        }
+                                    },
+                                    prefillEventDraft = pendingEventFromChat,
+                                    onConsumePrefillEventDraft = { pendingEventFromChat = null }
                                 )
                             }
                         }
@@ -1156,7 +1222,7 @@ private fun KithMainShell(
             onPrepareAvatarPhoto = { uri, onReady -> viewModel.prepareAvatarPhoto(context, uri, onReady) },
             onResolveSpotify = { url -> viewModel.resolveSpotifyLink(url) },
             autoSaveProfile = settings.autoSaveProfile,
-            onSaveProfile = { name, handle, bio, iconKey, photoB64, interests, genres, artists, sProfile, sTitle, sArtist, sUrl, sArt, homeLabel, homeLat, homeLng, shareHome, shareBattery, tracks, quiet ->
+            onSaveProfile = { name, handle, bio, iconKey, photoB64, interests, genres, artists, sProfile, sTitle, sArtist, sUrl, sArt, homeLabel, homeLat, homeLng, shareHome, shareBattery, tracks, bMonth, bDay, quiet ->
                 viewModel.updateProfileAndMusic(
                     space = space,
                     displayName = name,
@@ -1178,6 +1244,9 @@ private fun KithMainShell(
                     shareHomeAddress = shareHome,
                     shareBattery = shareBattery,
                     spinningTracks = tracks,
+                    birthdayMonth = bMonth,
+                    birthdayDay = bDay,
+                    updateBirthday = true,
                     quiet = quiet
                 )
             },
@@ -1213,6 +1282,10 @@ private fun KithMainShell(
             onSetHapticsEnabled = { viewModel.setHapticsEnabled(it) },
             onSetAutoSaveProfile = { viewModel.setAutoSaveProfile(it) },
             onResyncPushNotifications = { viewModel.resyncPushNotifications() },
+            onClearPlanDraft = { viewModel.clearPlanDraft() },
+            onSetShowDecemberRecap = { viewModel.setShowDecemberRecap(it) },
+            onOpenAnnualRecap = { showAnnualRecap = true },
+            onShowMessage = { viewModel.reportActionMessage(it) },
             onSetNotificationToggle = { cat, enabled -> viewModel.setNotificationToggle(cat, enabled) },
             onSaveHomeSettings = { label, lat, lng, shareHome ->
                 val me = space.currentMember
@@ -1271,7 +1344,6 @@ private fun KithMainShell(
             activeCircleId = space.circle.id,
             onSelectCircle = { circle ->
                 activeChatThreadId = null
-                selectedThreadFilterId = null
                 viewModel.switchCircle(circle.id)
             },
             onOpenCircleSettings = {
@@ -1280,6 +1352,28 @@ private fun KithMainShell(
             },
             onAddAnotherCircle = { showAddCircleFlow = true },
             onDismiss = { showCircleSwitcher = false }
+        )
+    }
+
+    if (showAnnualRecap) {
+        val recapStats = remember(space) { com.example.data.AnnualRecapHelper.computeAnnualRecap(space) }
+        val shareTargetThread = remember(space.groupThreads, space.threads) {
+            space.groupThreads.firstOrNull() ?: space.threads.firstOrNull()
+        }
+        com.example.ui.components.AnnualRecapSheet(
+            stats = recapStats,
+            onShareToChat = shareTargetThread?.let { target ->
+                { summaryText ->
+                    viewModel.sendChatMessage(
+                        space = space,
+                        thread = target,
+                        text = summaryText,
+                        messageType = com.example.data.model.ChatMessageType.TEXT
+                    )
+                    viewModel.reportActionMessage("Posted recap to ${target.title}")
+                }
+            },
+            onDismiss = { showAnnualRecap = false }
         )
     }
 }

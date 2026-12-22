@@ -161,7 +161,8 @@ class KithPlanningRepository(private val core: KithRepository) {
         latitude: Double?,
         longitude: Double?,
         checklistItems: List<String>,
-        circleMemberUids: List<String>
+        circleMemberUids: List<String>,
+        recurrenceRule: String = "NONE"
     ): Result<String> {
         var path = "circles/$circleId/events"
         return try {
@@ -203,6 +204,7 @@ class KithPlanningRepository(private val core: KithRepository) {
                 put("maybeUids", emptyList<String>())
                 put("declinedUids", emptyList<String>())
                 put("checklistItems", checklistItems.map { it.trim() }.filter { it.isNotBlank() }.take(30))
+                put("recurrenceRule", EventRecurrence.fromRaw(recurrenceRule).name)
                 put("wrappedUp", false)
                 put("memberUids", targetMembers)
                 put("createdAt", FieldValue.serverTimestamp())
@@ -225,7 +227,8 @@ class KithPlanningRepository(private val core: KithRepository) {
         description: String,
         category: EventCategory,
         locationName: String,
-        eventDateEpochMs: Long? = null
+        eventDateEpochMs: Long? = null,
+        recurrenceRule: String? = null
     ): Result<Unit> {
         val path = "circles/$circleId/events/$eventId"
         return try {
@@ -238,6 +241,9 @@ class KithPlanningRepository(private val core: KithRepository) {
                 put("category", category.name)
                 if (eventDateEpochMs != null && eventDateEpochMs > 0L) {
                     put("eventDateEpochMs", eventDateEpochMs)
+                }
+                if (recurrenceRule != null) {
+                    put("recurrenceRule", EventRecurrence.fromRaw(recurrenceRule).name)
                 }
                 put("locationName", locationName.trim().take(100).ifBlank { "TBD" })
                 put("updatedAt", FieldValue.serverTimestamp())
@@ -456,6 +462,49 @@ class KithPlanningRepository(private val core: KithRepository) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendDebtReminder(
+        circleId: String,
+        senderName: String,
+        recipientUid: String,
+        recipientName: String,
+        amountCents: Long,
+        eventId: String? = null,
+        eventTitle: String? = null
+    ): Result<Unit> {
+        val docRef = db.collection("circles").document(circleId).collection("debtReminders").document()
+        val path = docRef.path
+        return try {
+            val senderId = core.requireUserId()
+            if (recipientUid.isBlank() || recipientUid == senderId || amountCents <= 0L) {
+                return Result.failure(IllegalArgumentException("Invalid reminder target"))
+            }
+            val euros = String.format(java.util.Locale.getDefault(), "€%.2f", amountCents / 100.0)
+            val body = if (!eventTitle.isNullOrBlank()) {
+                "Quick friendly reminder about $euros from \"$eventTitle\" — no rush!"
+            } else {
+                "Quick friendly reminder about $euros — whenever you get a moment!"
+            }
+            val data = buildMap<String, Any> {
+                put("circleId", circleId)
+                put("senderId", senderId)
+                put("senderName", senderName.trim().ifBlank { "A friend" }.take(50))
+                put("recipientId", recipientUid)
+                put("recipientName", recipientName.trim().ifBlank { "Friend" }.take(50))
+                put("amountCents", amountCents.coerceAtMost(10_000_000L))
+                put("message", body.take(200))
+                if (!eventId.isNullOrBlank()) put("eventId", eventId.take(128))
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+            docRef.set(data).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }

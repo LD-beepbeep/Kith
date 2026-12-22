@@ -842,7 +842,10 @@ class KithRepository(
         homeLng: Double? = null,
         shareHomeAddress: Boolean? = null,
         shareBattery: Boolean? = null,
-        spinningTracks: List<SpinningTrackItem>? = null
+        spinningTracks: List<SpinningTrackItem>? = null,
+        birthdayMonth: Int? = null,
+        birthdayDay: Int? = null,
+        updateBirthday: Boolean = false
     ): Result<Unit> {
         var path = "circles/$circleId/members"
         return try {
@@ -910,6 +913,15 @@ class KithRepository(
                 }
                 shareHomeAddress?.let { put("shareHomeAddress", it) }
                 shareBattery?.let { put("shareBattery", it) }
+                if (updateBirthday) {
+                    if (BirthdayHelper.isValidMonthDay(birthdayMonth, birthdayDay)) {
+                        put("birthdayMonth", birthdayMonth!!)
+                        put("birthdayDay", birthdayDay!!)
+                    } else {
+                        put("birthdayMonth", FieldValue.delete())
+                        put("birthdayDay", FieldValue.delete())
+                    }
+                }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
 
@@ -938,6 +950,15 @@ class KithRepository(
                 }
                 shareHomeAddress?.let { put("shareHomeAddress", it) }
                 shareBattery?.let { put("shareBattery", it) }
+                if (updateBirthday) {
+                    if (BirthdayHelper.isValidMonthDay(birthdayMonth, birthdayDay)) {
+                        put("birthdayMonth", birthdayMonth!!)
+                        put("birthdayDay", birthdayDay!!)
+                    } else {
+                        put("birthdayMonth", FieldValue.delete())
+                        put("birthdayDay", FieldValue.delete())
+                    }
+                }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
 

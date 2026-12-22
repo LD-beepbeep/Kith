@@ -30,66 +30,107 @@ const CHANNEL_BY_CATEGORY = {
  * Sends FCM multicast pushes to all opted-in devices of targetUids (excluding actorUid).
  * Automatically prunes invalid/unregistered device tokens.
  */
-async function sendCirclePush({ targetUids, actorUid, category, title, body, data = {} }) {
+async function sendCirclePush({
+  targetUids,
+  actorUid,
+  category,
+  title,
+  body,
+  data = {},
+  isGroupMessage = false,
+  messageText = "",
+  replyToSenderName = "",
+}) {
   const recipients = [...new Set((targetUids || []).filter((uid) => uid && uid !== actorUid))];
   if (!recipients.length) return;
 
   const prefKey = PREF_KEY_BY_CATEGORY[category];
   const channelId = CHANNEL_BY_CATEGORY[category] || "kith_messages";
-  const tokenRefs = [];
+  const lowerText = String(messageText || body || "").toLowerCase();
+  const hasBroadcastMention = lowerText.includes("@all") || lowerText.includes("@everyone") || lowerText.includes("@here");
+  const lowerReplyName = String(replyToSenderName || "").trim().toLowerCase();
+  const burstRefs = [];
+  const immediateRefs = [];
 
   await Promise.all(
     recipients.map(async (uid) => {
-      const snap = await db.collection("users").doc(uid).collection("devices").get();
-      snap.forEach((doc) => {
+      const [devicesSnap, userDoc] = await Promise.all([
+        db.collection("users").doc(uid).collection("devices").get(),
+        isGroupMessage ? db.collection("users").doc(uid).get().catch(() => null) : Promise.resolve(null),
+      ]);
+      const userData = userDoc && userDoc.exists ? userDoc.data() : null;
+      const firstName = String(userData?.displayName || "").trim().split(/\s+/)[0]?.toLowerCase() || "";
+      const handle = String(userData?.handle || "").replace(/^@/, "").trim().toLowerCase();
+      const isMentionedOrReplied =
+        hasBroadcastMention ||
+        (firstName.length >= 2 && lowerText.includes(`@${firstName}`)) ||
+        (handle.length >= 2 && lowerText.includes(`@${handle}`)) ||
+        (lowerReplyName && firstName.length >= 2 && lowerReplyName.startsWith(firstName));
+
+      devicesSnap.forEach((doc) => {
         const d = doc.data();
         if (!d || typeof d.token !== "string" || d.token.length < 10) return;
         if (prefKey && d[prefKey] === false) return;
-        tokenRefs.push({ ref: doc.ref, token: d.token });
+        // Respect "Only @mentions in groups" — DMs, replies, @mentions, and free pings always come through
+        if (isGroupMessage && d.onlyMentionsInGroups === true && !isMentionedOrReplied) return;
+
+        if (isGroupMessage && d.groupBurstAlerts !== false && !isMentionedOrReplied) {
+          burstRefs.push({ ref: doc.ref, token: d.token });
+        } else {
+          immediateRefs.push({ ref: doc.ref, token: d.token });
+        }
       });
     })
   );
 
-  if (!tokenRefs.length) return;
-
-  const tokens = tokenRefs.map((entry) => entry.token);
   const payloadData = Object.fromEntries(
     Object.entries({ category, title, body, ...data })
       .filter(([, v]) => v !== undefined && v !== null)
       .map(([k, v]) => [k, String(v)])
   );
 
-  const response = await getMessaging().sendEachForMulticast({
-    tokens,
-    notification: { title, body },
-    data: payloadData,
-    android: {
-      priority: category === "messages" || category === "free" ? "high" : "normal",
-      ttl: 3600 * 1000 * 24,
-      notification: {
-        channelId,
-        icon: "ic_kith_notif",
-        sound: "default",
-        tag: payloadData.threadId || payloadData.eventId || category,
-        clickAction: "OPEN_KITH_ACTIVITY",
+  const sendBatch = async (refs, collapseGroup) => {
+    if (!refs.length) return;
+    const isHigh = !collapseGroup && (category === "messages" || category === "free");
+    const response = await getMessaging().sendEachForMulticast({
+      tokens: refs.map((entry) => entry.token),
+      notification: { title, body },
+      data: payloadData,
+      android: {
+        priority: isHigh ? "high" : "normal",
+        collapseKey: collapseGroup ? (payloadData.threadId || category) : undefined,
+        ttl: 3600 * 1000 * 24,
+        notification: {
+          channelId,
+          icon: "ic_kith_notif",
+          sound: "default",
+          tag: payloadData.threadId || payloadData.eventId || category,
+          clickAction: "OPEN_KITH_ACTIVITY",
+        },
       },
-    },
-  });
+    });
 
-  const staleDeletes = [];
-  response.responses.forEach((res, idx) => {
-    if (!res.success && res.error) {
-      const code = res.error.code;
-      if (
-        code === "messaging/registration-token-not-registered" ||
-        code === "messaging/invalid-registration-token"
-      ) {
-        staleDeletes.push(tokenRefs[idx].ref.delete().catch(() => {}));
+    const staleDeletes = [];
+    response.responses.forEach((res, idx) => {
+      if (!res.success && res.error) {
+        const code = res.error.code;
+        if (
+          code === "messaging/registration-token-not-registered" ||
+          code === "messaging/invalid-registration-token"
+        ) {
+          staleDeletes.push(refs[idx].ref.delete().catch(() => {}));
+        }
       }
-    }
-  });
-  await Promise.all(staleDeletes);
+    });
+    await Promise.all(staleDeletes);
+  };
+
+  await Promise.all([
+    sendBatch(immediateRefs, false),
+    sendBatch(burstRefs, true),
+  ]);
 }
+
 
 exports.onMessageCreated = onDocumentCreated(
   { document: "circles/{circleId}/threads/{threadId}/messages/{messageId}", database: DATABASE_ID },
@@ -102,12 +143,16 @@ exports.onMessageCreated = onDocumentCreated(
       msg.messageType === "MUSIC" ? `Shared a song: ${msg.attachmentTitle || msg.text || ""}` :
       msg.messageType === "FILE" ? `Sent a file: ${msg.attachmentTitle || "Attachment"}` :
       msg.text || "New message";
+    const isGroupMessage = Array.isArray(msg.memberUids) && msg.memberUids.length > 2;
     await sendCirclePush({
       targetUids: msg.memberUids,
       actorUid: msg.senderId,
       category: "messages",
       title: msg.senderName || "New message",
       body,
+      isGroupMessage,
+      messageText: msg.text || "",
+      replyToSenderName: msg.replyToSenderName || "",
       data: {
         tab: "chats",
         circleId: event.params.circleId,
@@ -223,3 +268,25 @@ exports.onMemberFreePing = onDocumentUpdated(
     });
   }
 );
+
+exports.onDebtReminderCreated = onDocumentCreated(
+  { document: "circles/{circleId}/debtReminders/{reminderId}", database: DATABASE_ID },
+  async (event) => {
+    const r = event.data?.data();
+    if (!r || !r.recipientId) return;
+    const euros = (Number(r.amountCents || 0) / 100).toFixed(2);
+    await sendCirclePush({
+      targetUids: [r.recipientId],
+      actorUid: r.senderId,
+      category: "events",
+      title: `Friendly nudge from ${r.senderName || "a friend"}`,
+      body: r.message || `Quick reminder about €${euros} — no rush!`,
+      data: {
+        tab: "plans",
+        circleId: event.params.circleId,
+        eventId: r.eventId || event.params.reminderId,
+      },
+    });
+  }
+);
+

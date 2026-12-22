@@ -73,6 +73,11 @@ fun CircleGateScreen(
     isBusy: Boolean,
     errorMessage: String?,
     isAddingAdditionalCircle: Boolean = false,
+    initialDisplayName: String = "",
+    initialHandle: String = "",
+    initialIconKey: String = "leaf",
+    initialGenres: List<String> = emptyList(),
+    initialArtists: List<String> = emptyList(),
     onJoinWithInvite: (
         code: String,
         displayName: String,
@@ -94,7 +99,9 @@ fun CircleGateScreen(
     ) -> Unit,
     onBackOrSignOut: () -> Unit
 ) {
-    val defaultName = remember { Firebase.auth.currentUser?.displayName?.take(40).orEmpty() }
+    val defaultName = remember(initialDisplayName) {
+        initialDisplayName.ifBlank { Firebase.auth.currentUser?.displayName?.take(40).orEmpty() }
+    }
     val reducedMotion = LocalKithReducedMotion.current
 
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Join with Invite, 1 = Create Circle
@@ -104,15 +111,19 @@ fun CircleGateScreen(
     var circleType by remember { mutableStateOf("FRIENDS") }
     var seedStarterGroup by remember { mutableStateOf(true) }
 
-    var displayName by remember { mutableStateOf(defaultName) }
-    var handle by remember {
+    var displayName by remember(defaultName) { mutableStateOf(defaultName) }
+    var handle by remember(initialHandle, defaultName) {
         mutableStateOf(
-            defaultName.lowercase().replace(Regex("[^a-z0-9]"), "").take(16)
+            initialHandle.ifBlank { defaultName.lowercase().replace(Regex("[^a-z0-9]"), "").take(16) }
         )
     }
-    var selectedIconKey by remember { mutableStateOf("leaf") }
-    val selectedGenres = remember { mutableStateListOf("Indie Folk", "Neo-Soul") }
-    var artistsInput by remember { mutableStateOf("Khruangbin, Frank Ocean, Phoebe Bridgers") }
+    var selectedIconKey by remember(initialIconKey) { mutableStateOf(initialIconKey.ifBlank { "leaf" }) }
+    val selectedGenres = remember(initialGenres) {
+        mutableStateListOf<String>().apply { addAll(initialGenres.distinct()) }
+    }
+    var artistsInput by remember(initialArtists) {
+        mutableStateOf(initialArtists.joinToString(", "))
+    }
 
     Box(
         modifier = Modifier

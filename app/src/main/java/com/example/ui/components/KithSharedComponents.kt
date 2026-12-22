@@ -104,7 +104,12 @@ import java.util.Date
 import java.util.Locale
 
 private object Base64BitmapCache {
-    private val cache = LruCache<Int, ImageBitmap>(72)
+    // 16 MB byte-weighted LRU cache: keeps small avatars abundant while bounding memory for large photos
+    private const val MAX_CACHE_BYTES = 16 * 1024 * 1024
+    private val cache = object : LruCache<Int, ImageBitmap>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: Int, value: ImageBitmap): Int =
+            (value.width * value.height * 4).coerceAtLeast(1024)
+    }
 
     fun cacheKey(base64: String): Int =
         base64.hashCode() xor (base64.length * 31) xor (base64.getOrNull(base64.length / 2)?.code ?: 0)

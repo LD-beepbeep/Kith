@@ -58,6 +58,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -110,10 +111,14 @@ fun CountdownsTab(
     isAdmin: Boolean,
     onEditCountdown: (countdownId: String, title: String, category: CountdownCategory, note: String) -> Unit,
     onDeleteCountdown: (CircleCountdown) -> Unit,
-    onOpenCreateCountdown: () -> Unit
+    onOpenCreateCountdown: () -> Unit,
+    onMessageMember: (com.example.data.model.CircleMember) -> Unit = {}
 ) {
     val extColors = LocalKithExtendedColors.current
-    val now = remember(space.countdowns) { System.currentTimeMillis() }
+    val now = remember(space.countdowns, space.members) { System.currentTimeMillis() }
+    val birthdays = remember(space.members, now) {
+        com.example.data.BirthdayHelper.computeUpcomingBirthdays(space.members, now)
+    }
     var editingTarget by remember { mutableStateOf<CircleCountdown?>(null) }
     var deletingTarget by remember { mutableStateOf<CircleCountdown?>(null) }
 
@@ -122,7 +127,89 @@ fun CountdownsTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp + LocalKithBottomNavPadding.current),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (space.countdowns.isEmpty()) {
+        if (birthdays.isNotEmpty()) {
+            item(key = "birthdays_header") {
+                Text(
+                    text = "Birthdays",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                )
+            }
+            items(birthdays, key = { "bday_${it.userId}" }) { bday ->
+                val member = space.members.firstOrNull { it.userId == bday.userId }
+                KithSurfaceCard(
+                    contentPadding = PaddingValues(14.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    containerColor = if (bday.isToday) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.surfaceContainerLowest,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (bday.isToday) MaterialTheme.colorScheme.primary else extColors.sageBg,
+                            modifier = Modifier.size(58.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = if (bday.isToday) "Today" else "${bday.daysRemaining}",
+                                    style = if (bday.isToday) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (bday.isToday) MaterialTheme.colorScheme.onPrimary else extColors.sageInk
+                                )
+                                if (!bday.isToday) {
+                                    Text(
+                                        text = if (bday.daysRemaining == 1L) "day" else "days",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extColors.sageInk.copy(alpha = 0.8f)
+                                    )
+                                }
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = KithIcons.countdownIcon("BIRTHDAY"),
+                                    contentDescription = "Birthday",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (bday.userId == currentUserId) "Your birthday" else "${bday.displayName}'s birthday",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = bday.dateLabel(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (bday.userId != currentUserId && member != null) {
+                            KithTonalPill(
+                                text = if (bday.isToday) "Wish" else "Chat",
+                                onClick = { onMessageMember(member) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (space.countdowns.isEmpty() && birthdays.isEmpty()) {
             item(key = "empty_countdowns") {
                 KithEmptyState(
                     icon = Icons.Rounded.Timer,
@@ -132,7 +219,18 @@ fun CountdownsTab(
                     onAction = onOpenCreateCountdown
                 )
             }
-        } else {
+        } else if (space.countdowns.isNotEmpty()) {
+            if (birthdays.isNotEmpty()) {
+                item(key = "countdowns_header") {
+                    Text(
+                        text = "Circle countdowns",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+                    )
+                }
+            }
             items(space.countdowns, key = { it.id }) { cd ->
                 val cat = cd.categoryEnum()
                 val daysLeft = cd.daysRemaining(now)
@@ -1045,6 +1143,7 @@ fun CreateBucketItemSheet(
     var locationName by remember { mutableStateOf("") }
     var categoryKey by remember { mutableStateOf("spark") }
     var selectedGroup by remember { mutableStateOf<ChatThread?>(null) }
+    var showTemplates by remember { mutableStateOf(false) }
     val iconChoices = remember { KithIcons.groupOptions + KithIcons.avatarOptions.take(4) }
 
     ModalBottomSheet(
@@ -1060,7 +1159,37 @@ fun CreateBucketItemSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Add list idea", style = MaterialTheme.typography.headlineSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Add list idea", style = MaterialTheme.typography.headlineSmall)
+                KithTonalPill(
+                    text = "Templates",
+                    selected = showTemplates,
+                    onClick = { showTemplates = !showTemplates }
+                )
+            }
+            if (showTemplates) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.PlanTemplates.listIdeas.forEach { tpl ->
+                        KithTonalPill(
+                            text = tpl.label,
+                            icon = KithIcons.resolveIcon(tpl.iconKey),
+                            onClick = {
+                                title = tpl.defaultTitle
+                                description = tpl.items.firstOrNull().orEmpty()
+                                categoryKey = tpl.iconKey
+                                showTemplates = false
+                            }
+                        )
+                    }
+                }
+            }
             KithTextField(
                 value = title,
                 onValueChange = { title = it },

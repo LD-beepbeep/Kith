@@ -756,9 +756,20 @@ class KithViewModel(
             "polls" -> settings.value.copy(notifyPolls = enabled)
             "events" -> settings.value.copy(notifyEventsCountdowns = enabled)
             "bucket" -> settings.value.copy(notifyBucketList = enabled)
+            "burst" -> settings.value.copy(groupBurstAlerts = enabled)
+            "mentions_only" -> settings.value.copy(onlyMentionsInGroups = enabled)
             else -> settings.value
         }
+        com.example.data.KithDiagnostics.recordEvent("Settings", "Notification $category = $enabled")
         com.example.data.KithMessagingService.syncCurrentToken(appContext, updated)
+    }
+
+    fun setShowDecemberRecap(enabled: Boolean) = viewModelScope.launch {
+        settingsPreferences.setShowDecemberRecap(enabled)
+    }
+
+    fun reportActionMessage(message: String) {
+        _actionMessage.value = message
     }
 
     fun setShowReadReceipts(enabled: Boolean) = viewModelScope.launch {
@@ -783,6 +794,28 @@ class KithViewModel(
 
     fun setAutoSaveProfile(enabled: Boolean) = viewModelScope.launch {
         settingsPreferences.setAutoSaveProfile(enabled)
+    }
+
+    fun savePlanDraft(draft: com.example.data.PlanDraft) = viewModelScope.launch {
+        if (draft.hasMeaningfulContent()) {
+            settingsPreferences.savePlanDraft(draft.copy(savedAtMs = System.currentTimeMillis()).encode())
+        } else {
+            settingsPreferences.clearPlanDraft()
+        }
+    }
+
+    fun clearPlanDraft() = viewModelScope.launch {
+        settingsPreferences.clearPlanDraft()
+    }
+
+    fun saveCustomPlanTemplate(template: com.example.data.ChecklistTemplate) = viewModelScope.launch {
+        settingsPreferences.saveCustomPlanTemplate(template)
+        _actionMessage.value = "Saved \"${template.label}\" as template"
+    }
+
+    fun deleteCustomPlanTemplate(templateId: String) = viewModelScope.launch {
+        settingsPreferences.deleteCustomPlanTemplate(templateId)
+        _actionMessage.value = "Template removed"
     }
 
     fun resyncPushNotifications() = viewModelScope.launch {
@@ -1762,7 +1795,8 @@ class KithViewModel(
         locationName: String,
         latitude: Double?,
         longitude: Double?,
-        checklistItems: List<String>
+        checklistItems: List<String>,
+        recurrenceRule: String = "NONE"
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -1781,9 +1815,11 @@ class KithViewModel(
                 latitude = latitude,
                 longitude = longitude,
                 checklistItems = checklistItems,
-                circleMemberUids = space.circle.memberUids
+                circleMemberUids = space.circle.memberUids,
+                recurrenceRule = recurrenceRule
             ).onSuccess {
                 _syncedProposalLocation.value = null
+                settingsPreferences.clearPlanDraft()
                 if (linkedThread != null) {
                     val dateMs = proposedDateEpochs.minOrNull() ?: eventDateEpochMs
                     val dateLabel = if (dateMs > 0L) {
@@ -1827,10 +1863,19 @@ class KithViewModel(
         title: String,
         description: String,
         category: EventCategory,
-        locationName: String
+        locationName: String,
+        recurrenceRule: String? = null
     ) {
         viewModelScope.launch {
-            planningRepository.editEvent(circleId, eventId, title, description, category, locationName)
+            planningRepository.editEvent(
+                circleId = circleId,
+                eventId = eventId,
+                title = title,
+                description = description,
+                category = category,
+                locationName = locationName,
+                recurrenceRule = recurrenceRule
+            )
                 .onSuccess { _actionMessage.value = "Plan updated" }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update plan." }
         }
@@ -2016,6 +2061,33 @@ class KithViewModel(
             }
             if (touched > 0) {
                 _actionMessage.value = "Settled up with $otherName"
+            }
+        }
+    }
+
+    fun sendDebtReminder(
+        space: CircleSpaceData,
+        recipientUid: String,
+        recipientName: String,
+        amountCents: Long,
+        eventId: String? = null,
+        eventTitle: String? = null
+    ) {
+        viewModelScope.launch {
+            val senderName = space.currentMember?.displayName
+                ?: space.userAccount.displayName.ifBlank { "A friend" }
+            planningRepository.sendDebtReminder(
+                circleId = space.circle.id,
+                senderName = senderName,
+                recipientUid = recipientUid,
+                recipientName = recipientName,
+                amountCents = amountCents,
+                eventId = eventId,
+                eventTitle = eventTitle
+            ).onSuccess {
+                _actionMessage.value = "Friendly reminder sent to $recipientName"
+            }.onFailure {
+                _actionMessage.value = "Could not send reminder right now"
             }
         }
     }
@@ -2278,6 +2350,9 @@ class KithViewModel(
         shareHomeAddress: Boolean = false,
         shareBattery: Boolean = settings.value.shareBattery,
         spinningTracks: List<SpinningTrackItem>? = null,
+        birthdayMonth: Int? = null,
+        birthdayDay: Int? = null,
+        updateBirthday: Boolean = false,
         quiet: Boolean = false
     ) {
         viewModelScope.launch {
@@ -2309,7 +2384,10 @@ class KithViewModel(
                 homeLng = finalHomeLng,
                 shareHomeAddress = shareHomeAddress,
                 shareBattery = shareBattery,
-                spinningTracks = spinningTracks
+                spinningTracks = spinningTracks,
+                birthdayMonth = birthdayMonth,
+                birthdayDay = birthdayDay,
+                updateBirthday = updateBirthday
             ).onSuccess {
                 settingsPreferences.setShareBattery(shareBattery)
                 if (!quiet) {

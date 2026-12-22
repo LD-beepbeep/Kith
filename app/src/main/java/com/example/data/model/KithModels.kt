@@ -251,6 +251,8 @@ data class UserAccount(
     val homeLng: Double? = null,
     val shareHomeAddress: Boolean = false,
     val shareBattery: Boolean = false,
+    val birthdayMonth: Int? = null,
+    val birthdayDay: Int? = null,
     val onboardingDone: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -329,6 +331,8 @@ data class CircleMember(
     val homeLat: Double? = null,
     val homeLng: Double? = null,
     val shareHomeAddress: Boolean = false,
+    val birthdayMonth: Int? = null,
+    val birthdayDay: Int? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -578,6 +582,7 @@ data class CircleEvent(
     val declinedUids: List<String> = emptyList(),
     val checklistItems: List<String> = emptyList(),
     val expenseEntries: List<String> = emptyList(),
+    val recurrenceRule: String = "NONE",
     val wrappedUp: Boolean = false,
     val memoryNote: String? = null,
     val memoryPhotoB64: String? = null,

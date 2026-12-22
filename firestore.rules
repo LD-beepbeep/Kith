@@ -80,6 +80,8 @@ service cloud.firestore {
              (!('homeLng' in data) || (data.homeLng is number && data.homeLng >= -180 && data.homeLng <= 180)) &&
              (!('shareHomeAddress' in data) || data.shareHomeAddress is bool) &&
              (!('shareBattery' in data) || data.shareBattery is bool) &&
+             (!('birthdayMonth' in data) || (data.birthdayMonth is int && data.birthdayMonth >= 1 && data.birthdayMonth <= 12)) &&
+             (!('birthdayDay' in data) || (data.birthdayDay is int && data.birthdayDay >= 1 && data.birthdayDay <= 31)) &&
              (!('onboardingDone' in data) || data.onboardingDone is bool) &&
              isBoundedStringList(data.musicGenres, 16) &&
              isBoundedStringList(data.topArtists, 16) &&
@@ -147,6 +149,8 @@ service cloud.firestore {
              (!('homeLat' in data) || (data.homeLat is number && data.homeLat >= -90 && data.homeLat <= 90)) &&
              (!('homeLng' in data) || (data.homeLng is number && data.homeLng >= -180 && data.homeLng <= 180)) &&
              (!('shareHomeAddress' in data) || data.shareHomeAddress is bool) &&
+             (!('birthdayMonth' in data) || (data.birthdayMonth is int && data.birthdayMonth >= 1 && data.birthdayMonth <= 12)) &&
+             (!('birthdayDay' in data) || (data.birthdayDay is int && data.birthdayDay >= 1 && data.birthdayDay <= 31)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -292,6 +296,7 @@ service cloud.firestore {
              isBoundedStringList(data.declinedUids, 50) &&
              isBoundedStringList(data.checklistItems, 30) &&
              (!('expenseEntries' in data) || isBoundedStringList(data.expenseEntries, 80)) &&
+             (!('recurrenceRule' in data) || (data.recurrenceRule is string && data.recurrenceRule in ['NONE', 'WEEKLY', 'BIWEEKLY', 'MONTHLY'])) &&
              (!('wrappedUp' in data) || data.wrappedUp is bool) &&
              (!('memoryNote' in data) || (data.memoryNote is string && data.memoryNote.size() <= 300)) &&
              (!('memoryPhotoB64' in data) || (data.memoryPhotoB64 is string && data.memoryPhotoB64.size() <= 280000)) &&
@@ -386,6 +391,19 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidDebtReminder(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.senderId is string && isValidId(data.senderId) &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
+             data.recipientId is string && isValidId(data.recipientId) &&
+             data.recipientId != data.senderId &&
+             data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 50 &&
+             data.amountCents is int && data.amountCents > 0 && data.amountCents <= 10000000 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 200 &&
+             (!('eventId' in data) || (data.eventId is string && data.eventId.size() <= 128)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
     // --- Collection Rules ---
 
     function isValidPushDevice(data) {
@@ -397,6 +415,8 @@ service cloud.firestore {
              (!('notifyPolls' in data) || data.notifyPolls is bool) &&
              (!('notifyEventsCountdowns' in data) || data.notifyEventsCountdowns is bool) &&
              (!('notifyBucketList' in data) || data.notifyBucketList is bool) &&
+             (!('groupBurstAlerts' in data) || data.groupBurstAlerts is bool) &&
+             (!('onlyMentionsInGroups' in data) || data.onlyMentionsInGroups is bool) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -654,7 +674,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          (
                            ((existing().creatorId == request.auth.uid || isCircleAdmin(circleId)) &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'status', 'eventDateEpochMs', 'proposedDateEpochs', 'dateVoteEntries', 'locationName', 'latitude', 'longitude', 'goingUids', 'maybeUids', 'declinedUids', 'checklistItems', 'expenseEntries', 'threadId', 'threadTitle', 'wrappedUp', 'memoryNote', 'memoryPhotoB64', 'memberUids', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'status', 'eventDateEpochMs', 'proposedDateEpochs', 'dateVoteEntries', 'locationName', 'latitude', 'longitude', 'goingUids', 'maybeUids', 'declinedUids', 'checklistItems', 'expenseEntries', 'recurrenceRule', 'threadId', 'threadTitle', 'wrappedUp', 'memoryNote', 'memoryPhotoB64', 'memberUids', 'updatedAt'])) ||
                            ((request.auth.uid in existing().memberUids || (!isGroupScoped(existing()) && isCircleMember(circleId))) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['goingUids', 'maybeUids', 'declinedUids', 'proposedDateEpochs', 'dateVoteEntries', 'checklistItems', 'expenseEntries', 'wrappedUp', 'memoryNote', 'memoryPhotoB64', 'memberUids', 'updatedAt']))
                          );
@@ -784,6 +804,19 @@ service cloud.firestore {
                          );
         allow delete: if isSignedIn() && isValidId(circleId) && isValidId(countdownId) &&
                          (existing().creatorId == request.auth.uid || isCircleAdmin(circleId));
+      }
+
+      // 2k. Friendly debt reminders (push notification dispatch)
+      match /debtReminders/{reminderId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(reminderId) &&
+                      (resource == null || existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
+        allow list: if false;
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(reminderId) &&
+                         isValidDebtReminder(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().senderId == request.auth.uid &&
+                         isCircleMember(circleId);
+        allow update, delete: if false;
       }
     }
 

@@ -37,7 +37,12 @@ data class KithUserSettings(
     val defaultPhotoFilter: String = "original",
     val defaultTravelMode: String = "drive",
     val hapticsEnabled: Boolean = true,
-    val autoSaveProfile: Boolean = true
+    val autoSaveProfile: Boolean = true,
+    val planDraftRaw: String = "",
+    val customPlanTemplatesRaw: String = "",
+    val groupBurstAlerts: Boolean = true,
+    val onlyMentionsInGroups: Boolean = false,
+    val showDecemberRecap: Boolean = true
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -66,6 +71,11 @@ class SettingsPreferences(private val context: Context) {
         val DEFAULT_TRAVEL_MODE = stringPreferencesKey("default_travel_mode")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val AUTO_SAVE_PROFILE = booleanPreferencesKey("auto_save_profile")
+        val PLAN_DRAFT_RAW = stringPreferencesKey("plan_draft_raw")
+        val CUSTOM_PLAN_TEMPLATES_RAW = stringPreferencesKey("custom_plan_templates_raw")
+        val GROUP_BURST_ALERTS = booleanPreferencesKey("group_burst_alerts")
+        val ONLY_MENTIONS_IN_GROUPS = booleanPreferencesKey("only_mentions_in_groups")
+        val SHOW_DECEMBER_RECAP = booleanPreferencesKey("show_december_recap")
     }
 
     val settingsFlow: Flow<KithUserSettings> = context.kithSettingsDataStore.data.map { prefs ->
@@ -93,7 +103,12 @@ class SettingsPreferences(private val context: Context) {
             defaultPhotoFilter = prefs[Keys.DEFAULT_PHOTO_FILTER] ?: "original",
             defaultTravelMode = prefs[Keys.DEFAULT_TRAVEL_MODE] ?: "drive",
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
-            autoSaveProfile = prefs[Keys.AUTO_SAVE_PROFILE] ?: true
+            autoSaveProfile = prefs[Keys.AUTO_SAVE_PROFILE] ?: true,
+            planDraftRaw = prefs[Keys.PLAN_DRAFT_RAW] ?: "",
+            customPlanTemplatesRaw = prefs[Keys.CUSTOM_PLAN_TEMPLATES_RAW] ?: "",
+            groupBurstAlerts = prefs[Keys.GROUP_BURST_ALERTS] ?: true,
+            onlyMentionsInGroups = prefs[Keys.ONLY_MENTIONS_IN_GROUPS] ?: false,
+            showDecemberRecap = prefs[Keys.SHOW_DECEMBER_RECAP] ?: true
         )
     }
 
@@ -153,6 +168,31 @@ class SettingsPreferences(private val context: Context) {
         context.kithSettingsDataStore.edit { it[Keys.AUTO_SAVE_PROFILE] = enabled }
     }
 
+    suspend fun savePlanDraft(raw: String) {
+        context.kithSettingsDataStore.edit { it[Keys.PLAN_DRAFT_RAW] = raw }
+    }
+
+    suspend fun clearPlanDraft() {
+        context.kithSettingsDataStore.edit { it.remove(Keys.PLAN_DRAFT_RAW) }
+    }
+
+    suspend fun saveCustomPlanTemplate(template: ChecklistTemplate) {
+        context.kithSettingsDataStore.edit { prefs ->
+            val current = ChecklistTemplate.decodeList(prefs[Keys.CUSTOM_PLAN_TEMPLATES_RAW])
+                .filterNot { it.id == template.id || it.label.equals(template.label, ignoreCase = true) }
+            val next = (listOf(template.copy(isCustom = true)) + current).take(25)
+            prefs[Keys.CUSTOM_PLAN_TEMPLATES_RAW] = ChecklistTemplate.encodeList(next)
+        }
+    }
+
+    suspend fun deleteCustomPlanTemplate(templateId: String) {
+        context.kithSettingsDataStore.edit { prefs ->
+            val next = ChecklistTemplate.decodeList(prefs[Keys.CUSTOM_PLAN_TEMPLATES_RAW])
+                .filterNot { it.id == templateId }
+            prefs[Keys.CUSTOM_PLAN_TEMPLATES_RAW] = ChecklistTemplate.encodeList(next)
+        }
+    }
+
     suspend fun setMediaDataSaver(enabled: Boolean) {
         context.kithSettingsDataStore.edit { it[Keys.MEDIA_DATA_SAVER] = enabled }
     }
@@ -188,8 +228,14 @@ class SettingsPreferences(private val context: Context) {
                 "polls" -> prefs[Keys.NOTIFY_POLLS] = enabled
                 "events" -> prefs[Keys.NOTIFY_EVENTS_COUNTDOWNS] = enabled
                 "bucket" -> prefs[Keys.NOTIFY_BUCKET_LIST] = enabled
+                "burst" -> prefs[Keys.GROUP_BURST_ALERTS] = enabled
+                "mentions_only" -> prefs[Keys.ONLY_MENTIONS_IN_GROUPS] = enabled
             }
         }
+    }
+
+    suspend fun setShowDecemberRecap(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.SHOW_DECEMBER_RECAP] = enabled }
     }
 
     private fun encodeList(items: List<String>): String =

@@ -79,6 +79,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Poll
@@ -142,6 +143,8 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.ChatMessageType
 import com.example.data.model.ChatThread
 import com.example.data.model.CircleMember
+import com.example.ui.components.CropAspectPreset
+import com.example.ui.components.PhotoCropDialog
 import com.example.ui.CircleSpaceData
 import com.example.ui.UiState
 import com.example.ui.components.Base64Photo
@@ -221,6 +224,8 @@ fun ChatsScreen(
     onOpenFriendProfile: (CircleMember) -> Unit,
     onOpenPlansTab: () -> Unit,
     onOpenMapTab: () -> Unit,
+    onCreatePollInThread: (thread: ChatThread, question: String, options: List<String>, allowMultiple: Boolean) -> Unit = { _, _, _, _ -> },
+    onCreateEventFromMessage: (thread: ChatThread, message: ChatMessage) -> Unit = { _, _ -> },
     onSendMessage: (
         thread: ChatThread,
         text: String,
@@ -273,6 +278,8 @@ fun ChatsScreen(
             onOpenFriendProfile = onOpenFriendProfile,
             onOpenPlansTab = onOpenPlansTab,
             onOpenMapTab = onOpenMapTab,
+            onCreatePollInThread = { q, opts, multi -> onCreatePollInThread(activeThread, q, opts, multi) },
+            onCreateEventFromMessage = { msg -> onCreateEventFromMessage(activeThread, msg) },
             onSendMessage = { text, type, title, sub, url, audioB64, audioMs, reply ->
                 onSendMessage(activeThread, text, type, title, sub, url, audioB64, audioMs, reply)
             }
@@ -558,10 +565,28 @@ fun ChatsScreen(
         var iconKey by remember { mutableStateOf("hangout") }
         var coverB64 by remember { mutableStateOf<String?>(null) }
         var selectedUids by remember { mutableStateOf(otherMembers.map { it.userId }.toSet()) }
+        var pendingGroupCropUri by remember { mutableStateOf<Uri?>(null) }
 
         val coverPicker = rememberLauncherForActivityResult(
             ActivityResultContracts.PickVisualMedia()
-        ) { uri -> if (uri != null) onPrepareCoverPhoto(uri) { b64 -> coverB64 = b64 } }
+        ) { uri -> if (uri != null) pendingGroupCropUri = uri }
+
+        pendingGroupCropUri?.let { uriToCrop ->
+            PhotoCropDialog(
+                sourceUri = uriToCrop,
+                title = "Crop group picture",
+                isCircularMask = false,
+                allowAspectChange = true,
+                initialAspect = CropAspectPreset.WIDE,
+                availableAspects = listOf(CropAspectPreset.WIDE, CropAspectPreset.LANDSCAPE, CropAspectPreset.SQUARE),
+                maxOutputDim = 720,
+                onDismiss = { pendingGroupCropUri = null },
+                onCropped = { result ->
+                    pendingGroupCropUri = null
+                    coverB64 = result.jpegBase64
+                }
+            )
+        }
 
         ModalBottomSheet(
             onDismissRequest = { showNewGroupSheet = false },
@@ -767,6 +792,8 @@ private fun ChatRoomView(
     onOpenFriendProfile: (CircleMember) -> Unit,
     onOpenPlansTab: () -> Unit,
     onOpenMapTab: () -> Unit,
+    onCreatePollInThread: (question: String, options: List<String>, allowMultiple: Boolean) -> Unit,
+    onCreateEventFromMessage: (ChatMessage) -> Unit,
     onSendMessage: (
         text: String,
         messageType: ChatMessageType,
@@ -797,6 +824,9 @@ private fun ChatRoomView(
     var editingMsg by remember { mutableStateOf<ChatMessage?>(null) }
     var showSearch by remember { mutableStateOf(false) }
     var inChatQuery by remember { mutableStateOf("") }
+    var showPinnedArchive by remember { mutableStateOf(false) }
+    var showSharedMediaSheet by remember { mutableStateOf(false) }
+    var showCreatePollDialog by remember { mutableStateOf(false) }
     var showSpaceDrawer by remember { mutableStateOf(false) }
     var showSharePicker by remember { mutableStateOf(false) }
     var showMusicPicker by remember { mutableStateOf(false) }
@@ -888,12 +918,18 @@ private fun ChatRoomView(
         if (q.isEmpty()) allMessages
         else allMessages.filter {
             it.text.lowercase(Locale.getDefault()).contains(q) ||
-                it.senderName.lowercase(Locale.getDefault()).contains(q)
+                it.senderName.lowercase(Locale.getDefault()).contains(q) ||
+                it.attachmentTitle.orEmpty().lowercase(Locale.getDefault()).contains(q) ||
+                it.attachmentSubtitle.orEmpty().lowercase(Locale.getDefault()).contains(q) ||
+                it.attachmentUrl.orEmpty().lowercase(Locale.getDefault()).contains(q) ||
+                it.messageType.lowercase(Locale.getDefault()).contains(q)
         }
     }
-    val pinnedMessage = remember(allMessages, thread.pinnedMessageIds) {
-        thread.pinnedMessageIds.lastOrNull()?.let { pid -> allMessages.firstOrNull { it.id == pid } }
+    val pinnedMessages = remember(allMessages, thread.pinnedMessageIds) {
+        val idSet = thread.pinnedMessageIds.toSet()
+        allMessages.filter { it.id in idSet }
     }
+    val pinnedMessage = pinnedMessages.lastOrNull()
 
     // Mark thread as read when opened or when new messages arrive
     LaunchedEffect(thread.id, allMessages.size, showReadReceipts) {
@@ -1004,8 +1040,38 @@ private fun ChatRoomView(
                             )
                         }
                     }
-                    IconButton(onClick = { showSearch = !showSearch }) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search in chat")
+                    if (pinnedMessages.isNotEmpty()) {
+                        IconButton(
+                            onClick = { showPinnedArchive = true },
+                            modifier = Modifier.testTag("chat_pinned_archive_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.PushPin,
+                                contentDescription = "View pinned messages (${pinnedMessages.size})",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { showSharedMediaSheet = true },
+                        modifier = Modifier.testTag("chat_shared_media_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.PermMedia,
+                            contentDescription = "Shared media and files"
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            showSearch = !showSearch
+                            if (!showSearch) inChatQuery = ""
+                        },
+                        modifier = Modifier.testTag("chat_search_button")
+                    ) {
+                        Icon(
+                            if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (showSearch) "Close search" else "Search in chat"
+                        )
                     }
                     if (!isDm) {
                         IconButton(onClick = { showSpaceDrawer = true }) {
@@ -1015,11 +1081,14 @@ private fun ChatRoomView(
                 }
 
                 AnimatedVisibility(visible = showSearch) {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         KithTextField(
                             value = inChatQuery,
                             onValueChange = { inChatQuery = it },
-                            label = "Find in conversation",
+                            label = "Search messages, links, files, plans…",
                             leadingIcon = Icons.Rounded.Search,
                             trailingIcon = {
                                 if (inChatQuery.isNotEmpty()) {
@@ -1029,18 +1098,33 @@ private fun ChatRoomView(
                                 }
                             },
                             shape = CircleShape,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_search_input")
                         )
+                        if (inChatQuery.isNotBlank()) {
+                            Text(
+                                text = if (visibleMessages.isEmpty()) "No matching messages"
+                                else "${visibleMessages.size} ${if (visibleMessages.size == 1) "match" else "matches"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        }
                     }
                 }
 
                 if (pinnedMessage != null) {
                     Surface(
                         onClick = {
-                            val idx = visibleMessages.indexOfFirst { it.id == pinnedMessage.id }
-                            if (idx >= 0) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                scope.launch { listState.animateScrollToItem(idx) }
+                            if (pinnedMessages.size > 1) {
+                                showPinnedArchive = true
+                            } else {
+                                val idx = visibleMessages.indexOfFirst { it.id == pinnedMessage.id }
+                                if (idx >= 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    scope.launch { listState.animateScrollToItem(idx) }
+                                }
                             }
                         },
                         color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
@@ -1061,13 +1145,26 @@ private fun ChatRoomView(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "${pinnedMessage.senderName}: ${pinnedMessage.text}",
+                                text = "${pinnedMessage.senderName}: ${pinnedMessage.text.ifBlank { pinnedMessage.attachmentTitle.orEmpty() }}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (pinnedMessages.size > 1) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "${pinnedMessages.size} pinned",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1602,6 +1699,9 @@ private fun ChatRoomView(
             activeReactions = activeKeys,
             onToggleReaction = { key -> triggerReactionWithBurst(msg, key, null, null) },
             onReply = { replyTarget = msg },
+            onCreateEvent = if (msg.text.isNotBlank() || !msg.attachmentTitle.isNullOrBlank()) {
+                { onCreateEventFromMessage(msg) }
+            } else null,
             pinLabel = if (isPinned) "Unpin message" else "Pin message",
             onPin = { onTogglePinMessage(msg.id) },
             infoLabel = "Message info",
@@ -1649,6 +1749,115 @@ private fun ChatRoomView(
                 TextButton(onClick = { editingMsg = null }) { Text("Cancel") }
             }
         )
+    }
+
+    if (showPinnedArchive) {
+        ModalBottomSheet(
+            onDismissRequest = { showPinnedArchive = false },
+            containerColor = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Pinned messages (${pinnedMessages.size})",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    IconButton(onClick = { showPinnedArchive = false }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close pinned messages")
+                    }
+                }
+                if (pinnedMessages.isEmpty()) {
+                    Text(
+                        text = "No pinned messages in this chat yet. Long-press any message to pin it here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    pinnedMessages.forEach { pm ->
+                        KithSurfaceCard(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentPadding = PaddingValues(12.dp),
+                            onClick = {
+                                showPinnedArchive = false
+                                showSearch = false
+                                inChatQuery = ""
+                                val idx = allMessages.indexOfFirst { it.id == pm.id }
+                                if (idx >= 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    scope.launch { listState.animateScrollToItem(idx) }
+                                }
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 2.dp).size(18.dp)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = pm.senderName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = pm.text.ifBlank { pm.attachmentTitle ?: pm.messageType },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!pm.attachmentSubtitle.isNullOrBlank()) {
+                                        Text(
+                                            text = pm.attachmentSubtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (pm.createdAt != null) {
+                                        Text(
+                                            text = formatRelativeTime(pm.createdAt),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onTogglePinMessage(pm.id) }
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Unpin message",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showSharePicker) {
@@ -1717,6 +1926,25 @@ private fun ChatRoomView(
                         Column {
                             Text("Send small file", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                             Text("PDF, doc, or note up to 200 KB", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f))
+                        }
+                    }
+                }
+                KithSurfaceCard(
+                    onClick = {
+                        showSharePicker = false
+                        showCreatePollDialog = true
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentPadding = PaddingValues(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_poll_chat_option")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Rounded.Poll, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column {
+                            Text("Create poll", style = MaterialTheme.typography.titleSmall)
+                            Text("Ask the group and vote together", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -1896,6 +2124,263 @@ private fun ChatRoomView(
             onOpenMapTab = onOpenMapTab,
             onDismiss = { showSpaceDrawer = false }
         )
+    }
+
+    if (showCreatePollDialog) {
+        var pollQuestion by remember { mutableStateOf("") }
+        var opt1 by remember { mutableStateOf("") }
+        var opt2 by remember { mutableStateOf("") }
+        var opt3 by remember { mutableStateOf("") }
+        var allowMultiple by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showCreatePollDialog = false },
+            icon = { Icon(Icons.Rounded.Poll, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("Create poll in chat") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    KithTextField(
+                        value = pollQuestion,
+                        onValueChange = { pollQuestion = it },
+                        label = "Question",
+                        placeholder = "Where should we meet Friday?",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_poll_question_input")
+                    )
+                    KithTextField(
+                        value = opt1,
+                        onValueChange = { opt1 = it },
+                        label = "Option 1",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    KithTextField(
+                        value = opt2,
+                        onValueChange = { opt2 = it },
+                        label = "Option 2",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    KithTextField(
+                        value = opt3,
+                        onValueChange = { opt3 = it },
+                        label = "Option 3 (optional)",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Allow multiple choices", style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.Switch(
+                            checked = allowMultiple,
+                            onCheckedChange = { allowMultiple = it }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                val options = listOf(opt1, opt2, opt3).map { it.trim() }.filter { it.isNotBlank() }
+                TextButton(
+                    enabled = pollQuestion.trim().isNotEmpty() && options.size >= 2,
+                    onClick = {
+                        onCreatePollInThread(pollQuestion.trim(), options, allowMultiple)
+                        onSendMessage(
+                            "Poll: ${pollQuestion.trim()}",
+                            ChatMessageType.POLL,
+                            pollQuestion.trim(),
+                            "${options.size} options · Open Plans → Polls to vote",
+                            null,
+                            null,
+                            null,
+                            replyTarget
+                        )
+                        replyTarget = null
+                        showCreatePollDialog = false
+                    },
+                    modifier = Modifier.testTag("chat_poll_create_button")
+                ) {
+                    Text("Post poll")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreatePollDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showSharedMediaSheet) {
+        val photos = remember(allMessages) {
+            allMessages.filter { it.typeEnum() == ChatMessageType.PHOTO && !it.mediaPreviewB64.isNullOrBlank() }.asReversed()
+        }
+        val files = remember(allMessages) {
+            allMessages.filter { it.typeEnum() == ChatMessageType.FILE }.asReversed()
+        }
+        val voices = remember(allMessages) {
+            allMessages.filter { it.typeEnum() == ChatMessageType.VOICE && !it.audioB64.isNullOrBlank() }.asReversed()
+        }
+        var mediaTab by remember { mutableStateOf("Photos") }
+
+        ModalBottomSheet(
+            onDismissRequest = { showSharedMediaSheet = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Shared media & files", style = MaterialTheme.typography.headlineSmall)
+                    IconButton(onClick = { showSharedMediaSheet = false }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close shared media")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "Photos" to photos.size,
+                        "Files" to files.size,
+                        "Voice" to voices.size
+                    ).forEach { (label, count) ->
+                        KithTonalPill(
+                            text = "$label ($count)",
+                            selected = mediaTab == label,
+                            onClick = { mediaTab = label },
+                            modifier = Modifier.testTag("shared_media_tab_${label.lowercase(Locale.US)}")
+                        )
+                    }
+                }
+                when (mediaTab) {
+                    "Photos" -> {
+                        if (photos.isEmpty()) {
+                            Text(
+                                "No photographs shared in this chat yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            FlowRow(
+                                maxItemsInEachRow = 3,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                photos.forEach { pm ->
+                                    Column(
+                                        modifier = Modifier.width(102.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Base64Photo(
+                                            base64 = pm.mediaPreviewB64.orEmpty(),
+                                            contentDescription = pm.text.ifBlank { "Shared photo from ${pm.senderName}" },
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(102.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                        )
+                                        Text(
+                                            text = pm.senderName.substringBefore(" "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "Files" -> {
+                        if (files.isEmpty()) {
+                            Text(
+                                "No files shared in this chat yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            files.forEach { fm ->
+                                KithSurfaceCard(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    contentPadding = PaddingValues(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = fm.attachmentTitle ?: "Attachment",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${fm.senderName}${if (!fm.attachmentSubtitle.isNullOrBlank()) " · ${fm.attachmentSubtitle}" else ""}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        if (voices.isEmpty()) {
+                            Text(
+                                "No voice notes shared in this chat yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            voices.forEach { vm ->
+                                KithSurfaceCard(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    contentPadding = PaddingValues(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(vm.senderName, style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                text = formatDurationMs(vm.audioDurationMs ?: 0L),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { onTogglePlayAudio(vm.id, vm.audioB64.orEmpty()) }
+                                        ) {
+                                            Text(if (playingClipId == vm.id) "Pause" else "Play")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

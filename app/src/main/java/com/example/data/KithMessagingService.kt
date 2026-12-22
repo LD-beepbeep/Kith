@@ -116,6 +116,8 @@ class KithMessagingService : FirebaseMessagingService() {
                 "notifyPolls" to settings.notifyPolls,
                 "notifyEventsCountdowns" to settings.notifyEventsCountdowns,
                 "notifyBucketList" to settings.notifyBucketList,
+                "groupBurstAlerts" to settings.groupBurstAlerts,
+                "onlyMentionsInGroups" to settings.onlyMentionsInGroups,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             runCatching {
@@ -124,6 +126,7 @@ class KithMessagingService : FirebaseMessagingService() {
                     .set(payload, SetOptions.merge())
                     .await()
             }.onFailure {
+                KithDiagnostics.recordError(TAG, "FCM token sync failed", it)
                 Log.w(TAG, "Could not sync FCM token", it)
             }
         }

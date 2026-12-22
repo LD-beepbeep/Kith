@@ -49,11 +49,15 @@ import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GroupWork
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.HowToVote
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsNone
@@ -65,6 +69,10 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
+import com.example.BuildConfig
+import com.example.data.KithDataExporter
+import com.example.data.KithDiagnostics
+import com.example.ui.components.SendFeedbackDialog
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,6 +94,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.example.ui.components.CropAspectPreset
+import com.example.ui.components.PhotoCropDialog
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -163,7 +173,11 @@ fun SettingsSheet(
     onSetDefaultTravelMode: (String) -> Unit = {},
     onSetHapticsEnabled: (Boolean) -> Unit = {},
     onSetAutoSaveProfile: (Boolean) -> Unit = {},
-    onResyncPushNotifications: () -> Unit = {}
+    onResyncPushNotifications: () -> Unit = {},
+    onClearPlanDraft: () -> Unit = {},
+    onSetShowDecemberRecap: (Boolean) -> Unit = {},
+    onOpenAnnualRecap: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val ext = LocalKithExtendedColors.current
@@ -179,6 +193,7 @@ fun SettingsSheet(
     var expandMusic by remember { mutableStateOf(false) }
     var expandNotifications by remember { mutableStateOf(false) }
     var expandProfileFeedback by remember { mutableStateOf(false) }
+    var expandAbout by remember { mutableStateOf(false) }
 
     var activeInviteCode by remember(space.circle.inviteCode) { mutableStateOf(space.circle.inviteCode) }
     var copiedNotice by remember { mutableStateOf(false) }
@@ -193,6 +208,9 @@ fun SettingsSheet(
 
     var memberToRemove by remember { mutableStateOf<CircleMember?>(null) }
     var confirmDeleteCircle by remember { mutableStateOf(false) }
+    var showFeedbackDialog by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var diagnosticsCopied by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -209,10 +227,28 @@ fun SettingsSheet(
         pendingCalendarAction = null
     }
 
+    var pendingCircleCropUri by remember { mutableStateOf<Uri?>(null) }
     val circleCoverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) onPrepareCoverPhoto(uri) { b64 -> editCircleCover = b64 }
+        if (uri != null) pendingCircleCropUri = uri
+    }
+
+    pendingCircleCropUri?.let { uriToCrop ->
+        PhotoCropDialog(
+            sourceUri = uriToCrop,
+            title = "Crop circle cover",
+            isCircularMask = false,
+            allowAspectChange = true,
+            initialAspect = CropAspectPreset.WIDE,
+            availableAspects = listOf(CropAspectPreset.WIDE, CropAspectPreset.LANDSCAPE, CropAspectPreset.SQUARE),
+            maxOutputDim = 720,
+            onDismiss = { pendingCircleCropUri = null },
+            onCropped = { result ->
+                pendingCircleCropUri = null
+                editCircleCover = result.jpegBase64
+            }
+        )
     }
 
     fun ensureNotificationPermissionIfNeeded(enabled: Boolean) {
@@ -902,6 +938,26 @@ fun SettingsSheet(
                                 onSetNotificationToggle("bucket", it)
                             }
                         )
+                        SettingsDivider()
+                        Text(
+                            text = "Smart alerts",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                        )
+                        SettingsSwitchRow(
+                            title = "Group burst alerts",
+                            subtitle = "Collapse rapid group messages into one calm alert per chat",
+                            checked = settings.groupBurstAlerts,
+                            onCheckedChange = { onSetNotificationToggle("burst", it) }
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Only @mentions in groups",
+                            subtitle = "DMs, replies, @mentions, and free pings always come through",
+                            checked = settings.onlyMentionsInGroups,
+                            onCheckedChange = { onSetNotificationToggle("mentions_only", it) }
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
                         KithSecondaryButton(
                             text = "Refresh push notifications",
@@ -912,6 +968,248 @@ fun SettingsSheet(
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                }
+            }
+
+            // 7. About Kith
+            item(key = "section_about") {
+                val appVersion = remember {
+                    runCatching {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: BuildConfig.VERSION_NAME
+                    }.getOrDefault(BuildConfig.VERSION_NAME)
+                }
+                SettingsCollapsibleCard(
+                    title = "About Kith",
+                    subtitle = "Version $appVersion · Creator, privacy & credits",
+                    icon = Icons.Rounded.Info,
+                    expanded = expandAbout,
+                    onToggle = { expandAbout = !expandAbout },
+                    reducedMotion = reducedMotion,
+                    testTag = "settings_section_about"
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Kith",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Private circles for close friends & family",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "v$appVersion",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        SettingsDivider()
+
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Made by",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Lars Dehairs",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Built independently with care for calm, ad-free group spaces.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        SettingsDivider()
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Privacy & your data",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "• Circles are invite-only and scoped strictly to members.\n" +
+                                    "• Your personal phone calendar stays on your device and is never uploaded.\n" +
+                                    "• Live location, home address, and battery sharing are always opt-in.\n" +
+                                    "• Photos and clips are compressed automatically before upload.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        SettingsDivider()
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Services & attributions",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "• Maps: © OpenStreetMap contributors\n" +
+                                    "• Music search & previews: Deezer API\n" +
+                                    "• Sync, Auth & Push: Firebase",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        SettingsDivider()
+
+                        SettingsSwitchRow(
+                            title = "December year recap",
+                            subtitle = "Show your circle's year-in-review card in Feed each late December",
+                            checked = settings.showDecemberRecap,
+                            onCheckedChange = onSetShowDecemberRecap
+                        )
+
+                        KithSecondaryButton(
+                            text = "Preview Year in Kith recap",
+                            icon = Icons.Rounded.AutoAwesome,
+                            onClick = {
+                                onDismiss()
+                                onOpenAnnualRecap()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("preview_annual_recap_button")
+                        )
+
+                        SettingsDivider()
+
+                        KithSecondaryButton(
+                            text = "Export circle data (JSON)",
+                            icon = Icons.Rounded.Download,
+                            onClick = {
+                                KithDataExporter.exportAndShare(context, space)
+                                    .onSuccess { onShowMessage("Export ready to save or share") }
+                                    .onFailure { onShowMessage("Could not export circle data") }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("export_circle_data_button")
+                        )
+
+                        KithSecondaryButton(
+                            text = "Send feedback to Lars",
+                            icon = Icons.Rounded.Email,
+                            onClick = { showFeedbackDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_feedback_button")
+                        )
+
+                        SettingsDivider()
+
+                        val errorCount = remember(showDiagnostics) { KithDiagnostics.totalErrorCount() }
+                        val entries = remember(showDiagnostics) { KithDiagnostics.snapshot() }
+                        Surface(
+                            onClick = { showDiagnostics = !showDiagnostics },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("toggle_diagnostics_button")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.HealthAndSafety,
+                                            contentDescription = null,
+                                            tint = if (errorCount == 0) ext.sageInk else MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Health & diagnostics",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = if (errorCount == 0) "No errors this session · Push ${if (settings.notifyMessages) "on" else "off"}"
+                                                else "$errorCount error(s) logged this session",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ExpandMore,
+                                        contentDescription = if (showDiagnostics) "Collapse diagnostics" else "Expand diagnostics",
+                                        modifier = Modifier.rotate(if (showDiagnostics) 180f else 0f)
+                                    )
+                                }
+                                if (showDiagnostics) {
+                                    if (entries.isEmpty()) {
+                                        Text(
+                                            text = "Everything is running cleanly. Recent non-private errors and events appear here automatically.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        Text(
+                                            text = entries.take(5).joinToString("\n") { "${it.level} ${it.source}: ${it.message}" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    KithSecondaryButton(
+                                        text = if (diagnosticsCopied) "Copied report" else "Copy diagnostics report",
+                                        icon = if (diagnosticsCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            val report = KithDiagnostics.buildReport(context, pushEnabled = settings.notifyMessages)
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Kith Diagnostics", report))
+                                            diagnosticsCopied = true
+                                            onShowMessage("Diagnostics report copied")
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+
+                        if (settings.planDraftRaw.isNotBlank()) {
+                            SettingsDivider()
+                            KithSecondaryButton(
+                                text = "Clear saved plan draft",
+                                icon = Icons.Rounded.DeleteForever,
+                                onClick = onClearPlanDraft,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
@@ -968,6 +1266,14 @@ fun SettingsSheet(
             dismissButton = {
                 TextButton(onClick = { memberToRemove = null }) { Text("Cancel") }
             }
+        )
+    }
+
+    if (showFeedbackDialog) {
+        SendFeedbackDialog(
+            recipientEmail = "lars.dehairs@gmail.com",
+            onFeedbackSentToast = onShowMessage,
+            onDismiss = { showFeedbackDialog = false }
         )
     }
 
