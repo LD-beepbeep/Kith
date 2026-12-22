@@ -148,6 +148,20 @@ class KithViewModel(
         )
 
     private val _gateRetryNonce = MutableStateFlow(0)
+    private val _postLimit = MutableStateFlow(25L)
+    val postLimit: StateFlow<Long> = _postLimit.asStateFlow()
+    private val _messageLimit = MutableStateFlow(50L)
+    val messageLimit: StateFlow<Long> = _messageLimit.asStateFlow()
+    private val _pendingLocalVideos = MutableStateFlow<List<com.example.data.PendingLocalVideo>>(emptyList())
+    val pendingLocalVideos: StateFlow<List<com.example.data.PendingLocalVideo>> = _pendingLocalVideos.asStateFlow()
+
+    fun loadMorePosts() {
+        _postLimit.value = (_postLimit.value + 25L).coerceAtMost(200L)
+    }
+
+    fun loadMoreMessages() {
+        _messageLimit.value = (_messageLimit.value + 50L).coerceAtMost(300L)
+    }
 
     fun retryLoadCircle() {
         viewModelScope.launch {
@@ -215,7 +229,9 @@ class KithViewModel(
         val circleFlow = repository.observeCircle(circleId).toSafeUiState("circle")
         val membersFlow = repository.observeCircleMembers(circleId, currentUserId).toSafeUiState("members")
         val momentsFlow = repository.observeMoments(circleId, currentUserId).toSafeUiState("moments")
-        val postsFlow = repository.observePosts(circleId, currentUserId).toSafeUiState("posts")
+        val postsFlow = _postLimit.flatMapLatest { lim ->
+            repository.observePosts(circleId, currentUserId, lim)
+        }.toSafeUiState("posts")
         val collectionsFlow = repository.observeCollectionPhotos(circleId, currentUserId).toSafeUiState("collections")
         val threadsFlow = repository.observeThreads(circleId, currentUserId).toSafeUiState("threads")
         val eventsFlow = planningRepository.observeEvents(circleId, currentUserId).toSafeUiState("events")
@@ -351,10 +367,18 @@ class KithViewModel(
                         }
                     }
 
-                    // Gentle one-time background pass to slim older oversized photos/posters owned by me
+                    // Gentle one-time background pass: slim older photos, sync circle-wide history, & delete expired 24h moments
                     if (cid !in archivedCircleIds) {
                         archivedCircleIds += cid
                         optimizeOlderOwnedPosts(space)
+                        viewModelScope.launch {
+                            repository.syncCircleWideHistoryForMembers(space.circle)
+                            val removed = repository.purgeExpiredMoments(cid, space.moments)
+                            if (removed > 0) {
+                                com.example.data.KithDiagnostics.recordEvent("Cleanup", "Deleted $removed expired moments")
+                            }
+                            repository.purgeStaleDebtReminders(cid, space.circle.isAdmin(currentUserId))
+                        }
                     }
 
                     // Fetch Open-Meteo weather for upcoming events & outdoor bucket list items
@@ -608,10 +632,12 @@ class KithViewModel(
     private val _activeThreadId = MutableStateFlow<Pair<String, String>?>(null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val messagesState: StateFlow<UiState<List<ChatMessage>>> = _activeThreadId
-        .flatMapLatest { pair ->
+    val messagesState: StateFlow<UiState<List<ChatMessage>>> = combine(_activeThreadId, _messageLimit) { pair, limit ->
+        pair to limit
+    }
+        .flatMapLatest { (pair, limit) ->
             if (pair == null) flowOf(UiState.Success(emptyList()))
-            else repository.observeMessages(pair.first, pair.second, currentUserId).toSafeUiState("messages")
+            else repository.observeMessages(pair.first, pair.second, currentUserId, limitCount = limit).toSafeUiState("messages")
         }
         .stateIn(
             scope = viewModelScope,
@@ -862,6 +888,11 @@ class KithViewModel(
         if (circleId != null && settings.value.shareBattery) {
             refreshBatteryIfOptedIn(circleId, true)
         }
+    }
+
+    fun restartOnboarding(circleId: String?) = viewModelScope.launch {
+        settingsPreferences.setOnboardingCompleted(false)
+        _pendingOnboardingCircleId.value = circleId
     }
 
     // --- I'm Free / IRL Ping ---
@@ -1164,7 +1195,9 @@ class KithViewModel(
         spotifyUrl: String?,
         trackArtUrl: String?,
         locationLabel: String?,
-        overridePhotoBase64: String? = null
+        overridePhotoBase64: String? = null,
+        linkedEventId: String? = null,
+        linkedEventTitle: String? = null
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -1176,6 +1209,9 @@ class KithViewModel(
                     base
                 }
             }
+            val resolvedTrackId = _resolvedSpotifyTrack.value?.let {
+                com.example.data.MusicSearchClient.extractDeezerTrackId(it.spotifyUrl)
+            } ?: com.example.data.MusicSearchClient.extractDeezerTrackId(spotifyUrl)
             val res = repository.createPost(
                 circleId = space.circle.id,
                 authorName = me.displayName,
@@ -1186,20 +1222,178 @@ class KithViewModel(
                 trackTitle = trackTitle,
                 trackArtist = trackArtist,
                 spotifyUrl = spotifyUrl,
+                trackId = resolvedTrackId,
                 trackArtUrl = trackArtUrl,
                 locationLabel = locationLabel,
                 threadId = linkedThread?.id,
                 threadTitle = linkedThread?.title,
+                linkedEventId = linkedEventId,
+                linkedEventTitle = linkedEventTitle,
                 targetMemberUids = space.circle.memberUids
             )
             res.onSuccess {
                 _compressedMedia.value = null
                 _resolvedSpotifyTrack.value = null
-                _actionMessage.value = "Shared to ${linkedThread?.title ?: space.circle.name}"
+                _actionMessage.value = if (!linkedEventTitle.isNullOrBlank()) {
+                    "Shared & added to $linkedEventTitle memories"
+                } else {
+                    "Shared to ${linkedThread?.title ?: space.circle.name}"
+                }
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "Could not publish post."
             }
             _isBusy.value = false
+        }
+    }
+
+    /**
+     * Local-first video post flow: shows immediately only on the uploader's device while
+     * compressing in the background. Uses VideoUploadBridge.provider when a free external
+     * host is configured; otherwise publishes an honest poster+caption+local clip card.
+     */
+    fun queueLocalVideoPost(
+        context: Context,
+        space: CircleSpaceData,
+        videoUri: Uri,
+        caption: String,
+        locationLabel: String? = null,
+        linkedEventId: String? = null,
+        linkedEventTitle: String? = null
+    ) {
+        val localId = "local_vid_${System.nanoTime()}"
+        val item = com.example.data.PendingLocalVideo(
+            localId = localId,
+            sourceUri = videoUri,
+            caption = caption.trim(),
+            locationLabel = locationLabel?.takeIf { it.isNotBlank() },
+            linkedEventId = linkedEventId,
+            linkedEventTitle = linkedEventTitle,
+            stage = com.example.data.PendingVideoStage.COMPRESSING,
+            progress = 0.05f,
+            statusText = "Saving preview on this device…"
+        )
+        _pendingLocalVideos.value = listOf(item) + _pendingLocalVideos.value
+        processPendingVideo(context.applicationContext, space, item)
+    }
+
+    fun retryPendingVideo(context: Context, space: CircleSpaceData, localId: String) {
+        val existing = _pendingLocalVideos.value.firstOrNull { it.localId == localId } ?: return
+        val reset = existing.copy(
+            stage = com.example.data.PendingVideoStage.COMPRESSING,
+            progress = 0.05f,
+            statusText = "Retrying compression…",
+            errorMessage = null
+        )
+        _pendingLocalVideos.value = _pendingLocalVideos.value.map { if (it.localId == localId) reset else it }
+        processPendingVideo(context.applicationContext, space, reset)
+    }
+
+    fun discardPendingVideo(localId: String) {
+        _pendingLocalVideos.value = _pendingLocalVideos.value.filterNot { it.localId == localId }
+    }
+
+    private fun processPendingVideo(
+        appContext: Context,
+        space: CircleSpaceData,
+        initial: com.example.data.PendingLocalVideo
+    ) {
+        val me = space.currentMember ?: return
+        viewModelScope.launch {
+            val compressed = initial.compressedResult ?: runCatching {
+                MediaCompressor.compressAndResizeVideo(
+                    context = appContext,
+                    uri = initial.sourceUri,
+                    preset = activePreset(),
+                    onProgress = { pct, label ->
+                        _pendingLocalVideos.value = _pendingLocalVideos.value.map {
+                            if (it.localId == initial.localId) it.copy(progress = pct, statusText = label) else it
+                        }
+                    }
+                )
+            }.getOrElse { err ->
+                com.example.data.KithDiagnostics.recordError("Video", "Local compression failed", err)
+                _pendingLocalVideos.value = _pendingLocalVideos.value.map {
+                    if (it.localId == initial.localId) {
+                        it.copy(
+                            stage = com.example.data.PendingVideoStage.FAILED,
+                            statusText = "Could not prepare video",
+                            errorMessage = err.localizedMessage ?: "Try another clip."
+                        )
+                    } else it
+                }
+                return@launch
+            }
+
+            var cloudUrl: String? = null
+            var uploadStatus = "LOCAL_ONLY"
+            val provider = com.example.data.VideoUploadBridge.provider
+            val localFile = compressed.localVideoPath?.let { java.io.File(it) }
+            if (provider.isConfigured() && localFile != null && localFile.exists()) {
+                _pendingLocalVideos.value = _pendingLocalVideos.value.map {
+                    if (it.localId == initial.localId) {
+                        it.copy(
+                            stage = com.example.data.PendingVideoStage.UPLOADING,
+                            progress = 0.2f,
+                            statusText = "Uploading to ${provider.providerName}…",
+                            compressedResult = compressed
+                        )
+                    } else it
+                }
+                provider.uploadCompressedVideo(localFile) { pct ->
+                    _pendingLocalVideos.value = _pendingLocalVideos.value.map {
+                        if (it.localId == initial.localId) it.copy(progress = pct) else it
+                    }
+                }.onSuccess { url ->
+                    cloudUrl = url
+                    uploadStatus = "READY"
+                }.onFailure { err ->
+                    com.example.data.KithDiagnostics.recordError("Video", "External host upload failed", err)
+                    _pendingLocalVideos.value = _pendingLocalVideos.value.map {
+                        if (it.localId == initial.localId) {
+                            it.copy(
+                                stage = com.example.data.PendingVideoStage.FAILED,
+                                statusText = "Upload paused",
+                                errorMessage = err.localizedMessage ?: "Tap retry to try again.",
+                                compressedResult = compressed
+                            )
+                        } else it
+                    }
+                    return@launch
+                }
+            }
+
+            repository.createPost(
+                circleId = space.circle.id,
+                authorName = me.displayName,
+                authorEmoji = me.avatarEmoji,
+                mediaType = PostMediaType.VIDEO,
+                caption = initial.caption,
+                compressedMedia = compressed,
+                videoUrl = cloudUrl,
+                uploadStatus = uploadStatus,
+                locationLabel = initial.locationLabel,
+                linkedEventId = initial.linkedEventId,
+                linkedEventTitle = initial.linkedEventTitle,
+                targetMemberUids = space.circle.memberUids
+            ).onSuccess {
+                _pendingLocalVideos.value = _pendingLocalVideos.value.filterNot { it.localId == initial.localId }
+                _actionMessage.value = if (cloudUrl != null) {
+                    "Video shared with ${space.circle.name}"
+                } else {
+                    "Clip preview posted (video saved on this device)"
+                }
+            }.onFailure { err ->
+                _pendingLocalVideos.value = _pendingLocalVideos.value.map {
+                    if (it.localId == initial.localId) {
+                        it.copy(
+                            stage = com.example.data.PendingVideoStage.FAILED,
+                            statusText = "Could not publish clip",
+                            errorMessage = err.localizedMessage ?: "Tap retry to publish.",
+                            compressedResult = compressed
+                        )
+                    } else it
+                }
+            }
         }
     }
 
@@ -1796,7 +1990,8 @@ class KithViewModel(
         latitude: Double?,
         longitude: Double?,
         checklistItems: List<String>,
-        recurrenceRule: String = "NONE"
+        recurrenceRule: String = "NONE",
+        invitedUids: List<String> = emptyList()
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -1816,7 +2011,8 @@ class KithViewModel(
                 longitude = longitude,
                 checklistItems = checklistItems,
                 circleMemberUids = space.circle.memberUids,
-                recurrenceRule = recurrenceRule
+                recurrenceRule = recurrenceRule,
+                invitedUids = invitedUids
             ).onSuccess {
                 _syncedProposalLocation.value = null
                 settingsPreferences.clearPlanDraft()
@@ -1939,6 +2135,7 @@ class KithViewModel(
                         threadId = linkedThread?.id,
                         threadTitle = linkedThread?.title,
                         linkedEventId = event.id,
+                        linkedEventTitle = event.title,
                         targetMemberUids = space.circle.memberUids
                     )
                 }

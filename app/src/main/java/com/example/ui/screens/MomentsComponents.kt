@@ -355,7 +355,8 @@ fun MomentViewerDialog(
                             title = moment.trackTitle,
                             artist = moment.trackArtist.orEmpty(),
                             spotifyUrl = moment.spotifyUrl,
-                            artUrl = null
+                            artUrl = null,
+                            trackId = moment.trackId
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }

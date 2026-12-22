@@ -440,3 +440,105 @@ test("Clubs, posts, comments, threads, messages, moments, polls, places, bucketL
     carolDb.collection("circles").doc(CIRCLE_ID).collection("countdowns").where("memberUids", "array-contains", ALICE_UID).get()
   );
 });
+
+test("New circle members see full circle history, invitedUids events stay private, and expired moments can be deleted", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const ts = nowPast();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("circles").doc(CIRCLE_ID).set({
+      name: "Sunday Porch",
+      description: "Close friends",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    // Historical post created before Carol joined (memberUids lacks Carol)
+    await db.collection("circles").doc(CIRCLE_ID).collection("posts").doc("old_post").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "NOTE",
+      caption: "From last summer",
+      likedByUids: [],
+      reactionEntries: [],
+      commentCount: 0,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    // Expired moment (created 25h ago)
+    await db.collection("circles").doc(CIRCLE_ID).collection("moments").doc("expired_m").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "NOTE",
+      caption: "Old moment",
+      viewedByUids: [ALICE_UID],
+      reactionEntries: [],
+      expiresAtEpochMs: Date.now() - 3600000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    // Active moment (expires in 24h)
+    await db.collection("circles").doc(CIRCLE_ID).collection("moments").doc("active_m").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "NOTE",
+      caption: "Still live",
+      viewedByUids: [ALICE_UID],
+      reactionEntries: [],
+      expiresAtEpochMs: Date.now() + 86400000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    // Friend-targeted event strictly for Alice + Bob
+    await db.collection("circles").doc(CIRCLE_ID).collection("events").doc("ev_private").set({
+      circleId: CIRCLE_ID,
+      creatorId: ALICE_UID,
+      creatorName: "Alice",
+      title: "Surprise gift planning",
+      description: "Don't tell Carol",
+      category: "DINNER",
+      status: "CONFIRMED",
+      eventDateEpochMs: Date.now() + 86400000 * 3,
+      proposedDateEpochs: [],
+      dateVoteEntries: [],
+      locationName: "Corner Cafe",
+      goingUids: [ALICE_UID],
+      maybeUids: [],
+      declinedUids: [],
+      checklistEntries: [],
+      invitedUids: [BOB_UID],
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Carol sees historical circle-wide post without waiting for backfill
+  await assertSucceeds(carolDb.collection("circles").doc(CIRCLE_ID).collection("posts").get());
+  await assertSucceeds(carolDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("old_post").get());
+
+  // Carol sees circle-wide moments, cannot delete active moment owned by Alice, CAN delete expired moment
+  await assertSucceeds(carolDb.collection("circles").doc(CIRCLE_ID).collection("moments").get());
+  await assertFails(carolDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("active_m").delete());
+  await assertSucceeds(carolDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("expired_m").delete());
+
+  // Friend-scoped event stays strictly private to Alice and Bob
+  await assertSucceeds(aliceDb.collection("circles").doc(CIRCLE_ID).collection("events").doc("ev_private").get());
+  await assertSucceeds(bobDb.collection("circles").doc(CIRCLE_ID).collection("events").doc("ev_private").get());
+  await assertFails(carolDb.collection("circles").doc(CIRCLE_ID).collection("events").doc("ev_private").get());
+});
+

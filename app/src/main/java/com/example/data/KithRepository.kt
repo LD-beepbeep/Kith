@@ -130,7 +130,6 @@ class KithRepository(
         emitAll(
             db.collection("circles").document(circleId)
                 .collection("members")
-                .whereArrayContains("memberUids", currentUserId)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CircleMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -140,14 +139,15 @@ class KithRepository(
         )
     }
 
-    fun observeMoments(circleId: String, currentUserId: String): Flow<List<MomentItem>> = flow {
+    fun observeMoments(circleId: String, currentUserId: String, limitCount: Long = 40L): Flow<List<MomentItem>> = flow {
         val uid = requireUserId()
         check(uid == currentUserId)
         val path = "circles/$circleId/moments"
         emitAll(
             db.collection("circles").document(circleId)
                 .collection("moments")
-                .whereArrayContains("memberUids", currentUserId)
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(limitCount.coerceIn(10L, 100L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(MomentItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -157,14 +157,15 @@ class KithRepository(
         )
     }
 
-    fun observePosts(circleId: String, currentUserId: String): Flow<List<FeedPost>> = flow {
+    fun observePosts(circleId: String, currentUserId: String, limitCount: Long = 25L): Flow<List<FeedPost>> = flow {
         val uid = requireUserId()
         check(uid == currentUserId)
         val path = "circles/$circleId/posts"
         emitAll(
             db.collection("circles").document(circleId)
                 .collection("posts")
-                .whereArrayContains("memberUids", currentUserId)
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(limitCount.coerceIn(10L, 200L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(FeedPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -182,7 +183,8 @@ class KithRepository(
             db.collection("circles").document(circleId)
                 .collection("posts").document(postId)
                 .collection("comments")
-                .whereArrayContains("memberUids", currentUserId)
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.ASCENDING)
+                .limit(120L)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(PostComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -192,14 +194,15 @@ class KithRepository(
         )
     }
 
-    fun observeCollectionPhotos(circleId: String, currentUserId: String): Flow<List<CollectionPhoto>> = flow {
+    fun observeCollectionPhotos(circleId: String, currentUserId: String, limitCount: Long = 100L): Flow<List<CollectionPhoto>> = flow {
         val uid = requireUserId()
         check(uid == currentUserId)
         val path = "circles/$circleId/collectionPhotos"
         emitAll(
             db.collection("circles").document(circleId)
                 .collection("collectionPhotos")
-                .whereArrayContains("memberUids", currentUserId)
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(limitCount.coerceIn(20L, 250L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CollectionPhoto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -217,6 +220,7 @@ class KithRepository(
             db.collection("circles").document(circleId)
                 .collection("threads")
                 .whereArrayContains("memberUids", currentUserId)
+                .limit(50L)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -228,7 +232,7 @@ class KithRepository(
         )
     }
 
-    fun observeMessages(circleId: String, threadId: String, currentUserId: String): Flow<List<ChatMessage>> = flow {
+    fun observeMessages(circleId: String, threadId: String, currentUserId: String, limitCount: Long = 50L): Flow<List<ChatMessage>> = flow {
         val uid = requireUserId()
         check(uid == currentUserId)
         val path = "circles/$circleId/threads/$threadId/messages"
@@ -237,6 +241,8 @@ class KithRepository(
                 .collection("threads").document(threadId)
                 .collection("messages")
                 .whereArrayContains("memberUids", currentUserId)
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(limitCount.coerceIn(20L, 300L))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -555,24 +561,15 @@ class KithRepository(
 
     suspend fun backfillCircleWideHistoryForMember(circleId: String, memberUid: String) {
         val circleRef = db.collection("circles").document(circleId)
-        val circleWideCollections = listOf(
-            "moments",
-            "posts",
-            "collectionPhotos",
-            "events",
-            "polls",
-            "places",
-            "bucketList",
-            "countdowns"
-        )
-        for (colName in circleWideCollections) {
+        val directReadableCollections = listOf("moments", "posts", "collectionPhotos")
+        for (colName in directReadableCollections) {
             runCatching {
                 val snap = circleRef.collection(colName).get().await()
                 val docsToUpdate = snap.documents.filter { doc ->
                     val threadId = doc.getString("threadId")
-                    val isGroupPrivate = !threadId.isNullOrBlank()
+                    val invitedUids = (doc.get("invitedUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
                     val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    !isGroupPrivate && memberUid !in existingUids
+                    threadId.isNullOrBlank() && invitedUids.isEmpty() && memberUid !in existingUids
                 }
                 for (chunk in docsToUpdate.chunked(200)) {
                     val b = db.batch()
@@ -588,6 +585,82 @@ class KithRepository(
                     b.commit().await()
                 }
             }
+        }
+    }
+
+    /**
+     * Run by existing circle members when opening a circle so newly joined members receive
+     * access to all circle-wide historical plans, polls, spots, shared list items, and countdowns
+     * without ever touching private group chats or friend-targeted plans (invitedUids).
+     */
+    suspend fun syncCircleWideHistoryForMembers(circle: Circle) {
+        val uid = auth.currentUser?.uid ?: return
+        if (uid !in circle.memberUids) return
+        val targetSet = circle.memberUids.toSet()
+        val circleRef = db.collection("circles").document(circle.id)
+        val audienceScopedCollections = listOf("events", "polls", "places", "bucketList", "countdowns")
+        for (colName in audienceScopedCollections) {
+            runCatching {
+                val snap = circleRef.collection(colName)
+                    .whereArrayContains("memberUids", uid)
+                    .limit(120L)
+                    .get()
+                    .await()
+                val docsToUpdate = snap.documents.filter { doc ->
+                    val threadId = doc.getString("threadId")
+                    val invitedUids = (doc.get("invitedUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                    val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+                    threadId.isNullOrBlank() && invitedUids.isEmpty() && !existingUids.containsAll(targetSet)
+                }
+                for (chunk in docsToUpdate.chunked(150)) {
+                    val b = db.batch()
+                    chunk.forEach { doc ->
+                        b.update(
+                            doc.reference,
+                            mapOf(
+                                "memberUids" to circle.memberUids.take(50),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    b.commit().await()
+                }
+            }
+        }
+    }
+
+    /**
+     * Permanently deletes expired 24-hour Moments from Firestore ($0/month Spark cleanup).
+     * Guarded by firestore.rules so only documents past expiresAtEpochMs can be deleted by peers.
+     */
+    suspend fun purgeExpiredMoments(circleId: String, moments: List<MomentItem>, nowMs: Long = System.currentTimeMillis()): Int {
+        if (auth.currentUser?.uid == null) return 0
+        val expired = moments.filter { it.expiresAtEpochMs > 0L && it.expiresAtEpochMs <= nowMs }
+        if (expired.isEmpty()) return 0
+        var deleted = 0
+        val col = db.collection("circles").document(circleId).collection("moments")
+        for (moment in expired.take(25)) {
+            val ok = runCatching { col.document(moment.id).delete().await() }.isSuccess
+            if (ok) deleted++
+        }
+        return deleted
+    }
+
+    /**
+     * Opportunistically deletes debtReminders older than 30 days ($0/month Spark cleanup).
+     */
+    suspend fun purgeStaleDebtReminders(circleId: String, isAdmin: Boolean) {
+        val uid = auth.currentUser?.uid ?: return
+        val cutoffMs = System.currentTimeMillis() - 30L * 86_400_000L
+        runCatching {
+            val col = db.collection("circles").document(circleId).collection("debtReminders")
+            val query = if (isAdmin) col.limit(40L) else col.whereEqualTo("senderId", uid).limit(20L)
+            val snap = query.get().await()
+            val stale = snap.documents.filter { doc ->
+                val ts = doc.getTimestamp("createdAt")?.toDate()?.time ?: Long.MAX_VALUE
+                ts < cutoffMs
+            }
+            stale.forEach { doc -> runCatching { doc.reference.delete().await() } }
         }
     }
 
@@ -1266,22 +1339,31 @@ class KithRepository(
         threadId: String? = null,
         threadTitle: String? = null,
         linkedEventId: String? = null,
+        linkedEventTitle: String? = null,
         linkedBucketId: String? = null,
         mediaType: PostMediaType,
         caption: String,
         compressedMedia: CompressedMediaResult? = null,
+        videoUrl: String? = null,
+        uploadStatus: String? = null,
         trackTitle: String? = null,
         trackArtist: String? = null,
         spotifyUrl: String? = null,
+        trackId: String? = null,
         trackArtUrl: String? = null,
         locationLabel: String? = null,
         targetMemberUids: List<String>
-    ): Result<Unit> {
+    ): Result<String> {
         var path = "circles/$circleId/posts"
         return try {
             val uid = requireUserId()
             val postRef = db.collection("circles").document(circleId).collection("posts").document()
             path = postRef.path
+            val safeMembers = (targetMemberUids + uid).distinct().take(50)
+            val resolvedStatus = uploadStatus ?: when (mediaType) {
+                PostMediaType.VIDEO -> if (!videoUrl.isNullOrBlank()) "READY" else "LOCAL_ONLY"
+                else -> "READY"
+            }
             val payload = buildMap<String, Any> {
                 put("circleId", circleId)
                 put("authorId", uid)
@@ -1295,21 +1377,47 @@ class KithRepository(
                 put("caption", caption.trim().take(600))
                 compressedMedia?.previewBase64?.takeIf { it.isNotBlank() }?.take(350_000)?.let { put("mediaPreviewB64", it) }
                 compressedMedia?.localVideoPath?.takeIf { it.isNotBlank() }?.take(300)?.let { put("localVideoPath", it) }
+                videoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("videoUrl", it) }
                 compressedMedia?.durationMs?.takeIf { it > 0L }?.let { put("videoDurationMs", it) }
+                put("uploadStatus", resolvedStatus)
                 trackTitle?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("trackTitle", it) }
                 trackArtist?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("trackArtist", it) }
                 spotifyUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let { put("spotifyUrl", it) }
+                trackId?.trim()?.takeIf { it.isNotBlank() }?.take(40)?.let { put("trackId", it) }
                 trackArtUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("trackArtUrl", it) }
                 locationLabel?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("locationLabel", it) }
                 put("likedByUids", emptyList<String>())
                 put("reactionEntries", emptyList<String>())
                 put("commentCount", 0L)
-                put("memberUids", (targetMemberUids + uid).distinct().take(50))
+                put("memberUids", safeMembers)
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            postRef.set(payload).await()
-            Result.success(Unit)
+            val batch = db.batch()
+            batch.set(postRef, payload)
+            // Automatically mirror event-linked photos into the Shared Memory Collection album
+            val b64 = compressedMedia?.previewBase64?.takeIf { it.length in 10..280_000 }
+            if (!linkedEventId.isNullOrBlank() && b64 != null && mediaType == PostMediaType.PHOTO) {
+                val albumTitle = linkedEventTitle?.trim()?.take(40)?.ifBlank { "Event Memories" } ?: "Event Memories"
+                val colRef = db.collection("circles").document(circleId).collection("collectionPhotos").document()
+                batch.set(
+                    colRef,
+                    mapOf(
+                        "circleId" to circleId,
+                        "ownerId" to uid,
+                        "albumTitle" to albumTitle,
+                        "caption" to caption.trim().take(160),
+                        "photoB64" to b64,
+                        "linkedEventId" to linkedEventId,
+                        "linkedPostId" to postRef.id,
+                        "memberUids" to safeMembers,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(postRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1785,6 +1893,7 @@ class KithRepository(
         attachmentTitle: String? = null,
         attachmentSubtitle: String? = null,
         attachmentUrl: String? = null,
+        trackId: String? = null,
         mediaPreviewB64: String? = null,
         audioB64: String? = null,
         audioDurationMs: Long? = null,
@@ -1824,6 +1933,7 @@ class KithRepository(
                 attachmentTitle?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("attachmentTitle", it) }
                 attachmentSubtitle?.trim()?.takeIf { it.isNotBlank() }?.take(160)?.let { put("attachmentSubtitle", it) }
                 attachmentUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let { put("attachmentUrl", it) }
+                trackId?.trim()?.takeIf { it.isNotBlank() }?.take(40)?.let { put("trackId", it) }
                 mediaPreviewB64?.takeIf { it.isNotBlank() }?.take(280_000)?.let { put("mediaPreviewB64", it) }
                 audioB64?.takeIf { it.isNotBlank() }?.take(180_000)?.let { put("audioB64", it) }
                 audioDurationMs?.takeIf { it >= 0L }?.let { put("audioDurationMs", it) }

@@ -1,7 +1,9 @@
 package com.example.ui.auth
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
@@ -58,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -89,9 +93,10 @@ fun OnboardingScreen(
     hasExistingCircle: Boolean = false,
     onFinish: () -> Unit
 ) {
+    val context = LocalContext.current
     val me = space.currentMember
     var step by remember { mutableIntStateOf(0) }
-    val totalSteps = 5
+    val totalSteps = 6
 
     var bio by remember { mutableStateOf(me?.bio ?: space.userAccount.bio) }
     var interests by remember { mutableStateOf((me?.interests ?: space.userAccount.interests).toList()) }
@@ -104,8 +109,23 @@ fun OnboardingScreen(
     var shareHome by remember { mutableStateOf(me?.shareHomeAddress ?: space.userAccount.shareHomeAddress) }
     var shareBattery by remember { mutableStateOf(initialShareBattery) }
     var showCalendarBusy by remember { mutableStateOf(initialShowCalendarBusy) }
-    var notifGranted by remember { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) }
-    var locationGranted by remember { mutableStateOf(false) }
+    var notifGranted by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var locationGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var micGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -124,6 +144,10 @@ fun OnboardingScreen(
         showCalendarBusy = granted
         onToggleCalendarBusy(granted)
     }
+
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> micGranted = granted }
 
     val suggestedInterests = listOf("Coffee", "Photography", "Hiking", "Cinema", "Cooking", "Running", "Reading", "Gaming")
     val suggestedGenres = listOf("Indie", "Hip-Hop", "Electronic", "Jazz", "R&B", "Rock", "Ambient", "Pop")
@@ -388,7 +412,7 @@ fun OnboardingScreen(
                             )
                         }
 
-                        else -> OnboardingStepCard(
+                        4 -> OnboardingStepCard(
                             icon = Icons.Rounded.CalendarMonth,
                             title = "Plan without conflicts",
                             subtitle = "Optionally view your personal device calendar inside Plans and show private busy dots so picking hangout dates is effortless."
@@ -399,10 +423,40 @@ fun OnboardingScreen(
                                 onClick = {
                                     calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
                                 },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("onboarding_calendar_button")
                             )
                             Text(
                                 text = "Your personal calendar events stay only on your device and are never uploaded or shared with your circle.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { step += 1 },
+                                modifier = Modifier.testTag("onboarding_calendar_skip")
+                            ) {
+                                Text("Skip for now")
+                            }
+                        }
+
+                        else -> OnboardingStepCard(
+                            icon = Icons.Rounded.Mic,
+                            title = "Voice notes & replies",
+                            subtitle = "Optionally allow microphone access so you can send voice notes in chats, moments, and post replies."
+                        ) {
+                            KithSecondaryButton(
+                                text = if (micGranted) "Microphone ready" else "Allow microphone",
+                                icon = if (micGranted) Icons.Rounded.Check else Icons.Rounded.Mic,
+                                onClick = {
+                                    micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("onboarding_mic_button")
+                            )
+                            Text(
+                                text = "Audio is only recorded while you hold or tap record, and is compressed before sending to your circle. You can skip this and enable it later.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

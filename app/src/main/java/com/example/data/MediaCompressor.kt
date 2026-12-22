@@ -86,43 +86,101 @@ object MediaCompressor {
         uri: Uri,
         preset: CompressionPreset = CompressionPreset.BALANCED
     ): CompressedMediaResult = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
         val originalBytes = queryFileSize(context, uri)
+        val sourceBytes = runCatching { readUriBytesSafely(context, uri) }.getOrNull()
 
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { input ->
-            BitmapFactory.decodeStream(input, null, boundsOptions)
+        if (sourceBytes != null && sourceBytes.isNotEmpty()) {
+            BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size, boundsOptions)
+        } else {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, boundsOptions)
+            }
+        }
+
+        if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) {
+            val err = IllegalStateException("Could not read image dimensions from selected photo.")
+            KithDiagnostics.recordError("Media", "Photo bounds failed", err)
+            throw err
         }
 
         val rawW = max(1, boundsOptions.outWidth)
         val rawH = max(1, boundsOptions.outHeight)
-        val sampleSize = calculateInSampleSize(rawW, rawH, preset.maxPhotoDimension)
+        var sampleSize = calculateInSampleSize(rawW, rawH, preset.maxPhotoDimension)
 
-        val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+        var sampled: Bitmap? = null
+        var attempt = 0
+        while (sampled == null && attempt < 4) {
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = if (attempt == 0) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+            }
+            sampled = try {
+                if (sourceBytes != null && sourceBytes.isNotEmpty()) {
+                    BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size, decodeOptions)
+                } else {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        BitmapFactory.decodeStream(input, null, decodeOptions)
+                    }
+                }
+            } catch (oom: OutOfMemoryError) {
+                KithDiagnostics.recordError("Media", "OOM decoding photo attempt=$attempt", oom)
+                null
+            }
+            sampleSize *= 2
+            attempt++
         }
-        val sampled = resolver.openInputStream(uri)?.use { input ->
-            BitmapFactory.decodeStream(input, null, decodeOptions)
-        } ?: error("Could not decode selected photo.")
+        val decoded = sampled ?: run {
+            val err = IllegalStateException("Could not decode selected photo. Try another image.")
+            KithDiagnostics.recordError("Media", "Photo decode returned null", err)
+            throw err
+        }
 
-        val rotated = applyExifOrientation(context, uri, sampled)
-        val scaled = scaleDownBitmap(rotated, preset.maxPhotoDimension)
-        if (rotated !== sampled) sampled.recycle()
-        if (scaled !== rotated) rotated.recycle()
-
-        val encodedBytes = compressBitmapToBudget(scaled, preset.maxPhotoBytes)
-        val resolutionLabel = if (rawW != scaled.width || rawH != scaled.height) {
-            "${rawW}x${rawH} → ${scaled.width}x${scaled.height}"
+        val rotated = if (sourceBytes != null && sourceBytes.isNotEmpty()) {
+            applyExifOrientationFromBytes(sourceBytes, decoded)
         } else {
-            "${scaled.width}x${scaled.height}"
+            applyExifOrientation(context, uri, decoded)
         }
-        scaled.recycle()
+        var current = scaleDownBitmap(rotated, preset.maxPhotoDimension)
+        if (rotated !== decoded) decoded.recycle()
+        if (current !== rotated) rotated.recycle()
+
+        var encodedBytes = compressBitmapToBudget(current, preset.maxPhotoBytes)
+        // Adaptive fallback downscale guarantees Firestore Base64 safety even for noisy/detailed photos
+        val fallbackDims = listOf(
+            (preset.maxPhotoDimension * 0.78f).roundToInt().coerceAtLeast(360),
+            (preset.maxPhotoDimension * 0.58f).roundToInt().coerceAtLeast(280)
+        )
+        for (dim in fallbackDims) {
+            if (encodedBytes.size <= preset.maxPhotoBytes && encodedBytes.size <= 195_000) break
+            val smaller = scaleDownBitmap(current, dim)
+            if (smaller !== current) {
+                current.recycle()
+                current = smaller
+            }
+            encodedBytes = compressBitmapToBudget(current, min(preset.maxPhotoBytes, 185_000))
+        }
+
+        val resolutionLabel = if (rawW != current.width || rawH != current.height) {
+            "${rawW}x${rawH} → ${current.width}x${current.height}"
+        } else {
+            "${current.width}x${current.height}"
+        }
+        current.recycle()
+
+        if (encodedBytes.isEmpty()) {
+            val err = IllegalStateException("Could not compress selected photo.")
+            KithDiagnostics.recordError("Media", "Compressed photo bytes empty", err)
+            throw err
+        }
 
         val b64 = Base64.encodeToString(encodedBytes, Base64.NO_WRAP)
         CompressedMediaResult(
             previewBase64 = b64,
-            originalBytes = if (originalBytes > 0L) originalBytes else encodedBytes.size.toLong(),
+            originalBytes = max(
+                if (originalBytes > 0L) originalBytes else (sourceBytes?.size?.toLong() ?: 0L),
+                encodedBytes.size.toLong()
+            ),
             compressedBytes = encodedBytes.size.toLong(),
             resolutionLabel = resolutionLabel,
             presetLabel = preset.label,
@@ -461,16 +519,65 @@ object MediaCompressor {
         return Bitmap.createScaledBitmap(bitmap, newW, newH, true)
     }
 
+    private fun readUriBytesSafely(context: Context, uri: Uri, maxBytes: Int = 22 * 1024 * 1024): ByteArray? {
+        val stream = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+        if (stream != null) {
+            return stream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) return@use null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+        }
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxBytes) return@use null
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun applyExifOrientationFromBytes(bytes: ByteArray, bitmap: Bitmap): Bitmap {
+        val orientation = runCatching {
+            ExifInterface(java.io.ByteArrayInputStream(bytes)).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return rotateBitmapForOrientation(orientation, bitmap)
+    }
+
     private fun applyExifOrientation(context: Context, uri: Uri, bitmap: Bitmap): Bitmap {
-        val orientation = context.contentResolver.openInputStream(uri)?.use { input ->
-            runCatching {
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
                 ExifInterface(input).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL
                 )
-            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-        } ?: ExifInterface.ORIENTATION_NORMAL
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+        return rotateBitmapForOrientation(orientation, bitmap)
+    }
 
+    private fun rotateBitmapForOrientation(orientation: Int, bitmap: Bitmap): Bitmap {
         val degrees = when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> 90f
             ExifInterface.ORIENTATION_ROTATE_180 -> 180f
@@ -479,7 +586,9 @@ object MediaCompressor {
         }
         if (degrees == 0f) return bitmap
         val matrix = Matrix().apply { postRotate(degrees) }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
     }
 
     private fun queryFileSize(context: Context, uri: Uri): Long {

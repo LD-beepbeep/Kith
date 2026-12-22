@@ -28,6 +28,11 @@ data class ResolvedLocation(
 )
 
 object LocationHelper {
+    private const val NOMINATIM_MIN_INTERVAL_MS = 1_100L
+    private val searchCache = android.util.LruCache<String, List<ResolvedLocation>>(64)
+    @Volatile
+    private var lastNominatimCallMs: Long = 0L
+
     @SuppressLint("MissingPermission")
     suspend fun fetchExactLocation(context: Context): Result<ResolvedLocation> =
         withContext(Dispatchers.IO) {
@@ -89,13 +94,30 @@ object LocationHelper {
     ): List<ResolvedLocation> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext emptyList()
+        val cacheKey = "${trimmed.lowercase(Locale.US)}|$limit"
+        synchronized(searchCache) {
+            searchCache.get(cacheKey)?.let { return@withContext it }
+        }
 
-        // 1. OpenStreetMap Nominatim (returns exact street + multiple city matches worldwide)
-        val nominatimResults = runCatching { queryNominatim(trimmed, limit) }.getOrDefault(emptyList())
-        if (nominatimResults.isNotEmpty()) return@withContext nominatimResults
+        // 1. OpenStreetMap Nominatim with polite 1 req/sec throttle
+        val now = System.currentTimeMillis()
+        val nominatimResults = if (now - lastNominatimCallMs >= NOMINATIM_MIN_INTERVAL_MS) {
+            lastNominatimCallMs = now
+            runCatching { queryNominatim(trimmed, limit) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        if (nominatimResults.isNotEmpty()) {
+            synchronized(searchCache) { searchCache.put(cacheKey, nominatimResults) }
+            return@withContext nominatimResults
+        }
 
         // 2. Fallback to Android Geocoder
-        runCatching { queryAndroidGeocoder(context, trimmed, limit) }.getOrDefault(emptyList())
+        val fallback = runCatching { queryAndroidGeocoder(context, trimmed, limit) }.getOrDefault(emptyList())
+        if (fallback.isNotEmpty()) {
+            synchronized(searchCache) { searchCache.put(cacheKey, fallback) }
+        }
+        fallback
     }
 
     suspend fun geocodeSingle(context: Context, address: String): ResolvedLocation? {

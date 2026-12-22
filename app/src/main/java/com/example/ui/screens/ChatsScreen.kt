@@ -2830,7 +2830,8 @@ private fun MessageBubbleRow(
                             artist = message.attachmentSubtitle.orEmpty(),
                             spotifyUrl = message.attachmentUrl,
                             artUrl = null,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            trackId = message.trackId
                         )
                     } else if (!message.attachmentTitle.isNullOrBlank()) {
                         Surface(

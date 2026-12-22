@@ -589,11 +589,18 @@ fun SpotifyTrackCard(
     artist: String,
     spotifyUrl: String?,
     artUrl: String?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trackId: String? = null
 ) {
     val context = LocalContext.current
     val playerState by com.example.data.MusicPreviewPlayer.state.collectAsStateWithLifecycle()
-    val trackKey = remember(title, artist) { "card_${title.lowercase()}|${artist.lowercase()}" }
+    val resolvedTrackId = remember(trackId, spotifyUrl) {
+        trackId?.takeIf { it.isNotBlank() }
+            ?: com.example.data.MusicSearchClient.extractDeezerTrackId(spotifyUrl)
+    }
+    val trackKey = remember(resolvedTrackId, title, artist) {
+        resolvedTrackId?.let { "card_id_$it" } ?: "card_${title.lowercase()}|${artist.lowercase()}"
+    }
     var resolvedArtUrl by remember(artUrl, title, artist) { mutableStateOf(artUrl) }
     LaunchedEffect(artUrl, title, artist) {
         if (resolvedArtUrl.isNullOrBlank() && title.isNotBlank()) {
@@ -685,7 +692,8 @@ fun SpotifyTrackCard(
                         com.example.data.MusicPreviewPlayer.toggleTrackPreview(
                             trackKey = trackKey,
                             title = title,
-                            artist = artist
+                            artist = artist,
+                            trackId = resolvedTrackId
                         )
                     }
                 ) {
@@ -788,15 +796,16 @@ fun VideoPlayerDialog(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Video clip saved on friend's device",
+                            text = "Saved on uploader's device",
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Preview still is shared with the circle.",
+                            text = "Video clip stays local on the sender's phone while the poster frame is shared with your circle.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.LightGray
+                            color = Color.LightGray,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                     }
                 }

@@ -376,6 +376,7 @@ data class MomentItem(
     val trackTitle: String? = null,
     val trackArtist: String? = null,
     val spotifyUrl: String? = null,
+    val trackId: String? = null,
     val locationLabel: String? = null,
     val viewedByUids: List<String> = emptyList(),
     val reactionEntries: List<String> = emptyList(),
@@ -413,10 +414,13 @@ data class FeedPost(
     val caption: String = "",
     val mediaPreviewB64: String? = null,
     val localVideoPath: String? = null,
+    val videoUrl: String? = null,
     val videoDurationMs: Long? = null,
+    val uploadStatus: String? = null,
     val trackTitle: String? = null,
     val trackArtist: String? = null,
     val spotifyUrl: String? = null,
+    val trackId: String? = null,
     val trackArtUrl: String? = null,
     val locationLabel: String? = null,
     val likedByUids: List<String> = emptyList(),
@@ -471,6 +475,8 @@ data class CollectionPhoto(
     val albumTitle: String = "",
     val caption: String = "",
     val photoB64: String = "",
+    val linkedEventId: String? = null,
+    val linkedPostId: String? = null,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -535,6 +541,7 @@ data class ChatMessage(
     val attachmentTitle: String? = null,
     val attachmentSubtitle: String? = null,
     val attachmentUrl: String? = null,
+    val trackId: String? = null,
     val mediaPreviewB64: String? = null,
     val audioB64: String? = null,
     val audioDurationMs: Long? = null,
@@ -567,6 +574,8 @@ data class CircleEvent(
     val creatorName: String = "",
     val threadId: String? = null,
     val threadTitle: String? = null,
+    val invitedUids: List<String> = emptyList(),
+    val memoryAlbumTitle: String? = null,
     val title: String = "",
     val description: String = "",
     val category: String = EventCategory.HANGOUT.name,
@@ -612,6 +621,9 @@ data class CircleEvent(
 
     fun isDateVotingActive(): Boolean =
         statusEnum() == EventStatus.PROPOSED && proposedDateEpochs.isNotEmpty()
+
+    fun isAudienceRestricted(): Boolean =
+        !threadId.isNullOrBlank() || invitedUids.isNotEmpty()
 }
 
 @Keep

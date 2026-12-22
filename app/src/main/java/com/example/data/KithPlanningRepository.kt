@@ -27,7 +27,7 @@ import kotlinx.coroutines.tasks.await
 class KithPlanningRepository(private val core: KithRepository) {
     private val db get() = core.db
 
-    fun observeEvents(circleId: String, currentUserId: String): Flow<List<CircleEvent>> = flow {
+    fun observeEvents(circleId: String, currentUserId: String, limitCount: Long = 60L): Flow<List<CircleEvent>> = flow {
         val uid = core.requireUserId()
         check(uid == currentUserId)
         val path = "circles/$circleId/events"
@@ -36,6 +36,7 @@ class KithPlanningRepository(private val core: KithRepository) {
                 db.collection("circles").document(circleId)
                     .collection("events")
                     .whereArrayContains("memberUids", currentUserId)
+                    .limit(limitCount.coerceIn(20L, 250L))
                     .snapshots()
                     .map { snap ->
                         snap.toObjects(CircleEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -46,7 +47,7 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
-    fun observePolls(circleId: String, currentUserId: String): Flow<List<GroupPoll>> = flow {
+    fun observePolls(circleId: String, currentUserId: String, limitCount: Long = 40L): Flow<List<GroupPoll>> = flow {
         val uid = core.requireUserId()
         check(uid == currentUserId)
         val path = "circles/$circleId/polls"
@@ -55,6 +56,7 @@ class KithPlanningRepository(private val core: KithRepository) {
                 db.collection("circles").document(circleId)
                     .collection("polls")
                     .whereArrayContains("memberUids", currentUserId)
+                    .limit(limitCount.coerceIn(15L, 120L))
                     .snapshots()
                     .map { snap ->
                         snap.toObjects(GroupPoll::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -65,7 +67,7 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
-    fun observePlaces(circleId: String, currentUserId: String): Flow<List<CirclePlace>> = flow {
+    fun observePlaces(circleId: String, currentUserId: String, limitCount: Long = 80L): Flow<List<CirclePlace>> = flow {
         val uid = core.requireUserId()
         check(uid == currentUserId)
         val path = "circles/$circleId/places"
@@ -74,6 +76,7 @@ class KithPlanningRepository(private val core: KithRepository) {
                 db.collection("circles").document(circleId)
                     .collection("places")
                     .whereArrayContains("memberUids", currentUserId)
+                    .limit(limitCount.coerceIn(20L, 200L))
                     .snapshots()
                     .map { snap ->
                         snap.toObjects(CirclePlace::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -84,7 +87,7 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
-    fun observeBucketList(circleId: String, currentUserId: String): Flow<List<BucketListItem>> = flow {
+    fun observeBucketList(circleId: String, currentUserId: String, limitCount: Long = 80L): Flow<List<BucketListItem>> = flow {
         val uid = core.requireUserId()
         check(uid == currentUserId)
         val path = "circles/$circleId/bucketList"
@@ -93,6 +96,7 @@ class KithPlanningRepository(private val core: KithRepository) {
                 db.collection("circles").document(circleId)
                     .collection("bucketList")
                     .whereArrayContains("memberUids", currentUserId)
+                    .limit(limitCount.coerceIn(20L, 200L))
                     .snapshots()
                     .map { snap ->
                         snap.toObjects(BucketListItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -116,6 +120,7 @@ class KithPlanningRepository(private val core: KithRepository) {
                     .collection("bucketList").document(itemId)
                     .collection("photos")
                     .whereArrayContains("memberUids", currentUserId)
+                    .limit(60L)
                     .snapshots()
                     .map { snap ->
                         snap.toObjects(BucketPhoto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -126,7 +131,7 @@ class KithPlanningRepository(private val core: KithRepository) {
         }
     }
 
-    fun observeCountdowns(circleId: String, currentUserId: String): Flow<List<CircleCountdown>> = flow {
+    fun observeCountdowns(circleId: String, currentUserId: String, limitCount: Long = 40L): Flow<List<CircleCountdown>> = flow {
         val uid = core.requireUserId()
         check(uid == currentUserId)
         val path = "circles/$circleId/countdowns"
@@ -135,6 +140,7 @@ class KithPlanningRepository(private val core: KithRepository) {
                 db.collection("circles").document(circleId)
                     .collection("countdowns")
                     .whereArrayContains("memberUids", currentUserId)
+                    .limit(limitCount.coerceIn(15L, 120L))
                     .snapshots()
                     .map { snap ->
                         snap.toObjects(CircleCountdown::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -162,7 +168,9 @@ class KithPlanningRepository(private val core: KithRepository) {
         longitude: Double?,
         checklistItems: List<String>,
         circleMemberUids: List<String>,
-        recurrenceRule: String = "NONE"
+        recurrenceRule: String = "NONE",
+        invitedUids: List<String> = emptyList(),
+        memoryAlbumTitle: String? = null
     ): Result<String> {
         var path = "circles/$circleId/events"
         return try {
@@ -182,7 +190,12 @@ class KithPlanningRepository(private val core: KithRepository) {
 
             val eventRef = db.collection("circles").document(circleId).collection("events").document()
             path = eventRef.path
-            val targetMembers = ((linkedThread?.memberUids ?: circleMemberUids) + uid).distinct().take(50)
+            val cleanInvited = invitedUids.filter { it.isNotBlank() && it != uid }.distinct().take(49)
+            val targetMembers = when {
+                linkedThread != null -> (linkedThread.memberUids + uid).distinct().take(50)
+                cleanInvited.isNotEmpty() -> (cleanInvited + uid).distinct().take(50)
+                else -> (circleMemberUids + uid).distinct().take(50)
+            }
 
             val payload = buildMap<String, Any> {
                 put("circleId", circleId)
@@ -190,6 +203,10 @@ class KithPlanningRepository(private val core: KithRepository) {
                 put("creatorName", creatorName.trim().take(50).ifBlank { "Friend" })
                 linkedThread?.id?.let { put("threadId", it) }
                 linkedThread?.title?.take(60)?.let { put("threadTitle", it) }
+                if (linkedThread == null && cleanInvited.isNotEmpty()) {
+                    put("invitedUids", cleanInvited)
+                }
+                memoryAlbumTitle?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let { put("memoryAlbumTitle", it) }
                 put("title", cleanTitle)
                 put("description", description.trim().take(400))
                 put("category", category.name)

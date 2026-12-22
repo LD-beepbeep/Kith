@@ -38,7 +38,8 @@ object MusicPreviewPlayer {
         trackKey: String,
         title: String,
         artist: String,
-        directPreviewUrl: String? = null
+        directPreviewUrl: String? = null,
+        trackId: String? = null
     ) {
         val current = _state.value
         if (current.activeKey == trackKey && (current.isPlaying || current.isBuffering)) {
@@ -58,7 +59,7 @@ object MusicPreviewPlayer {
             val streamUrl = if (!directPreviewUrl.isNullOrBlank()) {
                 directPreviewUrl
             } else {
-                MusicSearchClient.findPreviewForTrack(title, artist)
+                MusicSearchClient.findPreviewForTrack(title, artist, trackId = trackId)
             }
 
             if (_state.value.activeKey != trackKey) return@launch

@@ -106,9 +106,47 @@ object MusicSearchClient {
         }
 
     /**
-     * Resolves a fresh playable 30-second MP3 preview URL from Deezer for any track title & artist.
+     * Fetches a fresh signed 30-second MP3 preview URL directly from Deezer by numeric track ID.
      */
-    suspend fun findPreviewForTrack(title: String, artist: String): String? {
+    suspend fun fetchPreviewByTrackId(trackId: String): String? = withContext(Dispatchers.IO) {
+        val cleanId = trackId.trim()
+        if (!cleanId.matches(Regex("^[0-9]{1,20}$"))) return@withContext null
+        val cacheKey = "id|$cleanId"
+        val now = System.currentTimeMillis()
+        synchronized(previewCache) {
+            previewCache.get(cacheKey)?.let { cached ->
+                if (now - cached.savedAtMs < PREVIEW_CACHE_TTL_MS) return@withContext cached.url
+            }
+        }
+        runCatching {
+            val request = Request.Builder()
+                .url("https://api.deezer.com/track/$cleanId")
+                .header("Accept", "application/json")
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body?.string() ?: return@use null
+                val json = JSONObject(body)
+                val preview = json.optString("preview", "").takeIf { it.isNotBlank() } ?: return@use null
+                synchronized(previewCache) {
+                    previewCache.put(cacheKey, CachedPreview(preview, now))
+                }
+                preview
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Resolves a fresh playable 30-second MP3 preview URL from Deezer. Prefers direct trackId
+     * lookup when available so old songs shared weeks ago always stay playable.
+     */
+    suspend fun findPreviewForTrack(title: String, artist: String, trackId: String? = null): String? {
+        if (!trackId.isNullOrBlank()) {
+            fetchPreviewByTrackId(trackId)?.let { return it }
+        }
+        extractDeezerTrackId(title)?.let { id ->
+            fetchPreviewByTrackId(id)?.let { return it }
+        }
         val key = previewKey(title, artist)
         val now = System.currentTimeMillis()
         synchronized(previewCache) {
@@ -131,6 +169,12 @@ object MusicSearchClient {
             previewCache.put(key, CachedPreview(url, now))
         }
         return url
+    }
+
+    fun extractDeezerTrackId(url: String?): String? {
+        val raw = url?.trim().orEmpty()
+        val match = Regex("deezer\\.com/(?:[a-z]{2}/)?track/([0-9]+)").find(raw)
+        return match?.groupValues?.getOrNull(1)
     }
 
     fun isDeezerUrl(url: String?): Boolean {

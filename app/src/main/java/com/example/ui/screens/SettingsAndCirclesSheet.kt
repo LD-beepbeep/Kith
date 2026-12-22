@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
@@ -177,6 +178,7 @@ fun SettingsSheet(
     onClearPlanDraft: () -> Unit = {},
     onSetShowDecemberRecap: (Boolean) -> Unit = {},
     onOpenAnnualRecap: () -> Unit = {},
+    onRestartOnboarding: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -1034,7 +1036,7 @@ fun SettingsSheet(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Built independently with care for calm, ad-free group spaces.",
+                                text = "Built independently as a calm, ad-free space for close circles. No algorithms, no followers, no manufactured urgency.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1044,15 +1046,16 @@ fun SettingsSheet(
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Privacy & your data",
+                                text = "Privacy & how Kith runs",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "• Circles are invite-only and scoped strictly to members.\n" +
+                                text = "• Circles are invite-only; friend-scoped plans stay strictly private to invited members.\n" +
                                     "• Your personal phone calendar stays on your device and is never uploaded.\n" +
-                                    "• Live location, home address, and battery sharing are always opt-in.\n" +
-                                    "• Photos and clips are compressed automatically before upload.",
+                                    "• Live location, home address, battery, and microphone permissions are always opt-in and skippable.\n" +
+                                    "• Photos and voice clips are compressed automatically; video clips stay on the uploader's device on the free tier while a poster frame is shared.\n" +
+                                    "• Expired 24-hour Moments are deleted from the database rather than merely hidden.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1067,9 +1070,10 @@ fun SettingsSheet(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "• Maps: © OpenStreetMap contributors\n" +
-                                    "• Music search & previews: Deezer API\n" +
-                                    "• Sync, Auth & Push: Firebase",
+                                text = "• Maps & geocoding: © OpenStreetMap contributors (cached locally)\n" +
+                                    "• Music search & 30s previews: Deezer API\n" +
+                                    "• Sync, Auth, Push & App Check: Firebase (Spark free tier)\n" +
+                                    "• Support & feedback: lars.dehairs@gmail.com",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1220,6 +1224,18 @@ fun SettingsSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(top = 4.dp)
                 ) {
+                    KithSecondaryButton(
+                        text = "Restart onboarding",
+                        icon = Icons.Rounded.RestartAlt,
+                        onClick = {
+                            onDismiss()
+                            onRestartOnboarding()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("restart_onboarding_button")
+                    )
+
                     KithSecondaryButton(
                         text = "Switch or add friend circles",
                         icon = Icons.Rounded.GroupWork,

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,6 +69,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -127,9 +130,15 @@ import com.example.ui.components.PhotoEditParams
 import com.example.ui.components.PhotoFilterEditor
 import com.example.ui.components.PhotoFilterPreset
 import com.example.data.AnnualRecapHelper
+import com.example.data.PendingLocalVideo
+import com.example.data.PendingVideoStage
+import com.example.data.TodayBriefHelper
+import com.example.data.model.CircleEvent
+import com.example.data.model.EventStatus
 import com.example.ui.components.AnnualRecapBanner
 import com.example.ui.components.AnnualRecapSheet
 import com.example.ui.components.SpotifyTrackCard
+import com.example.ui.components.TodayBriefCard
 import com.example.ui.components.UnifiedReactRespondSheet
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.VoiceClipPill
@@ -181,7 +190,9 @@ fun FeedScreen(
         spotifyUrl: String?,
         trackArtUrl: String?,
         locationLabel: String?,
-        overridePhotoBase64: String?
+        overridePhotoBase64: String?,
+        linkedEventId: String?,
+        linkedEventTitle: String?
     ) -> Unit,
     onEditPost: (postId: String, caption: String, locationLabel: String?) -> Unit,
     onDeletePost: (postId: String) -> Unit,
@@ -219,6 +230,13 @@ fun FeedScreen(
     showDecemberRecap: Boolean = true,
     onOpenAnnualRecap: () -> Unit = {},
     onOpenPlansTab: () -> Unit,
+    onOpenPlansSection: (String) -> Unit = { onOpenPlansTab() },
+    pendingLocalVideos: List<PendingLocalVideo> = emptyList(),
+    postLimit: Long = 25L,
+    onLoadMorePosts: () -> Unit = {},
+    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?) -> Unit = { _, _, _, _, _ -> },
+    onRetryPendingVideo: (localId: String) -> Unit = {},
+    onDiscardPendingVideo: (localId: String) -> Unit = {},
     onStartDm: (CircleMember) -> Unit
 ) {
     var showComposer by remember { mutableStateOf(false) }
@@ -267,6 +285,23 @@ fun FeedScreen(
     val freeFriends = remember(space.members, currentUserId) { space.freeFriends(currentUserId) }
     val nextEvent = remember(space.events) { space.nextUpcomingEvent() }
     val nextWeather = nextEvent?.let { weatherByKey["ev_${it.id}"] }
+    val todayBrief = remember(space.events, space.polls, space.posts, space.moments, space.countdowns, currentUserId, snapshotSeenMs) {
+        TodayBriefHelper.build(
+            events = space.events,
+            polls = space.polls,
+            posts = space.posts,
+            moments = space.moments,
+            countdowns = space.countdowns,
+            currentUserId = currentUserId,
+            lastSeenFeedEpochMs = snapshotSeenMs
+        )
+    }
+    val linkableEvents = remember(space.events) {
+        space.events
+            .filter { it.statusEnum() == EventStatus.CONFIRMED || it.wrappedUp }
+            .sortedByDescending { it.eventDateEpochMs }
+            .take(8)
+    }
 
     val bottomNavPadding = LocalKithBottomNavPadding.current
     Box(modifier = Modifier.fillMaxSize()) {
@@ -280,6 +315,25 @@ fun FeedScreen(
                     AnnualRecapBanner(
                         stats = recapStats,
                         onOpen = onOpenAnnualRecap
+                    )
+                }
+            }
+
+            item(key = "today_brief_card", contentType = "today_brief") {
+                TodayBriefCard(
+                    circleName = space.circle.name,
+                    snapshot = todayBrief,
+                    onOpenPlans = { section -> onOpenPlansSection(section) },
+                    onScrollToPosts = {}
+                )
+            }
+
+            if (pendingLocalVideos.isNotEmpty()) {
+                items(pendingLocalVideos, key = { it.localId }, contentType = { "pending_video" }) { pending ->
+                    PendingLocalVideoCard(
+                        item = pending,
+                        onRetry = { onRetryPendingVideo(pending.localId) },
+                        onDiscard = { onDiscardPendingVideo(pending.localId) }
                     )
                 }
             }
@@ -520,6 +574,17 @@ fun FeedScreen(
                         }
                     }
                 }
+                if (space.posts.size >= postLimit) {
+                    item(key = "load_older_posts") {
+                        KithSecondaryButton(
+                            text = "Load older posts",
+                            onClick = onLoadMorePosts,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("load_older_posts_button")
+                        )
+                    }
+                }
             }
         }
 
@@ -557,13 +622,18 @@ fun FeedScreen(
             isResolvingSpotify = isResolvingSpotify,
             isBusy = isBusy,
             defaultPhotoFilter = defaultPhotoFilter,
+            linkableEvents = linkableEvents,
             onPickPhoto = onPickPhoto,
             onPickVideo = onPickVideo,
+            onQueueLocalVideo = { uri, cap, loc, evId, evTitle ->
+                onQueueLocalVideo(uri, cap, loc, evId, evTitle)
+                showComposer = false
+            },
             onClearMedia = onClearMedia,
             onResolveSpotify = onResolveSpotify,
             onClearSpotify = onClearSpotify,
-            onPublish = { thread, type, caption, title, artist, url, art, loc, editedB64 ->
-                onPublishPost(thread, type, caption, title, artist, url, art, loc, editedB64)
+            onPublish = { thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle ->
+                onPublishPost(thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle)
                 showComposer = false
             },
             onDismiss = {
@@ -1106,7 +1176,8 @@ private fun FeedPostCard(
                     title = post.trackTitle,
                     artist = post.trackArtist.orEmpty(),
                     spotifyUrl = post.spotifyUrl,
-                    artUrl = post.trackArtUrl
+                    artUrl = post.trackArtUrl,
+                    trackId = post.trackId
                 )
             }
 
@@ -1281,8 +1352,10 @@ private fun PostComposerSheet(
     isResolvingSpotify: Boolean,
     isBusy: Boolean,
     defaultPhotoFilter: String,
+    linkableEvents: List<CircleEvent> = emptyList(),
     onPickPhoto: (Uri) -> Unit,
     onPickVideo: (Uri) -> Unit,
+    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?) -> Unit = { _, _, _, _, _ -> },
     onClearMedia: () -> Unit,
     onResolveSpotify: (String) -> Unit,
     onClearSpotify: () -> Unit,
@@ -1295,7 +1368,9 @@ private fun PostComposerSheet(
         spotifyUrl: String?,
         trackArtUrl: String?,
         locationLabel: String?,
-        overridePhotoBase64: String?
+        overridePhotoBase64: String?,
+        linkedEventId: String?,
+        linkedEventTitle: String?
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1307,6 +1382,8 @@ private fun PostComposerSheet(
     var trackArtist by remember { mutableStateOf("") }
     var trackArtUrl by remember { mutableStateOf<String?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
+    var selectedLinkedEvent by remember { mutableStateOf<CircleEvent?>(null) }
+    var selectedLocalVideoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var photoEdits by remember(defaultPhotoFilter) {
         mutableStateOf(PhotoEditParams(preset = PhotoFilterPreset.fromKey(defaultPhotoFilter)))
@@ -1324,7 +1401,9 @@ private fun PostComposerSheet(
         if (uri != null) pendingCropUri = uri
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPickVideo(uri)
+        if (uri != null) {
+            selectedLocalVideoUri = uri
+        }
     }
 
     pendingCropUri?.let { uriToCrop ->
@@ -1402,7 +1481,7 @@ private fun PostComposerSheet(
                 PostMediaType.VIDEO -> {
                     KithSecondaryButton(
                         text = when {
-                            isCompressingMedia -> "Preparing video..."
+                            selectedLocalVideoUri != null -> "Change video"
                             compressedMedia != null -> "Change video"
                             else -> "Choose video"
                         },
@@ -1412,6 +1491,20 @@ private fun PostComposerSheet(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (selectedLocalVideoUri != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Video selected. It shows immediately on your device while compressing, and stays private to this phone while the poster frame is shared with your circle.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
                     if (isCompressingMedia || videoUploadProgress != null) {
                         val target = (videoUploadProgress ?: 0.15f).coerceIn(0f, 1f)
                         val animProg by animateFloatAsState(
@@ -1547,6 +1640,32 @@ private fun PostComposerSheet(
                                 leadingIcon = Icons.Rounded.Place,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            if (linkableEvents.isNotEmpty() && mediaType == PostMediaType.PHOTO) {
+                                Text(
+                                    text = "Link to plan / shared memory (optional)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    item(key = "no_linked_event") {
+                                        KithTonalPill(
+                                            text = "None",
+                                            selected = selectedLinkedEvent == null,
+                                            onClick = { selectedLinkedEvent = null }
+                                        )
+                                    }
+                                    items(linkableEvents, key = { it.id }) { ev ->
+                                        KithTonalPill(
+                                            text = ev.title,
+                                            selected = selectedLinkedEvent?.id == ev.id,
+                                            icon = Icons.Rounded.CalendarMonth,
+                                            onClick = {
+                                                selectedLinkedEvent = if (selectedLinkedEvent?.id == ev.id) null else ev
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                             if (mediaType == PostMediaType.MUSIC) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1571,7 +1690,8 @@ private fun PostComposerSheet(
             }
 
             val ready = when (mediaType) {
-                PostMediaType.PHOTO, PostMediaType.VIDEO -> compressedMedia != null && !isCompressingMedia
+                PostMediaType.PHOTO -> compressedMedia != null && !isCompressingMedia
+                PostMediaType.VIDEO -> selectedLocalVideoUri != null || (compressedMedia != null && !isCompressingMedia)
                 PostMediaType.MUSIC -> trackTitle.isNotBlank()
                 PostMediaType.NOTE -> caption.isNotBlank()
             }
@@ -1580,20 +1700,32 @@ private fun PostComposerSheet(
                 isLoading = isBusy,
                 enabled = ready && !isBusy,
                 onClick = {
-                    val editedPhotoB64 = if (mediaType == PostMediaType.PHOTO && compressedMedia?.previewBase64 != null && photoEdits.isEdited) {
-                        bakePhotoEditsToBase64(compressedMedia.previewBase64, photoEdits)
-                    } else null
-                    onPublish(
-                        null,
-                        mediaType,
-                        caption.trim(),
-                        trackTitle.ifBlank { null },
-                        trackArtist.ifBlank { null },
-                        spotifyUrl.ifBlank { null },
-                        trackArtUrl,
-                        locationLabel.ifBlank { null },
-                        editedPhotoB64
-                    )
+                    if (mediaType == PostMediaType.VIDEO && selectedLocalVideoUri != null) {
+                        onQueueLocalVideo(
+                            selectedLocalVideoUri!!,
+                            caption.trim(),
+                            locationLabel.ifBlank { null },
+                            selectedLinkedEvent?.id,
+                            selectedLinkedEvent?.title
+                        )
+                    } else {
+                        val editedPhotoB64 = if (mediaType == PostMediaType.PHOTO && compressedMedia?.previewBase64 != null && photoEdits.isEdited) {
+                            bakePhotoEditsToBase64(compressedMedia.previewBase64, photoEdits)
+                        } else null
+                        onPublish(
+                            null,
+                            mediaType,
+                            caption.trim(),
+                            trackTitle.ifBlank { null },
+                            trackArtist.ifBlank { null },
+                            spotifyUrl.ifBlank { null },
+                            trackArtUrl,
+                            locationLabel.ifBlank { null },
+                            editedPhotoB64,
+                            selectedLinkedEvent?.id,
+                            selectedLinkedEvent?.title
+                        )
+                    }
                 },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1665,6 +1797,7 @@ private fun CommentsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1729,21 +1862,35 @@ private fun CommentsBottomSheet(
                                                     Text(comment.text, style = MaterialTheme.typography.bodyMedium)
                                                 }
                                             }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                IconButton(
-                                                    enabled = !isMine,
-                                                    onClick = { onToggleCommentLike(comment) }
+                                            Row(verticalAlignment = Alignment.Top) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier.testTag("reply_like_column_${comment.id}")
                                                 ) {
-                                                    Icon(
-                                                        imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                                        contentDescription = if (isMine) "Your reply likes" else if (isLikedByMe) "Unlike reply" else "Like reply",
-                                                        tint = when {
-                                                            isLikedByMe -> MaterialTheme.colorScheme.error
-                                                            isMine -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                        },
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
+                                                    IconButton(
+                                                        enabled = !isMine,
+                                                        onClick = { onToggleCommentLike(comment) },
+                                                        modifier = Modifier.testTag("reply_like_button_${comment.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                            contentDescription = if (isMine) "Your reply likes" else if (isLikedByMe) "Unlike reply" else "Like reply",
+                                                            tint = when {
+                                                                isLikedByMe -> MaterialTheme.colorScheme.error
+                                                                isMine -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                            },
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                    if (comment.likedByUids.isNotEmpty()) {
+                                                        Text(
+                                                            text = comment.likedByUids.size.toString(),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (isLikedByMe) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.testTag("reply_like_count_${comment.id}")
+                                                        )
+                                                    }
                                                 }
                                                 if (isMine && comment.commentType == PostCommentType.TEXT.name) {
                                                     IconButton(onClick = { editingComment = comment }) {
@@ -1766,13 +1913,6 @@ private fun CommentsBottomSheet(
                                                     }
                                                 }
                                             }
-                                        }
-                                        if (comment.likedByUids.isNotEmpty()) {
-                                            Text(
-                                                text = "${comment.likedByUids.size} ${if (comment.likedByUids.size == 1) "like" else "likes"}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                     }
                                 }
@@ -1807,18 +1947,34 @@ private fun CommentsBottomSheet(
                         tint = if (isRecordingVoice) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     )
                 }
-                KithTextField(
+                OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = "Write a reply",
-                    modifier = Modifier.weight(1f)
+                    placeholder = { Text("Write a reply…") },
+                    singleLine = false,
+                    minLines = 1,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(22.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("reply_text_input")
                 )
                 IconButton(
                     enabled = text.isNotBlank(),
                     onClick = {
                         onSubmit(text.trim(), PostCommentType.TEXT, null, null)
                         text = ""
-                    }
+                    },
+                    modifier = Modifier.testTag("reply_send_button")
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send reply")
                 }
@@ -1826,3 +1982,110 @@ private fun CommentsBottomSheet(
         }
     }
 }
+
+@Composable
+private fun PendingLocalVideoCard(
+    item: PendingLocalVideo,
+    onRetry: () -> Unit,
+    onDiscard: () -> Unit
+) {
+    val animProg by animateFloatAsState(
+        targetValue = item.progress.coerceIn(0f, 1f),
+        animationSpec = tween(220),
+        label = "pending_local_video_progress"
+    )
+    val isFailed = item.stage == PendingVideoStage.FAILED
+    KithSurfaceCard(
+        shape = RoundedCornerShape(20.dp),
+        containerColor = if (isFailed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentPadding = PaddingValues(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pending_local_video_${item.localId}")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = if (isFailed) "Video couldn't be prepared" else item.statusText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Only visible on your device until ready",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (!isFailed) {
+                    Text(
+                        text = "${(animProg * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            if (item.caption.isNotBlank()) {
+                Text(
+                    text = item.caption,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!isFailed) {
+                LinearProgressIndicator(
+                    progress = { animProg },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                )
+            } else {
+                item.errorMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    KithSecondaryButton(
+                        text = "Retry",
+                        onClick = onRetry,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onDiscard,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Discard")
+                    }
+                }
+            }
+        }
+    }
+}
+

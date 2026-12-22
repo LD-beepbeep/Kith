@@ -154,6 +154,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck()
         com.example.data.KithDiagnostics.installUncaughtHook()
         com.example.data.KithDiagnostics.recordEvent("App", "MainActivity created")
         enableEdgeToEdge()
@@ -216,6 +217,20 @@ class MainActivity : ComponentActivity() {
                 circleId = circleId,
                 plansSection = mappedSection
             )
+        }
+    }
+
+    private fun configureAppCheck() {
+        runCatching {
+            val appCheck = com.google.firebase.appcheck.FirebaseAppCheck.getInstance()
+            val factory = if (BuildConfig.DEBUG) {
+                com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory.getInstance()
+            } else {
+                com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory.getInstance()
+            }
+            appCheck.installAppCheckProviderFactory(factory)
+        }.onFailure { err ->
+            com.example.data.KithDiagnostics.recordError("AppCheck", "Init skipped", err)
         }
     }
 }
@@ -503,6 +518,8 @@ private fun KithMainShell(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val gateError by viewModel.gateError.collectAsStateWithLifecycle()
+    val postLimit by viewModel.postLimit.collectAsStateWithLifecycle()
+    val pendingLocalVideos by viewModel.pendingLocalVideos.collectAsStateWithLifecycle()
 
     LaunchedEffect(settings.showPersonalCalendar) {
         if (settings.showPersonalCalendar) {
@@ -863,8 +880,8 @@ private fun KithMainShell(
                                     onStartVoiceRecord = { voiceRecorder.startRecording() },
                                     onStopVoiceRecord = { onClip -> voiceRecorder.stopRecording().onSuccess(onClip) },
                                     onTogglePlayAudio = { clipId, b64 -> voicePlayer.togglePlayback(clipId, b64) },
-                                    onPublishPost = { group, type, caption, title, artist, url, art, loc, editedB64 ->
-                                        viewModel.publishPost(space, group, type, caption, title, artist, url, art, loc, editedB64)
+                                    onPublishPost = { group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle ->
+                                        viewModel.publishPost(space, group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle)
                                     },
                                     onEditPost = { postId, caption, loc ->
                                         viewModel.editPost(space.circle.id, postId, caption, loc)
@@ -902,6 +919,27 @@ private fun KithMainShell(
                                     onOpenPlansTab = {
                                         plansInitialSection = PlansSection.CALENDAR
                                         currentTab = KithTab.PLANS
+                                    },
+                                    onOpenPlansSection = { section ->
+                                        plansInitialSection = when (section) {
+                                            "POLLS" -> PlansSection.POLLS
+                                            "BUCKET" -> PlansSection.BUCKET
+                                            "COUNTDOWNS" -> PlansSection.COUNTDOWNS
+                                            else -> PlansSection.CALENDAR
+                                        }
+                                        currentTab = KithTab.PLANS
+                                    },
+                                    pendingLocalVideos = pendingLocalVideos,
+                                    postLimit = postLimit,
+                                    onLoadMorePosts = { viewModel.loadMorePosts() },
+                                    onQueueLocalVideo = { uri, cap, loc, evId, evTitle ->
+                                        viewModel.queueLocalVideoPost(context, space, uri, cap, loc, evId, evTitle)
+                                    },
+                                    onRetryPendingVideo = { localId ->
+                                        viewModel.retryPendingVideo(context, space, localId)
+                                    },
+                                    onDiscardPendingVideo = { localId ->
+                                        viewModel.discardPendingVideo(localId)
                                     },
                                     onStartDm = { friend ->
                                         viewModel.startDm(space, friend) { threadId ->
@@ -1084,8 +1122,8 @@ private fun KithMainShell(
                                     syncedProposalLocation = syncedProposalLocation,
                                     onResolveProposalGps = { viewModel.resolveGpsForProposal(context) },
                                     onClearProposalLocation = { viewModel.clearProposalLocation() },
-                                    onCreateEvent = { group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence ->
-                                        viewModel.createEvent(space, group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence)
+                                    onCreateEvent = { group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence, invited ->
+                                        viewModel.createEvent(space, group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence, invited)
                                     },
                                     onEditEvent = { eventId, title, desc, cat, loc, recurrence ->
                                         viewModel.editEvent(space.circle.id, eventId, title, desc, cat, loc, recurrence)
@@ -1285,6 +1323,7 @@ private fun KithMainShell(
             onClearPlanDraft = { viewModel.clearPlanDraft() },
             onSetShowDecemberRecap = { viewModel.setShowDecemberRecap(it) },
             onOpenAnnualRecap = { showAnnualRecap = true },
+            onRestartOnboarding = { viewModel.restartOnboarding(space.circle.id) },
             onShowMessage = { viewModel.reportActionMessage(it) },
             onSetNotificationToggle = { cat, enabled -> viewModel.setNotificationToggle(cat, enabled) },
             onSaveHomeSettings = { label, lat, lng, shareHome ->

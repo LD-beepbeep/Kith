@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.HowToVote
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
@@ -201,7 +202,8 @@ fun PlansScreen(
         latitude: Double?,
         longitude: Double?,
         checklistItems: List<String>,
-        recurrenceRule: String
+        recurrenceRule: String,
+        invitedUids: List<String>
     ) -> Unit,
     onEditEvent: (eventId: String, title: String, description: String, category: EventCategory, locationName: String, recurrenceRule: String) -> Unit,
     onDeleteEvent: (eventId: String) -> Unit,
@@ -549,6 +551,7 @@ fun PlansScreen(
         CreateEventSheet(
             groupThreads = space.groupThreads,
             members = space.members,
+            currentUserId = currentUserId,
             isBusy = isBusy,
             initialDraft = duplicateDraftOverride ?: planDraft,
             isDuplicate = duplicateDraftOverride != null,
@@ -562,8 +565,8 @@ fun PlansScreen(
                 duplicateDraftOverride = null
                 onClearPlanDraft()
             },
-            onCreate = { group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence ->
-                onCreateEvent(group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence)
+            onCreate = { group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence, invited ->
+                onCreateEvent(group, title, desc, cat, status, dateMs, proposedDates, loc, lat, lng, checklist, recurrence, invited)
                 duplicateDraftOverride = null
                 showCreateEvent = false
             },
@@ -1788,6 +1791,32 @@ private fun EventCard(
                             }
                         }
                     }
+                    if (event.invitedUids.isNotEmpty()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Group,
+                                    contentDescription = "Selected friends only",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "For ${event.invitedUids.size} ${if (event.invitedUids.size == 1) "friend" else "friends"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                 }
                 if (canManage) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2134,6 +2163,7 @@ private fun EventCard(
 private fun CreateEventSheet(
     groupThreads: List<ChatThread>,
     members: List<CircleMember>,
+    currentUserId: String,
     isBusy: Boolean,
     initialDraft: PlanDraft?,
     isDuplicate: Boolean = false,
@@ -2156,7 +2186,8 @@ private fun CreateEventSheet(
         latitude: Double?,
         longitude: Double?,
         checklistItems: List<String>,
-        recurrenceRule: String
+        recurrenceRule: String,
+        invitedUids: List<String>
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -2176,6 +2207,10 @@ private fun CreateEventSheet(
     }
     var selectedGroup by remember {
         mutableStateOf(restoredDraft?.linkedThreadId?.let { tid -> groupThreads.firstOrNull { it.id == tid } })
+    }
+    var selectedInvitedUids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val invitableFriends = remember(members, currentUserId) {
+        members.filter { it.userId != currentUserId }
     }
     var isPollMode by remember { mutableStateOf(restoredDraft?.isPollMode ?: true) }
     var checklistRaw by remember { mutableStateOf(restoredDraft?.checklistRaw.orEmpty()) }
@@ -2679,9 +2714,9 @@ private fun CreateEventSheet(
                                 maxLines = 2,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            if (groupThreads.isNotEmpty()) {
+                            if (groupThreads.isNotEmpty() || invitableFriends.isNotEmpty()) {
                                 Text(
-                                    text = "Link to group chat",
+                                    text = "Who is invited?",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2689,8 +2724,11 @@ private fun CreateEventSheet(
                                     item(key = "everyone") {
                                         KithTonalPill(
                                             text = "Everyone",
-                                            selected = selectedGroup == null,
-                                            onClick = { selectedGroup = null }
+                                            selected = selectedGroup == null && selectedInvitedUids.isEmpty(),
+                                            onClick = {
+                                                selectedGroup = null
+                                                selectedInvitedUids = emptySet()
+                                            }
                                         )
                                     }
                                     items(groupThreads, key = { it.id }) { group ->
@@ -2698,7 +2736,37 @@ private fun CreateEventSheet(
                                             text = group.title,
                                             selected = selectedGroup?.id == group.id,
                                             icon = KithIcons.resolveIcon(group.emoji),
-                                            onClick = { selectedGroup = group }
+                                            onClick = {
+                                                selectedGroup = group
+                                                selectedInvitedUids = emptySet()
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            if (selectedGroup == null && invitableFriends.isNotEmpty()) {
+                                Text(
+                                    text = "Or pick specific friends (private to them & you)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    invitableFriends.forEach { friend ->
+                                        val isPicked = friend.userId in selectedInvitedUids
+                                        KithTonalPill(
+                                            text = friend.displayName.substringBefore(" ").ifBlank { friend.displayName },
+                                            selected = isPicked,
+                                            onClick = {
+                                                selectedInvitedUids = if (isPicked) {
+                                                    selectedInvitedUids - friend.userId
+                                                } else {
+                                                    selectedInvitedUids + friend.userId
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("invite_friend_${friend.userId}")
                                         )
                                     }
                                 }
@@ -2730,7 +2798,21 @@ private fun CreateEventSheet(
                         val status = if (isPollMode) EventStatus.PROPOSED else EventStatus.CONFIRMED
                         val proposedList = if (isPollMode) pollDates.toList() else emptyList()
                         val primaryDate = if (isPollMode) (pollDates.firstOrNull() ?: initialOpt1) else fixedDateEpochMs
-                        onCreate(selectedGroup, title, description, selectedCategory, status, primaryDate, proposedList, locationName, syncedLat, syncedLng, items, recurrence.name)
+                        onCreate(
+                            selectedGroup,
+                            title,
+                            description,
+                            selectedCategory,
+                            status,
+                            primaryDate,
+                            proposedList,
+                            locationName,
+                            syncedLat,
+                            syncedLng,
+                            items,
+                            recurrence.name,
+                            if (selectedGroup == null) selectedInvitedUids.toList() else emptyList()
+                        )
                     },
                     modifier = Modifier
                         .weight(0.55f)
