@@ -27,7 +27,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
@@ -115,7 +119,14 @@ fun QrScannerDialog(
     }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var invalidHint by remember { mutableStateOf<String?>(null) }
+    var scannedCode by remember { mutableStateOf<String?>(null) }
     val alreadyScanned = remember { AtomicBoolean(false) }
+
+    LaunchedEffect(scannedCode) {
+        val code = scannedCode ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(950L)
+        onCodeScanned(code)
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -183,9 +194,10 @@ fun QrScannerDialog(
                                                 if (parsed != null && alreadyScanned.compareAndSet(false, true)) {
                                                     previewView.post {
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        onCodeScanned(parsed)
+                                                        invalidHint = null
+                                                        scannedCode = parsed
                                                     }
-                                                } else if (parsed == null) {
+                                                } else if (parsed == null && scannedCode == null) {
                                                     previewView.post {
                                                         invalidHint = "Not a Kith invite QR code. Point at a friend's invite screen."
                                                     }
@@ -230,12 +242,66 @@ fun QrScannerDialog(
                         }
                         drawPath(scrim, color = Color.Black.copy(alpha = 0.58f))
                         drawRoundRect(
-                            color = Color.White.copy(alpha = 0.92f),
+                            color = if (scannedCode != null) Color(0xFF22C55E) else Color.White.copy(alpha = 0.92f),
                             topLeft = Offset(left, top),
                             size = Size(boxSize, boxSize),
                             cornerRadius = CornerRadius(radius, radius),
-                            style = Stroke(width = 2.5.dp.toPx())
+                            style = Stroke(width = if (scannedCode != null) 4.dp.toPx() else 2.5.dp.toPx())
                         )
+                    }
+
+                    AnimatedVisibility(
+                        visible = scannedCode != null,
+                        enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color(0xE6111827),
+                            tonalElevation = 8.dp,
+                            modifier = Modifier
+                                .padding(horizontal = 32.dp)
+                                .testTag("qr_scan_success_overlay")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFF22C55E).copy(alpha = 0.18f),
+                                    modifier = Modifier.size(60.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Scan successful",
+                                            tint = Color(0xFF22C55E),
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "QR code scanned!",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = scannedCode.orEmpty(),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF86EFAC),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 } else {
                     Column(
@@ -314,7 +380,7 @@ fun QrScannerDialog(
                 }
 
                 // Bottom helper text
-                if (hasCameraPermission && cameraError == null) {
+                if (hasCameraPermission && cameraError == null && scannedCode == null) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = Color.Black.copy(alpha = 0.62f),

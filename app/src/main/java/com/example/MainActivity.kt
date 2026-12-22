@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -458,18 +459,18 @@ private fun KithAuthenticatedRoot(
                     initialShareBattery = settings.shareBattery,
                     initialShowCalendarBusy = settings.showCalendarBusy,
                     hasExistingCircle = space.userAccount.circleIds.size > 1 || space.userAccount.onboardingDone,
-                    onSaveProfileBasics = { bio, interests, genres, homeLabel, homeLat, homeLng, shareHome, shareBattery ->
+                    onSaveProfileBasics = { dName, dHandle, dEmoji, bio, interests, genres, artists, homeLabel, homeLat, homeLng, shareHome, shareBattery ->
                         val me = space.currentMember
                         viewModel.updateProfileAndMusic(
                             space = space,
-                            displayName = me?.displayName ?: space.userAccount.displayName,
-                            handle = me?.handle ?: space.userAccount.handle,
+                            displayName = dName,
+                            handle = dHandle,
                             bio = bio,
-                            avatarEmoji = me?.avatarEmoji ?: space.userAccount.avatarEmoji,
+                            avatarEmoji = dEmoji,
                             avatarPhotoB64 = me?.avatarPhotoB64 ?: space.userAccount.avatarPhotoB64,
                             interests = interests,
                             musicGenres = genres,
-                            topArtists = me?.topArtists ?: space.userAccount.topArtists,
+                            topArtists = artists,
                             spotifyProfileUrl = space.userAccount.spotifyProfileUrl,
                             nowSpinningTitle = me?.nowSpinningTitle,
                             nowSpinningArtist = me?.nowSpinningArtist,
@@ -567,6 +568,7 @@ private fun KithMainShell(
     var showAddCircleFlow by remember { mutableStateOf(false) }
     var showAnnualRecap by remember { mutableStateOf(false) }
     var showTopBarFreeSheet by remember { mutableStateOf(false) }
+    var showGlobalSearch by remember { mutableStateOf(false) }
     var pendingEventFromChat by remember { mutableStateOf<com.example.data.PlanDraft?>(null) }
     var pendingInviteCode by remember { mutableStateOf("") }
 
@@ -771,35 +773,9 @@ private fun KithMainShell(
                             }
                         },
                         actions = {
-                            val amFreeTop = space.currentMember?.isFreeNow() == true
-                            val extTop = LocalKithExtendedColors.current
-                            Surface(
-                                onClick = {
-                                    if (amFreeTop) viewModel.toggleFreeStatus(space, false)
-                                    else showTopBarFreeSheet = true
-                                },
-                                shape = CircleShape,
-                                color = if (amFreeTop) extTop.freeBg else MaterialTheme.colorScheme.surfaceContainerLowest,
-                                border = BorderStroke(
-                                    0.8.dp,
-                                    if (amFreeTop) extTop.freeInk.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier.testTag("im_free_toggle_button")
-                            ) {
-                                Text(
-                                    text = if (amFreeTop) "Free now" else "Free",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (amFreeTop) extTop.freeInk else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                )
-                            }
-
                             IconButton(
-                                onClick = { showSettingsSheet = true },
-                                modifier = Modifier.testTag("settings_button")
+                                onClick = { showGlobalSearch = true },
+                                modifier = Modifier.testTag("global_search_button")
                             ) {
                                 Surface(
                                     shape = CircleShape,
@@ -809,8 +785,8 @@ private fun KithMainShell(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Tune,
-                                            contentDescription = "Settings",
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = "Search circle",
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -819,7 +795,7 @@ private fun KithMainShell(
 
                             Box(
                                 modifier = Modifier
-                                    .padding(end = 4.dp)
+                                    .padding(end = 6.dp)
                                     .size(48.dp)
                                     .clickable { showProfileSheet = true }
                                     .testTag("profile_avatar_button"),
@@ -828,7 +804,7 @@ private fun KithMainShell(
                                 FriendAvatarBubble(
                                     iconKey = space.currentMember?.avatarEmoji ?: space.userAccount.avatarEmoji,
                                     photoB64 = space.currentMember?.avatarPhotoB64 ?: space.userAccount.avatarPhotoB64,
-                                    size = 36.dp,
+                                    size = 38.dp,
                                     isFreeNow = space.currentMember?.isFreeNow() == true,
                                     highlightRing = !space.currentMember?.nowSpinningTitle.isNullOrBlank()
                                 )
@@ -1264,6 +1240,19 @@ private fun KithMainShell(
                                             currentTab = KithTab.CHATS
                                         }
                                     },
+                                    onAddEventCameraRollShot = { ev, caption, uri ->
+                                        viewModel.addPhotoToCollection(
+                                            context = context,
+                                            space = space,
+                                            albumTitle = ev.title.take(40),
+                                            caption = caption,
+                                            uri = uri,
+                                            linkedEventId = ev.id
+                                        )
+                                    },
+                                    onDeleteEventCameraRollShot = { photoId ->
+                                        viewModel.deleteCollectionPhoto(space.circle.id, photoId)
+                                    },
                                     prefillEventDraft = pendingEventFromChat,
                                     onConsumePrefillEventDraft = { pendingEventFromChat = null }
                                 )
@@ -1357,10 +1346,44 @@ private fun KithMainShell(
             onTogglePinPost = { postId -> viewModel.togglePinPost(space, postId) },
             onAddCollectionPhoto = { album, caption, uri -> viewModel.addPhotoToCollection(context, space, album, caption, uri) },
             onDeleteCollectionPhoto = { photoId -> viewModel.deleteCollectionPhoto(space.circle.id, photoId) },
+            onToggleFree = {
+                val amFree = space.currentMember?.isFreeNow() == true
+                showProfileSheet = false
+                if (amFree) viewModel.toggleFreeStatus(space, false)
+                else showTopBarFreeSheet = true
+            },
+            onOpenSettings = {
+                showProfileSheet = false
+                showSettingsSheet = true
+            },
             onDismiss = {
                 viewModel.clearResolvedSpotify()
                 showProfileSheet = false
             }
+        )
+    }
+
+    if (showGlobalSearch) {
+        com.example.ui.components.KithGlobalSearchSheet(
+            space = space,
+            onOpenFeed = { currentTab = KithTab.FEED },
+            onOpenChatThread = { threadId ->
+                activeChatThreadId = threadId
+                viewModel.openChatThread(space.circle.id, threadId)
+                currentTab = KithTab.CHATS
+            },
+            onOpenPlansSection = { section ->
+                plansInitialSection = when (section) {
+                    "POLLS" -> PlansSection.POLLS
+                    "BUCKET" -> PlansSection.BUCKET
+                    "COUNTDOWNS" -> PlansSection.COUNTDOWNS
+                    "DEBTS" -> PlansSection.DEBTS
+                    else -> PlansSection.CALENDAR
+                }
+                currentTab = KithTab.PLANS
+            },
+            onOpenFriend = { friend -> viewingFriend = friend },
+            onDismiss = { showGlobalSearch = false }
         )
     }
 

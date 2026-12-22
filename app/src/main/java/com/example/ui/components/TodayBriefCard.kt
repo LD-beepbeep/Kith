@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.TodayBriefSnapshot
+import com.example.data.UpcomingBirthday
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,7 +61,8 @@ fun TodayBriefCard(
     snapshot: TodayBriefSnapshot,
     onOpenPlans: (section: String) -> Unit,
     onScrollToPosts: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenFriendBirthday: (UpcomingBirthday) -> Unit = { onOpenPlans("COUNTDOWNS") }
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
     val dateHeader = rememberDateHeader()
@@ -209,18 +211,24 @@ fun TodayBriefCard(
                             )
                         }
                         if (snapshot.upcomingBirthdays.isNotEmpty()) {
-                            val b = snapshot.upcomingBirthdays.first()
-                            val whenText = when (b.daysAway) {
-                                0 -> "today"
-                                1 -> "tomorrow"
-                                else -> "in ${b.daysAway} days"
+                            snapshot.upcomingBirthdays.take(3).forEachIndexed { idx, b ->
+                                val whenText = when (b.daysAway) {
+                                    0 -> "today"
+                                    1 -> "tomorrow"
+                                    else -> "in ${b.daysAway} days"
+                                }
+                                val label = if (b.daysAway == 0) {
+                                    "Birthday today: ${b.title}"
+                                } else {
+                                    "Birthday: ${b.title} $whenText"
+                                }
+                                BriefRow(
+                                    icon = Icons.Rounded.Cake,
+                                    label = label,
+                                    tag = if (idx == 0) "brief_row_birthdays" else "brief_row_birthday_$idx",
+                                    onClick = { onOpenFriendBirthday(b) }
+                                )
                             }
-                            BriefRow(
-                                icon = Icons.Rounded.Cake,
-                                label = "Birthday: ${b.title} $whenText",
-                                tag = "brief_row_birthdays",
-                                onClick = { onOpenPlans("COUNTDOWNS") }
-                            )
                         }
                     }
                 }

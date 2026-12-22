@@ -1661,7 +1661,8 @@ class KithRepository(
         albumTitle: String,
         caption: String,
         photoB64: String,
-        circleMemberUids: List<String>
+        circleMemberUids: List<String>,
+        linkedEventId: String? = null
     ): Result<Unit> {
         var path = "circles/$circleId/collectionPhotos"
         return try {
@@ -1669,18 +1670,18 @@ class KithRepository(
             require(photoB64.length in 10..280_000) { "Photo could not be processed." }
             val ref = db.collection("circles").document(circleId).collection("collectionPhotos").document()
             path = ref.path
-            ref.set(
-                mapOf(
-                    "circleId" to circleId,
-                    "ownerId" to uid,
-                    "albumTitle" to albumTitle.trim().take(40).ifBlank { "Highlights" },
-                    "caption" to caption.trim().take(160),
-                    "photoB64" to photoB64,
-                    "memberUids" to (circleMemberUids + uid).distinct().take(50),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = buildMap<String, Any> {
+                put("circleId", circleId)
+                put("ownerId", uid)
+                put("albumTitle", albumTitle.trim().take(40).ifBlank { "Highlights" })
+                put("caption", caption.trim().take(160))
+                put("photoB64", photoB64)
+                put("memberUids", (circleMemberUids + uid).distinct().take(50))
+                linkedEventId?.trim()?.takeIf { it.isNotBlank() }?.let { put("linkedEventId", it.take(128)) }
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            ref.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

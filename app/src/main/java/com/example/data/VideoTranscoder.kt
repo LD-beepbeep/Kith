@@ -8,6 +8,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -57,6 +59,7 @@ internal object VideoTranscoder {
         var eglState: EglCodecSurface? = null
         var decodeSurface: Surface? = null
         var surfaceTexture: SurfaceTexture? = null
+        var frameThread: HandlerThread? = null
         var muxerStarted = false
 
         return try {
@@ -110,15 +113,17 @@ internal object VideoTranscoder {
             val renderer = Texture2dProgram()
             val texId = renderer.createOesTexture()
             surfaceTexture = SurfaceTexture(texId)
+            frameThread = HandlerThread("kith_video_frame_cb").apply { start() }
+            val frameHandler = Handler(frameThread.looper)
             val frameLock = ReentrantLock()
             val frameCondition = frameLock.newCondition()
             val frameAvailable = AtomicBoolean(false)
-            surfaceTexture.setOnFrameAvailableListener {
+            surfaceTexture.setOnFrameAvailableListener({
                 frameLock.withLock {
                     frameAvailable.set(true)
                     frameCondition.signalAll()
                 }
-            }
+            }, frameHandler)
             decodeSurface = Surface(surfaceTexture)
 
             decoder = MediaCodec.createDecoderByType(videoMime).apply {
@@ -146,10 +151,10 @@ internal object VideoTranscoder {
             var lastRenderedPtsUs = -MIN_FRAME_INTERVAL_US
             val progressDenomUs = (if (estimatedDurationMs > 0L) minOf(estimatedDurationMs, maxDurationMs) else maxDurationMs) * 1000L
             var lastReportedPct = -1
+            var consecutiveTimeouts = 0
+            var eosDrainMisses = 0
+            val transcodeDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(40L)
 
-            // Buffer audio samples first or interleaved? Easiest & cleanest: transcode video first while
-            // holding muxer start until encoder format arrives, then write audio track after video finishes
-            // if audioTrackIdx >= 0, OR add audio track before muxer.start().
             val audioMime = audioFormat?.getString(MediaFormat.KEY_MIME)
             if (audioTrackIdx >= 0 && audioFormat != null && audioMime == MediaFormat.MIMETYPE_AUDIO_AAC) {
                 runCatching {
@@ -160,6 +165,10 @@ internal object VideoTranscoder {
             }
 
             while (!encoderDone) {
+                if (System.nanoTime() > transcodeDeadlineNs) {
+                    Log.w(TAG, "Transcode wall-clock budget exceeded; falling back to fast copy")
+                    return false
+                }
                 if (!extractorDone) {
                     val inIdx = decoder.dequeueInputBuffer(TIMEOUT_US)
                     if (inIdx >= 0) {
@@ -207,6 +216,7 @@ internal object VideoTranscoder {
                             if (doRender) {
                                 val received = awaitFrame(frameLock, frameCondition, frameAvailable)
                                 if (received) {
+                                    consecutiveTimeouts = 0
                                     lastRenderedPtsUs = ptsUs
                                     surfaceTexture.updateTexImage()
                                     surfaceTexture.getTransformMatrix(stMatrix)
@@ -220,6 +230,12 @@ internal object VideoTranscoder {
                                             lastReportedPct = pct
                                             onProgress(pct / 100f)
                                         }
+                                    }
+                                } else {
+                                    consecutiveTimeouts++
+                                    if (consecutiveTimeouts >= 3) {
+                                        Log.w(TAG, "Too many SurfaceTexture timeouts; aborting transcode for fast fallback")
+                                        return false
                                     }
                                 }
                             }
@@ -289,6 +305,12 @@ internal object VideoTranscoder {
                             muxerVideoTrack = muxer.addTrack(encoder.outputFormat)
                             muxer.start()
                             muxerStarted = true
+                        } else if (encIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                            eosDrainMisses++
+                            if (eosDrainMisses >= 40) {
+                                Log.w(TAG, "Encoder EOS drain timed out; finishing with available frames")
+                                encoderDone = true
+                            }
                         }
                     }
                 }
@@ -331,6 +353,7 @@ internal object VideoTranscoder {
             runCatching { encoder?.release() }
             runCatching { decodeSurface?.release() }
             runCatching { surfaceTexture?.release() }
+            runCatching { frameThread?.quitSafely() }
             runCatching { eglState?.release() }
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
@@ -343,7 +366,7 @@ internal object VideoTranscoder {
         frameAvailable: AtomicBoolean
     ): Boolean {
         lock.withLock {
-            val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2500L)
+            val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(400L)
             while (!frameAvailable.get()) {
                 val remainingNs = deadlineNs - System.nanoTime()
                 if (remainingNs <= 0L) return false

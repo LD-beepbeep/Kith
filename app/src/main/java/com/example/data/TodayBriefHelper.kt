@@ -2,19 +2,22 @@ package com.example.data
 
 import com.example.data.model.CircleCountdown
 import com.example.data.model.CircleEvent
+import com.example.data.model.CircleMember
 import com.example.data.model.CountdownCategory
 import com.example.data.model.EventStatus
 import com.example.data.model.FeedPost
 import com.example.data.model.GroupPoll
 import com.example.data.model.MomentItem
 import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class UpcomingBirthday(
     val id: String,
     val title: String,
     val daysAway: Int,
-    val targetEpochMs: Long
+    val targetEpochMs: Long,
+    val memberUserId: String? = null
 )
 
 data class TodayBriefSnapshot(
@@ -48,7 +51,8 @@ object TodayBriefHelper {
         countdowns: List<CircleCountdown>,
         currentUserId: String,
         lastSeenFeedEpochMs: Long,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        members: List<CircleMember> = emptyList()
     ): TodayBriefSnapshot {
         val calNow = Calendar.getInstance().apply { timeInMillis = nowMs }
         val todayStart = Calendar.getInstance().apply {
@@ -92,13 +96,28 @@ object TodayBriefHelper {
             it.isActive(nowMs) && it.authorId != currentUserId && (it.createdAt?.toDate()?.time ?: 0L) > sinceMs
         }
 
-        val upcomingBirthdays = countdowns
+        val memberBirthdays = BirthdayHelper.computeUpcomingBirthdays(members, nowMs)
+            .filter { it.daysRemaining in 0L..14L && it.userId != currentUserId }
+            .map { b ->
+                UpcomingBirthday(
+                    id = "member_bday_${b.userId}",
+                    title = b.displayName,
+                    daysAway = b.daysRemaining.toInt(),
+                    targetEpochMs = b.nextDateEpochMs,
+                    memberUserId = b.userId
+                )
+            }
+        val memberNamesLower = memberBirthdays.map { it.title.lowercase(Locale.ROOT) }.toSet()
+        val countdownBirthdays = countdowns
             .filter { it.categoryEnum() == CountdownCategory.BIRTHDAY && it.targetDateEpochMs > 0L }
             .mapNotNull { cd ->
                 val days = daysUntil(todayStart, cd.targetDateEpochMs)
-                if (days in 0..14) UpcomingBirthday(cd.id, cd.title, days, cd.targetDateEpochMs) else null
+                if (days in 0..14 && cd.title.lowercase(Locale.ROOT) !in memberNamesLower) {
+                    UpcomingBirthday(cd.id, cd.title, days, cd.targetDateEpochMs)
+                } else null
             }
-            .sortedBy { it.daysAway }
+        val upcomingBirthdays = (memberBirthdays + countdownBirthdays)
+            .sortedWith(compareBy<UpcomingBirthday> { it.daysAway }.thenBy { it.title.lowercase(Locale.ROOT) })
 
         val nextConfirmed = confirmedEvents.firstOrNull { it.eventDateEpochMs >= nowMs - TimeUnit.HOURS.toMillis(2) }
 

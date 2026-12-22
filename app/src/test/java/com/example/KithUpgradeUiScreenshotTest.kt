@@ -161,7 +161,7 @@ class KithUpgradeUiScreenshotTest {
                     initialShareBattery = false,
                     initialShowCalendarBusy = false,
                     hasExistingCircle = true,
-                    onSaveProfileBasics = { _, _, _, _, _, _, _, _ -> },
+                    onSaveProfileBasics = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
                     onToggleCalendarBusy = {},
                     onFinish = {}
                 )

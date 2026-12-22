@@ -1442,21 +1442,33 @@ class KithViewModel(
         space: CircleSpaceData,
         albumTitle: String,
         caption: String,
-        uri: Uri
+        uri: Uri,
+        linkedEventId: String? = null
     ) {
         viewModelScope.launch {
             _isBusy.value = true
             runCatching { MediaCompressor.compressPhoto(context, uri, CompressionPreset.COMPACT) }
                 .fold(
                     onSuccess = { compressed ->
+                        val payload = if (com.example.data.CloudinaryUploader.isConfigured()) {
+                            com.example.data.CloudinaryUploader.uploadPhotoBase64(compressed.previewBase64)
+                                .getOrElse { compressed.previewBase64 }
+                        } else {
+                            compressed.previewBase64
+                        }
                         repository.addCollectionPhoto(
                             circleId = space.circle.id,
                             albumTitle = albumTitle,
                             caption = caption,
-                            photoB64 = compressed.previewBase64,
-                            circleMemberUids = space.circle.memberUids
+                            photoB64 = payload,
+                            circleMemberUids = space.circle.memberUids,
+                            linkedEventId = linkedEventId
                         ).onSuccess {
-                            _actionMessage.value = "Added to $albumTitle"
+                            _actionMessage.value = if (!linkedEventId.isNullOrBlank()) {
+                                "Shot added to $albumTitle roll"
+                            } else {
+                                "Added to $albumTitle"
+                            }
                         }.onFailure {
                             _actionMessage.value = it.localizedMessage ?: "Could not save photo."
                         }

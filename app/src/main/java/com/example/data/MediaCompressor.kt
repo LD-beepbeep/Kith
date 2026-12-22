@@ -330,10 +330,15 @@ object MediaCompressor {
         val outFile = File(videoDir, "kith_${System.currentTimeMillis()}.mp4")
 
         val maxDim = max(orientedSrcW, orientedSrcH)
-        val withinDuration = durationMs in 1L..preset.maxVideoDurationMs
-        // Fast stream-copy path handles everyday <=1080p clips up to 16 MB in <0.3s (no slow re-encode)
-        val fastRemuxEligible = originalBytes in 1L..16_000_000L && maxDim <= 1920
-        val alreadyOptimized = maxDim <= preset.maxVideoDimension + 64 && withinDuration && originalBytes in 1L..8_000_000L
+        val withinDuration = durationMs <= preset.maxVideoDurationMs
+        val cloudConfigured = VideoUploadBridge.provider.isConfigured()
+        val fastCapBytes = if (cloudConfigured) 48_000_000L else 28_000_000L
+        // Fast path handles everyday clips (incl. 1080p/4K short clips & URIs with unknown size) in <0.5s
+        val alreadyOptimized = withinDuration && (
+            (originalBytes in 1L..16_000_000L && maxDim <= 1920) ||
+                (cloudConfigured && originalBytes in 1L..24_000_000L)
+            )
+        val fastRemuxEligible = originalBytes <= fastCapBytes && (maxDim <= 2160 || cloudConfigured || originalBytes == 0L)
 
         var transcoded = false
         val remuxed = when {
@@ -343,7 +348,7 @@ object MediaCompressor {
                 outFile.exists() && outFile.length() > 0L
             }
             fastRemuxEligible -> {
-                onProgress(0.45f, "Trimming & optimizing…")
+                onProgress(0.45f, "Preparing video…")
                 remuxTrimmedMp4(
                     context = context,
                     sourceUri = uri,
@@ -650,13 +655,21 @@ object MediaCompressor {
     }
 
     private fun queryFileSize(context: Context, uri: Uri): Long {
-        return context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (idx >= 0) cursor.getLong(idx) else 0L
-                } else 0L
+        val queried = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx) else 0L
+                    } else 0L
+                } ?: 0L
+        }.getOrDefault(0L)
+        if (queried > 0L) return queried
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                if (pfd.statSize > 0L) pfd.statSize else 0L
             } ?: 0L
+        }.getOrDefault(0L)
     }
 
     fun formatByteSize(bytes: Long): String {

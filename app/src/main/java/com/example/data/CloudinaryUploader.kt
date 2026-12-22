@@ -10,6 +10,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import okio.source
 import org.json.JSONObject
@@ -32,9 +33,10 @@ object CloudinaryUploader : VideoUploadProvider {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .writeTimeout(120, TimeUnit.SECONDS)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(90, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
@@ -89,7 +91,7 @@ object CloudinaryUploader : VideoUploadProvider {
             resourceType = "image",
             fileName = fileName,
             contentType = mimeType.toMediaType(),
-            fileBody = RequestBody.create(mimeType.toMediaType(), bytes)
+            fileBody = bytes.toRequestBody(mimeType.toMediaType())
         )
     }
 
@@ -166,11 +168,11 @@ object CloudinaryUploader : VideoUploadProvider {
             var lastEmit = 0f
             file.source().use { source ->
                 var read: Long
-                while (source.read(sink.buffer, 8192L).also { read = it } != -1L) {
+                while (source.read(sink.buffer, 65_536L).also { read = it } != -1L) {
                     uploaded += read
-                    sink.flush()
+                    sink.emitCompleteSegments()
                     val pct = (uploaded.toFloat() / total.toFloat()).coerceIn(0f, 0.98f)
-                    if (pct - lastEmit >= 0.04f || pct >= 0.97f) {
+                    if (pct - lastEmit >= 0.05f || pct >= 0.97f) {
                         lastEmit = pct
                         onProgress(pct)
                     }

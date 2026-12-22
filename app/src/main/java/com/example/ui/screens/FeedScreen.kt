@@ -308,7 +308,7 @@ fun FeedScreen(
     val freeFriends = remember(space.members, currentUserId) { space.freeFriends(currentUserId) }
     val nextEvent = remember(space.events) { space.nextUpcomingEvent() }
     val nextWeather = nextEvent?.let { weatherByKey["ev_${it.id}"] }
-    val todayBrief = remember(space.events, space.polls, space.posts, space.moments, space.countdowns, currentUserId, snapshotSeenMs) {
+    val todayBrief = remember(space.events, space.polls, space.posts, space.moments, space.countdowns, space.members, currentUserId, snapshotSeenMs) {
         TodayBriefHelper.build(
             events = space.events,
             polls = space.polls,
@@ -316,7 +316,8 @@ fun FeedScreen(
             moments = space.moments,
             countdowns = space.countdowns,
             currentUserId = currentUserId,
-            lastSeenFeedEpochMs = snapshotSeenMs
+            lastSeenFeedEpochMs = snapshotSeenMs,
+            members = space.members
         )
     }
     val linkableEvents = remember(space.events) {
@@ -339,7 +340,12 @@ fun FeedScreen(
                     circleName = space.circle.name,
                     snapshot = todayBrief,
                     onOpenPlans = { section -> onOpenPlansSection(section) },
-                    onScrollToPosts = {}
+                    onScrollToPosts = {},
+                    onOpenFriendBirthday = { bday ->
+                        val member = bday.memberUserId?.let { uid -> membersById[uid] }
+                        if (member != null) onOpenFriendProfile(member)
+                        else onOpenPlansSection("COUNTDOWNS")
+                    }
                 )
             }
 

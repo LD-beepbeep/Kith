@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,6 +73,7 @@ import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
 import com.example.ui.components.LocationSearchField
+import com.example.ui.theme.KithIcons
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,9 +82,13 @@ fun OnboardingScreen(
     initialShareBattery: Boolean,
     initialShowCalendarBusy: Boolean,
     onSaveProfileBasics: (
+        displayName: String,
+        handle: String,
+        avatarEmoji: String,
         bio: String,
         interests: List<String>,
         genres: List<String>,
+        topArtists: List<String>,
         homeLabel: String?,
         homeLat: Double?,
         homeLng: Double?,
@@ -98,11 +104,19 @@ fun OnboardingScreen(
     var step by remember { mutableIntStateOf(0) }
     val totalSteps = 6
 
+    var displayName by remember { mutableStateOf(me?.displayName ?: space.userAccount.displayName) }
+    var handle by remember { mutableStateOf(me?.handle ?: space.userAccount.handle) }
+    var selectedIconKey by remember {
+        mutableStateOf(KithIcons.normalizeKey(me?.avatarEmoji ?: space.userAccount.avatarEmoji))
+    }
     var bio by remember { mutableStateOf(me?.bio ?: space.userAccount.bio) }
     var interests by remember { mutableStateOf((me?.interests ?: space.userAccount.interests).toList()) }
     var customInterest by remember { mutableStateOf("") }
     var genres by remember { mutableStateOf((me?.musicGenres ?: space.userAccount.musicGenres).toList()) }
     var customGenre by remember { mutableStateOf("") }
+    var artistsInput by remember {
+        mutableStateOf((me?.topArtists ?: space.userAccount.topArtists).joinToString(", "))
+    }
     var homeLabel by remember { mutableStateOf((me?.homeAddressLabel ?: space.userAccount.homeAddressLabel).orEmpty()) }
     var homeLat by remember { mutableStateOf(me?.homeLat ?: space.userAccount.homeLat) }
     var homeLng by remember { mutableStateOf(me?.homeLng ?: space.userAccount.homeLng) }
@@ -180,10 +194,15 @@ fun OnboardingScreen(
                     )
                     TextButton(
                         onClick = {
+                            val parsedArtists = artistsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(8)
                             onSaveProfileBasics(
+                                displayName.trim().ifBlank { me?.displayName ?: space.userAccount.displayName },
+                                handle.trim().ifBlank { me?.handle ?: space.userAccount.handle },
+                                selectedIconKey,
                                 bio.trim(),
                                 interests,
                                 genres,
+                                parsedArtists,
                                 homeLabel.ifBlank { null },
                                 homeLat,
                                 homeLng,
@@ -257,8 +276,54 @@ fun OnboardingScreen(
                         1 -> OnboardingStepCard(
                             icon = Icons.Rounded.Person,
                             title = "Make your profile yours",
-                            subtitle = "Add a short bio and pick or type your own interests and music genres."
+                            subtitle = "Pick your name, emblem, short bio, interests, and music tastes."
                         ) {
+                            KithTextField(
+                                value = displayName,
+                                onValueChange = { displayName = it },
+                                label = "Display name",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("display_name_input")
+                            )
+                            KithTextField(
+                                value = handle,
+                                onValueChange = { handle = it },
+                                label = "Handle (e.g. @maya)",
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Avatar emblem",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                KithIcons.avatarOptions.forEach { option ->
+                                    val isSelected = selectedIconKey == option.key
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                        else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clickable { selectedIconKey = option.key }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = option.icon,
+                                                contentDescription = option.label,
+                                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             KithTextField(
                                 value = bio,
                                 onValueChange = { bio = it },
@@ -343,6 +408,14 @@ fun OnboardingScreen(
                                     }
                                 )
                             }
+                            KithTextField(
+                                value = artistsInput,
+                                onValueChange = { artistsInput = it },
+                                label = "Top artists (comma-separated)",
+                                singleLine = false,
+                                maxLines = 2,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
 
                         2 -> OnboardingStepCard(
@@ -486,10 +559,15 @@ fun OnboardingScreen(
                         if (step < totalSteps - 1) {
                             step += 1
                         } else {
+                            val parsedArtists = artistsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(8)
                             onSaveProfileBasics(
+                                displayName.trim().ifBlank { me?.displayName ?: space.userAccount.displayName },
+                                handle.trim().ifBlank { me?.handle ?: space.userAccount.handle },
+                                selectedIconKey,
                                 bio.trim(),
                                 interests,
                                 genres,
+                                parsedArtists,
                                 homeLabel.ifBlank { null },
                                 homeLat,
                                 homeLng,

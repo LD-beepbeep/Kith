@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.HowToVote
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Repeat
@@ -136,6 +137,7 @@ import com.example.ui.UiState
 import com.example.ui.components.Base64Photo
 import com.example.ui.components.DebtSummaryBanner
 import com.example.ui.components.DebtsTabContent
+import com.example.ui.components.EventCameraRollSheet
 import com.example.ui.components.FriendAvatarBubble
 import com.example.ui.components.KithEmptyState
 import com.example.ui.components.KithPillTabBar
@@ -246,7 +248,9 @@ fun PlansScreen(
     onDeleteCustomTemplate: (String) -> Unit = {},
     onStartDm: (CircleMember) -> Unit = {},
     prefillEventDraft: PlanDraft? = null,
-    onConsumePrefillEventDraft: () -> Unit = {}
+    onConsumePrefillEventDraft: () -> Unit = {},
+    onAddEventCameraRollShot: (CircleEvent, String, Uri) -> Unit = { _, _, _ -> },
+    onDeleteEventCameraRollShot: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -277,6 +281,7 @@ fun PlansScreen(
     var showCreatePoll by remember { mutableStateOf(false) }
     var showCreateCountdown by remember { mutableStateOf(false) }
     var showCreateBucketItem by remember { mutableStateOf(false) }
+    var cameraRollEvent by remember { mutableStateOf<CircleEvent?>(null) }
 
     var editingEvent by remember { mutableStateOf<CircleEvent?>(null) }
     var deletingEvent by remember { mutableStateOf<CircleEvent?>(null) }
@@ -459,7 +464,8 @@ fun PlansScreen(
                             onSettleDebt = onSettleDebt,
                             onSendDebtReminder = onSendDebtReminder,
                             onSendExpenseReminder = onSendExpenseReminder,
-                            onOpenDebtsHistory = { section = PlansSection.DEBTS }
+                            onOpenDebtsHistory = { section = PlansSection.DEBTS },
+                            onOpenCameraRoll = { cameraRollEvent = it }
                         )
                     }
 
@@ -694,6 +700,24 @@ fun PlansScreen(
         )
     }
 
+    cameraRollEvent?.let { ev ->
+        val latest = space.events.firstOrNull { it.id == ev.id } ?: ev
+        val rollPhotos = remember(space.collectionPhotos, latest.id) {
+            space.collectionPhotos.filter { it.linkedEventId == latest.id }
+        }
+        val membersById = remember(space.members) { space.members.associateBy { it.userId } }
+        EventCameraRollSheet(
+            event = latest,
+            photos = rollPhotos,
+            membersById = membersById,
+            currentUserId = currentUserId,
+            isBusy = isBusy,
+            onAddShot = { caption, uri -> onAddEventCameraRollShot(latest, caption, uri) },
+            onDeleteShot = onDeleteEventCameraRollShot,
+            onDismiss = { cameraRollEvent = null }
+        )
+    }
+
     shareEvent?.let { ev ->
         ShareToChatSheet(
             header = "Share \"${ev.title}\"",
@@ -769,7 +793,8 @@ private fun CalendarSectionContent(
     onSettleDebt: (DebtBalance) -> Unit,
     onSendDebtReminder: (DebtBalance) -> Unit,
     onSendExpenseReminder: (CircleEvent, String, String, Long, String) -> Unit,
-    onOpenDebtsHistory: () -> Unit = {}
+    onOpenDebtsHistory: () -> Unit = {},
+    onOpenCameraRoll: (CircleEvent) -> Unit = {}
 ) {
     val extColors = LocalKithExtendedColors.current
     val membersById = remember(space.members) { space.members.associateBy { it.userId } }
@@ -1653,7 +1678,9 @@ private fun CalendarSectionContent(
                         onUpdateExpenses = { next, msg -> onUpdateEventExpenses(event, next, msg) },
                         onSendExpenseReminder = { recUid, recName, cents, title ->
                             onSendExpenseReminder(event, recUid, recName, cents, title)
-                        }
+                        },
+                        cameraRollCount = space.collectionPhotos.count { it.linkedEventId == event.id },
+                        onOpenCameraRoll = { onOpenCameraRoll(event) }
                     )
                 }
             }
@@ -1694,7 +1721,9 @@ private fun EventCard(
     onSaveAsTemplate: () -> Unit,
     onDuplicate: () -> Unit,
     onUpdateExpenses: (List<PlanExpense>, String?) -> Unit,
-    onSendExpenseReminder: (recipientUid: String, recipientName: String, amountCents: Long, expenseTitle: String) -> Unit
+    onSendExpenseReminder: (recipientUid: String, recipientName: String, amountCents: Long, expenseTitle: String) -> Unit,
+    cameraRollCount: Int = 0,
+    onOpenCameraRoll: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val extColors = LocalKithExtendedColors.current
@@ -2078,7 +2107,7 @@ private fun EventCard(
                 }
             }
 
-            if (status == EventStatus.CONFIRMED && !event.wrappedUp) {
+            if (status == EventStatus.CONFIRMED || event.wrappedUp) {
                 SplitTheBillSection(
                     event = event,
                     members = members,
@@ -2101,11 +2130,20 @@ private fun EventCard(
                     icon = Icons.Rounded.Checklist,
                     onClick = onOpenChecklist
                 )
-                KithTonalPill(
-                    text = "Share",
-                    icon = Icons.AutoMirrored.Rounded.Send,
-                    onClick = onShareToChat
-                )
+                if (status == EventStatus.CONFIRMED || event.wrappedUp) {
+                    KithTonalPill(
+                        text = "Roll ($cameraRollCount/12)",
+                        icon = Icons.Rounded.PhotoCamera,
+                        onClick = onOpenCameraRoll,
+                        modifier = Modifier.testTag("event_camera_roll_button_${event.id}")
+                    )
+                } else {
+                    KithTonalPill(
+                        text = "Share",
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        onClick = onShareToChat
+                    )
+                }
                 Spacer(modifier = Modifier.weight(1f))
                 KithTonalPill(
                     text = if (showMoreTools) "Less" else "More",
@@ -2120,6 +2158,13 @@ private fun EventCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (status == EventStatus.CONFIRMED || event.wrappedUp) {
+                        KithTonalPill(
+                            text = "Share to chat",
+                            icon = Icons.AutoMirrored.Rounded.Send,
+                            onClick = onShareToChat
+                        )
+                    }
                     if (!event.wrappedUp) {
                         KithTonalPill(
                             text = "Add to calendar",

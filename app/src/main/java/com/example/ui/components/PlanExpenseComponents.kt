@@ -321,6 +321,44 @@ fun SplitTheBillSection(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
+                val eventNet = remember(expenses, currentUserId) {
+                    var net = 0L
+                    for (exp in expenses) {
+                        val share = exp.shareCents
+                        if (exp.payerUid == currentUserId) {
+                            net += exp.splitUids.count { it != currentUserId && it !in exp.settledUids } * share
+                        } else if (currentUserId in exp.splitUids && currentUserId !in exp.settledUids) {
+                            net -= share
+                        }
+                    }
+                    net
+                }
+                if (expenses.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = when {
+                            eventNet > 0L -> ext.sageBg
+                            eventNet < 0L -> MaterialTheme.colorScheme.errorContainer
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                    ) {
+                        Text(
+                            text = when {
+                                eventNet > 0L -> "+${formatCents(eventNet)}"
+                                eventNet < 0L -> "-${formatCents(eventNet)}"
+                                else -> "Settled"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                eventNet > 0L -> ext.sageInk
+                                eventNet < 0L -> MaterialTheme.colorScheme.onErrorContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
             TextButton(onClick = { showAddDialog = true }) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -524,7 +562,41 @@ fun SplitTheBillSection(
                             )
                         }
                     }
-                    Text("Split evenly between (${selectedSplitUids.size})", style = MaterialTheme.typography.labelLarge)
+                    val parsedPreview = amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0
+                    val previewCents = (parsedPreview * 100.0).toLong()
+                    val previewShare = if (previewCents > 0L && selectedSplitUids.isNotEmpty()) {
+                        (previewCents / selectedSplitUids.size.toLong()).coerceAtLeast(1L)
+                    } else 0L
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (previewShare > 0L) {
+                                "Split (${selectedSplitUids.size}) · ${formatCents(previewShare)} each"
+                            } else {
+                                "Split evenly between (${selectedSplitUids.size})"
+                            },
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (event.goingUids.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { selectedSplitUids = event.goingUids.toSet() },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Going", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            TextButton(
+                                onClick = { selectedSplitUids = members.map { it.userId }.toSet() },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("All", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)

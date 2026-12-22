@@ -111,25 +111,22 @@ fun CircleGateScreen(
 
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Join with Invite, 1 = Create Circle
     var inviteCode by remember(initialInviteCode) { mutableStateOf(initialInviteCode.trim().uppercase()) }
+    var scannedQrBanner by remember { mutableStateOf<String?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
     var circleName by remember { mutableStateOf("") }
     var circleDescription by remember { mutableStateOf("Just our close circle.") }
     var circleType by remember { mutableStateOf("FRIENDS") }
     var seedStarterGroup by remember { mutableStateOf(true) }
 
-    var displayName by remember(defaultName) { mutableStateOf(defaultName) }
-    var handle by remember(initialHandle, defaultName) {
-        mutableStateOf(
-            initialHandle.ifBlank { defaultName.lowercase().replace(Regex("[^a-z0-9]"), "").take(16) }
-        )
+    val resolvedDisplayName = remember(defaultName) {
+        defaultName.ifBlank { "Friend" }
     }
-    var selectedIconKey by remember(initialIconKey) { mutableStateOf(initialIconKey.ifBlank { "leaf" }) }
-    val selectedGenres = remember(initialGenres) {
-        mutableStateListOf<String>().apply { addAll(initialGenres.distinct()) }
+    val resolvedHandle = remember(initialHandle, resolvedDisplayName) {
+        initialHandle.ifBlank { resolvedDisplayName.lowercase().replace(Regex("[^a-z0-9]"), "").take(16).ifBlank { "friend" } }
     }
-    var artistsInput by remember(initialArtists) {
-        mutableStateOf(initialArtists.joinToString(", "))
-    }
+    val resolvedIconKey = remember(initialIconKey) { initialIconKey.ifBlank { "leaf" } }
+    val resolvedGenres = remember(initialGenres) { initialGenres.distinct() }
+    val resolvedArtists = remember(initialArtists) { initialArtists.take(8) }
 
     Box(
         modifier = Modifier
@@ -224,13 +221,44 @@ fun CircleGateScreen(
                             )
                             KithTextField(
                                 value = inviteCode,
-                                onValueChange = { inviteCode = it.uppercase() },
+                                onValueChange = {
+                                    inviteCode = it.uppercase()
+                                    scannedQrBanner = null
+                                },
                                 label = "Invite Code (e.g. KITH-7F3A)",
                                 leadingIcon = Icons.Rounded.Key,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("invite_code_input")
                             )
+                            AnimatedVisibility(visible = scannedQrBanner != null) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = androidx.compose.ui.graphics.Color(0xFFDCFCE7),
+                                    border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFF22C55E).copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("qr_scanned_success_banner")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = androidx.compose.ui.graphics.Color(0xFF15803D),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = scannedQrBanner.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = androidx.compose.ui.graphics.Color(0xFF14532D)
+                                        )
+                                    }
+                                }
+                            }
                             KithSecondaryButton(
                                 text = "Scan QR code",
                                 icon = Icons.Rounded.QrCodeScanner,
@@ -312,125 +340,38 @@ fun CircleGateScreen(
             }
 
             if (!isAddingAdditionalCircle) {
-                KithSurfaceCard(
-                    contentPadding = PaddingValues(18.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(
-                            text = "Your Profile Card",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        KithTextField(
-                            value = displayName,
-                            onValueChange = { displayName = it },
-                            label = "Display Name",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("display_name_input")
-                        )
-                        KithTextField(
-                            value = handle,
-                            onValueChange = { handle = it },
-                            label = "Handle (e.g. @maya)",
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Text(
-                            text = "Avatar Emblem",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            KithIcons.avatarOptions.forEach { option ->
-                                val isSelected = selectedIconKey == option.key
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceContainer,
-                                    border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                                    else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clickable { selectedIconKey = option.key }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = option.icon,
-                                            contentDescription = option.label,
-                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = "Music Tastes",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            MUSIC_GENRES.forEach { genre ->
-                                val checked = genre in selectedGenres
-                                KithTonalPill(
-                                    text = genre,
-                                    selected = checked,
-                                    icon = if (checked) Icons.Rounded.Check else null,
-                                    onClick = {
-                                        if (checked) selectedGenres.remove(genre)
-                                        else if (selectedGenres.size < 8) selectedGenres.add(genre)
-                                    }
-                                )
-                            }
-                        }
-
-                        KithTextField(
-                            value = artistsInput,
-                            onValueChange = { artistsInput = it },
-                            label = "Top Artists (comma-separated)",
-                            singleLine = false,
-                            maxLines = 2,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
+                Text(
+                    text = "You'll customize your profile, photo, and preferences right after entering your circle.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
 
             KithPrimaryButton(
                 text = if (selectedMode == 0) "Join Friend Circle" else "Create Private Circle",
                 isLoading = isBusy,
                 enabled = !isBusy &&
-                    (isAddingAdditionalCircle || displayName.isNotBlank()) &&
                     (if (selectedMode == 0) inviteCode.trim().length >= 6 else circleName.trim().length >= 2),
                 onClick = {
-                    val artists = artistsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(8)
                     if (selectedMode == 0) {
                         onJoinWithInvite(
                             inviteCode,
-                            displayName,
-                            handle,
-                            selectedIconKey,
-                            selectedGenres.toList(),
-                            artists
+                            resolvedDisplayName,
+                            resolvedHandle,
+                            resolvedIconKey,
+                            resolvedGenres,
+                            resolvedArtists
                         )
                     } else {
                         onCreateCircle(
                             circleName,
                             circleDescription,
-                            displayName,
-                            handle,
-                            selectedIconKey,
-                            selectedGenres.toList(),
-                            artists,
+                            resolvedDisplayName,
+                            resolvedHandle,
+                            resolvedIconKey,
+                            resolvedGenres,
+                            resolvedArtists,
                             seedStarterGroup,
                             circleType
                         )
@@ -450,6 +391,7 @@ fun CircleGateScreen(
         QrScannerDialog(
             onCodeScanned = { code ->
                 inviteCode = code
+                scannedQrBanner = "QR scanned successfully ($code) — ready to join!"
                 showQrScanner = false
             },
             onDismiss = { showQrScanner = false }
