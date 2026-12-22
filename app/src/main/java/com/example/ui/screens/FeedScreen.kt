@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -88,6 +89,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -95,6 +97,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.CompressedMediaResult
 import com.example.data.RecordedVoiceClip
@@ -141,6 +144,7 @@ import com.example.ui.components.SpotifyTrackCard
 import com.example.ui.components.TodayBriefCard
 import com.example.ui.components.UnifiedReactRespondSheet
 import com.example.ui.components.VideoPlayerDialog
+import com.example.ui.components.ZoomablePhotoDialog
 import com.example.ui.components.VoiceClipPill
 import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.bakePhotoEditsToBase64
@@ -192,7 +196,8 @@ fun FeedScreen(
         locationLabel: String?,
         overridePhotoBase64: String?,
         linkedEventId: String?,
-        linkedEventTitle: String?
+        linkedEventTitle: String?,
+        expiresAtEpochMs: Long
     ) -> Unit,
     onEditPost: (postId: String, caption: String, locationLabel: String?) -> Unit,
     onDeletePost: (postId: String) -> Unit,
@@ -234,7 +239,7 @@ fun FeedScreen(
     pendingLocalVideos: List<PendingLocalVideo> = emptyList(),
     postLimit: Long = 25L,
     onLoadMorePosts: () -> Unit = {},
-    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?) -> Unit = { _, _, _, _, _ -> },
+    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?, expiresAtEpochMs: Long) -> Unit = { _, _, _, _, _, _ -> },
     onRetryPendingVideo: (localId: String) -> Unit = {},
     onDiscardPendingVideo: (localId: String) -> Unit = {},
     onStartDm: (CircleMember) -> Unit
@@ -248,6 +253,8 @@ fun FeedScreen(
     var editingPost by remember { mutableStateOf<FeedPost?>(null) }
     var shareTargetPost by remember { mutableStateOf<FeedPost?>(null) }
     var playingVideoPost by remember { mutableStateOf<FeedPost?>(null) }
+    var playingPendingVideo by remember { mutableStateOf<PendingLocalVideo?>(null) }
+    var zoomingPhotoPost by remember { mutableStateOf<FeedPost?>(null) }
     val showRecapBanner = remember(showDecemberRecap) {
         showDecemberRecap && AnnualRecapHelper.shouldShowDecemberBanner()
     }
@@ -263,7 +270,23 @@ fun FeedScreen(
         (me?.pinnedPostIds ?: space.userAccount.pinnedPostIds).toSet()
     }
 
-    val filteredPosts = space.posts
+    val filteredPosts = remember(space.posts) {
+        val now = System.currentTimeMillis()
+        space.posts.filter { it.isVisible(now) }
+    }
+    val visiblePendingVideos = remember(pendingLocalVideos, space.circle.id) {
+        pendingLocalVideos.filter { it.circleId.isBlank() || it.circleId == space.circle.id }
+    }
+    val recapReleaseMs = remember(recapStats?.year) {
+        recapStats?.let { AnnualRecapHelper.decemberRecapReleaseEpochMs(it.year) } ?: Long.MAX_VALUE
+    }
+    val recapInsertIndex = remember(filteredPosts, recapStats, recapReleaseMs) {
+        if (recapStats == null) -1
+        else {
+            val idx = filteredPosts.indexOfFirst { (it.createdAt?.toDate()?.time ?: 0L) < recapReleaseMs }
+            if (idx == -1) filteredPosts.size else idx
+        }
+    }
 
     val snapshotSeenMs = remember(space.circle.id) { lastSeenFeedEpochMs }
     val newestPostMs = remember(space.posts) {
@@ -310,14 +333,6 @@ fun FeedScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp + bottomNavPadding),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (recapStats != null) {
-                item(key = "annual_recap_banner", contentType = "recap_banner") {
-                    AnnualRecapBanner(
-                        stats = recapStats,
-                        onOpen = onOpenAnnualRecap
-                    )
-                }
-            }
 
             item(key = "today_brief_card", contentType = "today_brief") {
                 TodayBriefCard(
@@ -328,10 +343,11 @@ fun FeedScreen(
                 )
             }
 
-            if (pendingLocalVideos.isNotEmpty()) {
-                items(pendingLocalVideos, key = { it.localId }, contentType = { "pending_video" }) { pending ->
+            if (visiblePendingVideos.isNotEmpty()) {
+                items(visiblePendingVideos, key = { it.localId }, contentType = { "pending_video" }) { pending ->
                     PendingLocalVideoCard(
                         item = pending,
+                        onPlay = { playingPendingVideo = pending },
                         onRetry = { onRetryPendingVideo(pending.localId) },
                         onDiscard = { onDiscardPendingVideo(pending.localId) }
                     )
@@ -396,76 +412,48 @@ fun FeedScreen(
                 }
             }
 
-            // Warm Bento Greeting + Free Friends + I'm Free Toggle
-            item(key = "greeting_bento") {
-                BentoGreetingCard(
-                    me = me,
-                    circleName = space.circle.name,
-                    freeFriends = freeFriends,
-                    onToggleFree = {
-                        if (me?.isFreeNow() == true) onToggleFreeStatus(false, "", 0)
-                        else showFreeSheet = true
-                    },
-                    onTapFriend = onOpenFriendProfile
-                )
-            }
-
-            // Next Plan + Weather Bento Tile
-            if (nextEvent != null) {
-                item(key = "next_plan_bento") {
-                    KithSurfaceCard(
-                        onClick = onOpenPlansTab,
-                        shape = MaterialTheme.shapes.large,
-                        containerColor = extColors.amberBg,
-                        borderColor = Color.Transparent,
-                        contentPadding = PaddingValues(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+            // Show compact free-friends strip only when someone is actively free right now
+            if (freeFriends.isNotEmpty()) {
+                item(key = "free_friends_strip") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(freeFriends, key = { it.userId }) { friend ->
+                            Surface(
+                                onClick = { onOpenFriendProfile(friend) },
+                                shape = CircleShape,
+                                color = extColors.freeBg.copy(alpha = 0.78f),
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Row(
+                                    modifier = Modifier.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.CalendarMonth,
-                                        contentDescription = null,
-                                        tint = extColors.amberInk,
-                                        modifier = Modifier.size(16.dp)
+                                    FriendAvatarBubble(
+                                        iconKey = friend.avatarEmoji,
+                                        photoB64 = friend.avatarPhotoB64,
+                                        size = 28.dp,
+                                        isFreeNow = true
                                     )
-                                    Text(
-                                        text = "Next plan",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = extColors.amberInk,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Column {
+                                        Text(
+                                            text = friend.displayName.substringBefore(" ").ifBlank { friend.displayName },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = extColors.freeInk,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (!friend.freeStatusNote.isNullOrBlank()) {
+                                            Text(
+                                                text = friend.freeStatusNote,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = extColors.freeInk.copy(alpha = 0.85f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
-                                Text(
-                                    text = nextEvent.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = extColors.amberInk,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val dateMs = nextEvent.eventDateEpochMs.takeIf { it > 0L } ?: nextEvent.leadingProposedDateEpochMs() ?: 0L
-                                Text(
-                                    text = "${if (dateMs > 0L) formatEventDateTime(dateMs) else "Date voting"} · ${nextEvent.locationName}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = extColors.amberInk.copy(alpha = 0.78f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (nextWeather != null) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                WeatherBadgePill(forecast = nextWeather)
                             }
                         }
                     }
@@ -524,6 +512,14 @@ fun FeedScreen(
             }
 
             if (filteredPosts.isEmpty()) {
+                if (recapStats != null) {
+                    item(key = "annual_recap_post_${recapStats.year}") {
+                        AnnualRecapBanner(
+                            stats = recapStats,
+                            onOpen = onOpenAnnualRecap
+                        )
+                    }
+                }
                 item(key = "empty_feed") {
                     KithEmptyState(
                         icon = Icons.Rounded.PhotoCamera,
@@ -535,6 +531,14 @@ fun FeedScreen(
                 }
             } else {
                 filteredPosts.forEachIndexed { index, post ->
+                    if (recapStats != null && index == recapInsertIndex) {
+                        item(key = "annual_recap_post_${recapStats.year}") {
+                            AnnualRecapBanner(
+                                stats = recapStats,
+                                onOpen = onOpenAnnualRecap
+                            )
+                        }
+                    }
                     if (hasNewPosts && index == firstSeenDividerIndex && index > 0) {
                         item(key = "seen_divider_${post.id}") {
                             Row(
@@ -569,9 +573,18 @@ fun FeedScreen(
                                     onOpenComments(post)
                                 },
                                 onOpenUnifiedMenu = { actionMenuPost = post },
-                                onPlayVideo = { playingVideoPost = post }
+                                onPlayVideo = { playingVideoPost = post },
+                                onZoomPhoto = { zoomingPhotoPost = post }
                             )
                         }
+                    }
+                }
+                if (recapStats != null && recapInsertIndex == filteredPosts.size) {
+                    item(key = "annual_recap_post_${recapStats.year}") {
+                        AnnualRecapBanner(
+                            stats = recapStats,
+                            onOpen = onOpenAnnualRecap
+                        )
                     }
                 }
                 if (space.posts.size >= postLimit) {
@@ -625,15 +638,15 @@ fun FeedScreen(
             linkableEvents = linkableEvents,
             onPickPhoto = onPickPhoto,
             onPickVideo = onPickVideo,
-            onQueueLocalVideo = { uri, cap, loc, evId, evTitle ->
-                onQueueLocalVideo(uri, cap, loc, evId, evTitle)
+            onQueueLocalVideo = { uri, cap, loc, evId, evTitle, expMs ->
+                onQueueLocalVideo(uri, cap, loc, evId, evTitle, expMs)
                 showComposer = false
             },
             onClearMedia = onClearMedia,
             onResolveSpotify = onResolveSpotify,
             onClearSpotify = onClearSpotify,
-            onPublish = { thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle ->
-                onPublishPost(thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle)
+            onPublish = { thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs ->
+                onPublishPost(thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs)
                 showComposer = false
             },
             onDismiss = {
@@ -822,11 +835,29 @@ fun FeedScreen(
     }
 
     playingVideoPost?.let { post ->
-        post.localVideoPath?.let { path ->
-            VideoPlayerDialog(
-                videoPath = path,
-                title = post.caption.ifBlank { "${post.authorName}'s Video" },
-                onDismiss = { playingVideoPost = null }
+        VideoPlayerDialog(
+            videoPath = post.localVideoPath,
+            videoUrl = post.videoUrl,
+            title = post.caption.ifBlank { "${post.authorName}'s Video" },
+            onDismiss = { playingVideoPost = null }
+        )
+    }
+
+    playingPendingVideo?.let { pending ->
+        VideoPlayerDialog(
+            videoPath = null,
+            videoUri = pending.sourceUri,
+            title = pending.caption.ifBlank { "Your video" },
+            onDismiss = { playingPendingVideo = null }
+        )
+    }
+
+    zoomingPhotoPost?.let { post ->
+        post.mediaPreviewB64?.takeIf { it.isNotBlank() }?.let { payload ->
+            ZoomablePhotoDialog(
+                photoPayload = payload,
+                title = post.caption.ifBlank { "${post.authorName}'s Photo" },
+                onDismiss = { zoomingPhotoPost = null }
             )
         }
     }
@@ -946,7 +977,7 @@ private fun BentoGreetingCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FreePingSheet(
+internal fun FreePingSheet(
     onConfirm: (note: String, hours: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1004,7 +1035,8 @@ private fun FeedPostCard(
     onToggleReaction: (String) -> Unit,
     onOpenComments: () -> Unit,
     onOpenUnifiedMenu: () -> Unit,
-    onPlayVideo: () -> Unit
+    onPlayVideo: () -> Unit,
+    onZoomPhoto: () -> Unit = {}
 ) {
     val reactionsMap = remember(post.reactionEntries, post.likedByUids) {
         val base = post.reactionsByKey().toMutableMap()
@@ -1081,6 +1113,21 @@ private fun FeedPostCard(
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
                             }
+                            if (post.expiresAtEpochMs > 0L) {
+                                val remainingMs = post.expiresAtEpochMs - System.currentTimeMillis()
+                                val expiryLabel = when {
+                                    remainingMs <= 0L -> "Expiring"
+                                    remainingMs < 86_400_000L -> "Expires today"
+                                    else -> "Expires in ${kotlin.math.ceil(remainingMs / 86_400_000.0).toInt()}d"
+                                }
+                                Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = expiryLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -1088,22 +1135,73 @@ private fun FeedPostCard(
                 // Top-right stays clean; reactions, reply, and more live distinctly in the bottom bar
             }
 
+            val mediaReducedMotion = LocalKithReducedMotion.current
+            var mediaEntered by remember(post.id) { mutableStateOf(mediaReducedMotion) }
+            LaunchedEffect(post.id) { mediaEntered = true }
+            val mediaEnterAlpha by animateFloatAsState(
+                targetValue = if (mediaEntered) 1f else 0f,
+                animationSpec = tween(if (mediaReducedMotion) 0 else 280),
+                label = "feed_media_alpha"
+            )
+            val mediaEnterScale by animateFloatAsState(
+                targetValue = if (mediaEntered) 1f else 0.96f,
+                animationSpec = if (mediaReducedMotion) tween(0) else spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "feed_media_scale"
+            )
+            val mediaEnterOffset by animateFloatAsState(
+                targetValue = if (mediaEntered) 0f else 18f,
+                animationSpec = tween(if (mediaReducedMotion) 0 else 280),
+                label = "feed_media_offset"
+            )
+
             when (post.mediaTypeEnum()) {
                 PostMediaType.PHOTO -> {
                     post.mediaPreviewB64?.let { b64 ->
-                        Base64Photo(
-                            base64 = b64,
-                            contentDescription = post.caption.ifBlank { "Friend photo" },
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(250.dp)
+                                .graphicsLayer {
+                                    alpha = mediaEnterAlpha
+                                    scaleX = mediaEnterScale
+                                    scaleY = mediaEnterScale
+                                    translationY = mediaEnterOffset
+                                }
                                 .clip(RoundedCornerShape(18.dp))
                                 .border(
                                     width = 0.6.dp,
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
                                     shape = RoundedCornerShape(18.dp)
                                 )
-                        )
+                                .clickable(onClick = onZoomPhoto)
+                                .testTag("feed_photo_item_${post.id}")
+                        ) {
+                            Base64Photo(
+                                base64 = b64,
+                                contentDescription = post.caption.ifBlank { "Friend photo" },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.42f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(10.dp)
+                                    .size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Fullscreen,
+                                        contentDescription = "Zoom photo",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1112,6 +1210,12 @@ private fun FeedPostCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(250.dp)
+                            .graphicsLayer {
+                                alpha = mediaEnterAlpha
+                                scaleX = mediaEnterScale
+                                scaleY = mediaEnterScale
+                                translationY = mediaEnterOffset
+                            }
                             .clip(RoundedCornerShape(18.dp))
                             .border(
                                 width = 0.6.dp,
@@ -1119,6 +1223,7 @@ private fun FeedPostCard(
                                 shape = RoundedCornerShape(18.dp)
                             )
                             .clickable(onClick = onPlayVideo)
+                            .testTag("feed_video_item_${post.id}")
                     ) {
                         if (!post.mediaPreviewB64.isNullOrBlank()) {
                             Base64Photo(
@@ -1355,7 +1460,7 @@ private fun PostComposerSheet(
     linkableEvents: List<CircleEvent> = emptyList(),
     onPickPhoto: (Uri) -> Unit,
     onPickVideo: (Uri) -> Unit,
-    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?) -> Unit = { _, _, _, _, _ -> },
+    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?, expiresAtEpochMs: Long) -> Unit = { _, _, _, _, _, _ -> },
     onClearMedia: () -> Unit,
     onResolveSpotify: (String) -> Unit,
     onClearSpotify: () -> Unit,
@@ -1370,10 +1475,12 @@ private fun PostComposerSheet(
         locationLabel: String?,
         overridePhotoBase64: String?,
         linkedEventId: String?,
-        linkedEventTitle: String?
+        linkedEventTitle: String?,
+        expiresAtEpochMs: Long
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var mediaType by remember { mutableStateOf(PostMediaType.PHOTO) }
     var caption by remember { mutableStateOf("") }
     var locationLabel by remember { mutableStateOf("") }
@@ -1383,10 +1490,29 @@ private fun PostComposerSheet(
     var trackArtUrl by remember { mutableStateOf<String?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
     var selectedLinkedEvent by remember { mutableStateOf<CircleEvent?>(null) }
+    var selectedExpiryDays by remember { mutableStateOf<Int?>(null) }
     var selectedLocalVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var videoDurationMs by remember { mutableStateOf(0L) }
+    var videoDurationError by remember { mutableStateOf<String?>(null) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var photoEdits by remember(defaultPhotoFilter) {
         mutableStateOf(PhotoEditParams(preset = PhotoFilterPreset.fromKey(defaultPhotoFilter)))
+    }
+
+    LaunchedEffect(selectedLocalVideoUri) {
+        val uri = selectedLocalVideoUri
+        if (uri == null) {
+            videoDurationMs = 0L
+            videoDurationError = null
+        } else {
+            val dur = com.example.data.MediaCompressor.readVideoDurationMs(context, uri)
+            videoDurationMs = dur
+            videoDurationError = if (dur > com.example.data.MediaCompressor.MAX_VIDEO_DURATION_MS) {
+                "Videos must be 1 minute or shorter."
+            } else {
+                null
+            }
+        }
     }
 
     LaunchedEffect(resolvedSpotify) {
@@ -1491,60 +1617,41 @@ private fun PostComposerSheet(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (selectedLocalVideoUri != null) {
+                    if (videoDurationError != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = videoDurationError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    } else if (selectedLocalVideoUri != null) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            val durNote = if (videoDurationMs > 0L) " (${formatDurationMs(videoDurationMs)})" else ""
                             Text(
-                                text = "Video selected. It shows immediately on your device while compressing, and stays private to this phone while the poster frame is shared with your circle.",
+                                text = "Video ready to post$durNote. It will show up right away for you while finishing in the background.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.padding(12.dp)
                             )
                         }
-                    }
-                    if (isCompressingMedia || videoUploadProgress != null) {
-                        val target = (videoUploadProgress ?: 0.15f).coerceIn(0f, 1f)
-                        val animProg by animateFloatAsState(
-                            targetValue = target,
-                            animationSpec = tween(220),
-                            label = "composer_video_progress"
+                    } else {
+                        Text(
+                            text = "Up to 1 minute.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = videoUploadLabel ?: "Preparing video…",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                    Text(
-                                        text = "${(animProg * 100).toInt()}%",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { animProg },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                )
-                            }
-                        }
                     }
+                    // Progress shown calmly in the feed card & notification shade once posted
                     compressedMedia?.previewBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
                         Base64Photo(
                             base64 = b64,
@@ -1640,6 +1747,34 @@ private fun PostComposerSheet(
                                 leadingIcon = Icons.Rounded.Place,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            if (mediaType == PostMediaType.PHOTO || mediaType == PostMediaType.VIDEO) {
+                                Text(
+                                    text = "Auto-expire (optional)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.testTag("post_expiry_row")
+                                ) {
+                                    item(key = "expiry_never") {
+                                        KithTonalPill(
+                                            text = "Never",
+                                            selected = selectedExpiryDays == null,
+                                            onClick = { selectedExpiryDays = null }
+                                        )
+                                    }
+                                    items(FeedPost.EXPIRY_DAY_OPTIONS, key = { "expiry_$it" }) { days ->
+                                        KithTonalPill(
+                                            text = "${days}d",
+                                            selected = selectedExpiryDays == days,
+                                            onClick = {
+                                                selectedExpiryDays = if (selectedExpiryDays == days) null else days
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                             if (linkableEvents.isNotEmpty() && mediaType == PostMediaType.PHOTO) {
                                 Text(
                                     text = "Link to plan / shared memory (optional)",
@@ -1691,7 +1826,7 @@ private fun PostComposerSheet(
 
             val ready = when (mediaType) {
                 PostMediaType.PHOTO -> compressedMedia != null && !isCompressingMedia
-                PostMediaType.VIDEO -> selectedLocalVideoUri != null || (compressedMedia != null && !isCompressingMedia)
+                PostMediaType.VIDEO -> videoDurationError == null && (selectedLocalVideoUri != null || (compressedMedia != null && !isCompressingMedia))
                 PostMediaType.MUSIC -> trackTitle.isNotBlank()
                 PostMediaType.NOTE -> caption.isNotBlank()
             }
@@ -1700,13 +1835,19 @@ private fun PostComposerSheet(
                 isLoading = isBusy,
                 enabled = ready && !isBusy,
                 onClick = {
+                    val expiresAtMs = if (mediaType == PostMediaType.PHOTO || mediaType == PostMediaType.VIDEO) {
+                        selectedExpiryDays?.let { System.currentTimeMillis() + it * 86_400_000L } ?: 0L
+                    } else {
+                        0L
+                    }
                     if (mediaType == PostMediaType.VIDEO && selectedLocalVideoUri != null) {
                         onQueueLocalVideo(
                             selectedLocalVideoUri!!,
                             caption.trim(),
                             locationLabel.ifBlank { null },
                             selectedLinkedEvent?.id,
-                            selectedLinkedEvent?.title
+                            selectedLinkedEvent?.title,
+                            expiresAtMs
                         )
                     } else {
                         val editedPhotoB64 = if (mediaType == PostMediaType.PHOTO && compressedMedia?.previewBase64 != null && photoEdits.isEdited) {
@@ -1723,7 +1864,8 @@ private fun PostComposerSheet(
                             locationLabel.ifBlank { null },
                             editedPhotoB64,
                             selectedLinkedEvent?.id,
-                            selectedLinkedEvent?.title
+                            selectedLinkedEvent?.title,
+                            expiresAtMs
                         )
                     }
                 },
@@ -1838,17 +1980,33 @@ private fun CommentsBottomSheet(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(top = 2.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                Text(
-                                                    text = buildString {
-                                                        append("${comment.authorName} · ${formatRelativeTime(comment.createdAt)}")
-                                                        if (comment.edited) append(" · edited")
-                                                    },
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = comment.authorName,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = buildString {
+                                                            append(formatRelativeTime(comment.createdAt))
+                                                            if (comment.edited) append(" · edited")
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                                 if (!comment.audioB64.isNullOrBlank()) {
                                                     VoiceClipPill(
                                                         clipId = "c_${comment.id}",
@@ -1859,36 +2017,49 @@ private fun CommentsBottomSheet(
                                                     )
                                                 }
                                                 if (comment.text.isNotBlank()) {
-                                                    Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                                                    Text(
+                                                        text = comment.text,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
                                                 }
                                             }
-                                            Row(verticalAlignment = Alignment.Top) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(start = 6.dp)
+                                            ) {
                                                 Column(
                                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                                    modifier = Modifier.testTag("reply_like_column_${comment.id}")
+                                                    verticalArrangement = Arrangement.Center,
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable(enabled = !isMine) { onToggleCommentLike(comment) }
+                                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                        .testTag("reply_like_button_${comment.id}")
                                                 ) {
-                                                    IconButton(
-                                                        enabled = !isMine,
-                                                        onClick = { onToggleCommentLike(comment) },
-                                                        modifier = Modifier.testTag("reply_like_button_${comment.id}")
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                                            contentDescription = if (isMine) "Your reply likes" else if (isLikedByMe) "Unlike reply" else "Like reply",
-                                                            tint = when {
-                                                                isLikedByMe -> MaterialTheme.colorScheme.error
-                                                                isMine -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                            },
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
+                                                    Icon(
+                                                        imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                        contentDescription = if (isMine) "Your reply likes" else if (isLikedByMe) "Unlike reply" else "Like reply",
+                                                        tint = when {
+                                                            isLikedByMe -> MaterialTheme.colorScheme.error
+                                                            isMine -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
                                                     if (comment.likedByUids.isNotEmpty()) {
                                                         Text(
                                                             text = comment.likedByUids.size.toString(),
-                                                            style = MaterialTheme.typography.labelSmall,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontSize = 11.sp,
+                                                                lineHeight = 12.sp,
+                                                                fontWeight = FontWeight.Medium
+                                                            ),
                                                             color = if (isLikedByMe) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.testTag("reply_like_count_${comment.id}")
+                                                            modifier = Modifier
+                                                                .padding(top = 1.dp)
+                                                                .testTag("reply_like_count_${comment.id}")
                                                         )
                                                     }
                                                 }
@@ -1986,24 +2157,25 @@ private fun CommentsBottomSheet(
 @Composable
 private fun PendingLocalVideoCard(
     item: PendingLocalVideo,
+    onPlay: () -> Unit,
     onRetry: () -> Unit,
     onDiscard: () -> Unit
 ) {
+    val isFailed = item.stage == PendingVideoStage.FAILED
     val animProg by animateFloatAsState(
-        targetValue = item.progress.coerceIn(0f, 1f),
+        targetValue = item.progress.coerceIn(0.05f, 1f),
         animationSpec = tween(220),
         label = "pending_local_video_progress"
     )
-    val isFailed = item.stage == PendingVideoStage.FAILED
     KithSurfaceCard(
-        shape = RoundedCornerShape(20.dp),
-        containerColor = if (isFailed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-        contentPadding = PaddingValues(14.dp),
+        shape = MaterialTheme.shapes.large,
+        containerColor = if (isFailed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentPadding = PaddingValues(16.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("pending_local_video_${item.localId}")
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2011,53 +2183,118 @@ private fun PendingLocalVideoCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Videocam,
-                        contentDescription = null,
-                        tint = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                    FriendAvatarBubble(
+                        iconKey = item.authorEmoji,
+                        photoB64 = null,
+                        size = 42.dp
                     )
                     Column {
                         Text(
-                            text = if (isFailed) "Video couldn't be prepared" else item.statusText,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                            text = item.authorName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "Only visible on your device until ready",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (isFailed) "Couldn't post" else "Posting…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary
+                            )
+                            if (!isFailed) {
+                                Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = "Only you for now",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(250.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(
+                        width = 0.6.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    .clickable(onClick = onPlay)
+                    .testTag("pending_local_video_play_${item.localId}")
+            ) {
+                if (!item.instantPosterB64.isNullOrBlank()) {
+                    Base64Photo(
+                        base64 = item.instantPosterB64,
+                        contentDescription = "Your video preview",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .size(54.dp)
+                        .align(Alignment.Center)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = "Play video",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }
-                if (!isFailed) {
-                    Text(
-                        text = "${(animProg * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                if (item.durationMs > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = formatDurationMs(item.durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
+
             if (item.caption.isNotBlank()) {
                 Text(
                     text = item.caption,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
                 )
             }
+
             if (!isFailed) {
                 LinearProgressIndicator(
                     progress = { animProg },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
+                        .height(4.dp)
                         .clip(CircleShape)
                 )
             } else {

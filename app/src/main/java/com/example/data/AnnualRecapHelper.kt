@@ -33,12 +33,28 @@ data class AnnualRecapStats(
 object AnnualRecapHelper {
 
     /**
-     * Automatically surfaces the recap banner in the Feed during the end-of-December window.
+     * Automatically surfaces the recap as a normal chronological post in the Feed
+     * during the end-of-December window.
      */
     fun shouldShowDecemberBanner(nowMs: Long = System.currentTimeMillis()): Boolean {
         val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
         return cal.get(Calendar.MONTH) == Calendar.DECEMBER && cal.get(Calendar.DAY_OF_MONTH) >= 20
     }
+
+    /**
+     * Anchor timestamp (Dec 20, 09:00 local time) so the annual recap sits in chronological
+     * order underneath newer posts rather than staying pinned above everything.
+     */
+    fun decemberRecapReleaseEpochMs(year: Int = currentYear()): Long =
+        Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, Calendar.DECEMBER)
+            set(Calendar.DAY_OF_MONTH, 20)
+            set(Calendar.HOUR_OF_DAY, 9)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
 
     fun currentYear(nowMs: Long = System.currentTimeMillis()): Int =
         Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.YEAR)

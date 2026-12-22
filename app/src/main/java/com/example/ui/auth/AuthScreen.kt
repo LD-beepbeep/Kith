@@ -19,22 +19,26 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -191,15 +195,15 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     }
                 }
 
-                KithPrimaryButton(
-                    text = when {
-                        isCheckingAutoSignIn -> "Opening Kith…"
-                        isSigningIn -> "Signing in…"
-                        else -> "Continue with Google"
-                    },
-                    icon = Icons.Rounded.Groups,
-                    isLoading = isSigningIn || isCheckingAutoSignIn,
+                Button(
                     enabled = !isSigningIn && !isCheckingAutoSignIn,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
                     onClick = {
                         errorMessage = null
                         isSigningIn = true
@@ -224,16 +228,51 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         .fillMaxWidth()
                         .height(52.dp)
                         .testTag("google_sign_in_button")
-                )
+                ) {
+                    if (isSigningIn || isCheckingAutoSignIn) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_google_logo),
+                                    contentDescription = null,
+                                    tint = Color.Unspecified,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = when {
+                            isCheckingAutoSignIn -> "Opening Kith…"
+                            isSigningIn -> "Signing in…"
+                            else -> "Continue with Google"
+                        },
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    KithSecondaryButton(
-                        text = "GitHub",
-                        icon = Icons.Rounded.Code,
+                    OutlinedButton(
                         enabled = !isSigningIn && !isCheckingAutoSignIn,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
                         onClick = {
                             errorMessage = null
                             isSigningIn = true
@@ -257,7 +296,16 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                             .weight(1f)
                             .height(50.dp)
                             .testTag("github_sign_in_button")
-                    )
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_github_logo),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = "GitHub", style = MaterialTheme.typography.labelLarge)
+                    }
                     KithSecondaryButton(
                         text = "Email",
                         icon = Icons.Rounded.Email,

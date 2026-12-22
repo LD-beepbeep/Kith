@@ -39,7 +39,7 @@ enum class CompressionPreset(
         maxPhotoBytes = 68_000,
         maxVideoDimension = 480,
         videoBitrateBps = 580_000,
-        maxVideoDurationMs = 30_000L
+        maxVideoDurationMs = 60_000L
     ),
     /** Default crisp quality encoded as lossy WebP (30-50% smaller than JPEG). */
     BALANCED(
@@ -48,7 +48,7 @@ enum class CompressionPreset(
         maxPhotoBytes = 115_000,
         maxVideoDimension = 720,
         videoBitrateBps = 1_050_000,
-        maxVideoDurationMs = 30_000L
+        maxVideoDurationMs = 60_000L
     ),
     /** Secondary archive tier used to slim down older uploaded media automatically. */
     ARCHIVE(
@@ -57,7 +57,7 @@ enum class CompressionPreset(
         maxPhotoBytes = 46_000,
         maxVideoDimension = 480,
         videoBitrateBps = 480_000,
-        maxVideoDurationMs = 30_000L
+        maxVideoDurationMs = 60_000L
     )
 }
 
@@ -76,10 +76,42 @@ data class CompressedMediaResult(
 }
 
 object MediaCompressor {
+    const val MAX_VIDEO_DURATION_MS = 60_000L
     private const val MAX_POSTER_DIMENSION = 560
     private const val MAX_POSTER_BYTES = 58_000
     private const val DEFAULT_LOCAL_VIDEO_MAX_AGE_DAYS = 14
     private const val DEFAULT_LOCAL_VIDEO_MAX_BYTES = 120_000_000L
+
+    suspend fun readVideoDurationMs(context: Context, uri: Uri): Long = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    suspend fun extractQuickPosterBase64(context: Context, uri: Uri): Pair<String?, Long> = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            if (frame == null) return@withContext null to durationMs
+            val scaled = scaleDownBitmap(frame, MAX_POSTER_DIMENSION)
+            if (scaled !== frame) frame.recycle()
+            val bytes = compressBitmapToBudget(scaled, MAX_POSTER_BYTES)
+            scaled.recycle()
+            Base64.encodeToString(bytes, Base64.NO_WRAP) to durationMs
+        } catch (_: Exception) {
+            null to 0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
 
     suspend fun compressPhoto(
         context: Context,
@@ -89,6 +121,7 @@ object MediaCompressor {
         val originalBytes = queryFileSize(context, uri)
         val sourceBytes = runCatching { readUriBytesSafely(context, uri) }.getOrNull()
 
+        var decodedFromImageDecoder: Bitmap? = null
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         if (sourceBytes != null && sourceBytes.isNotEmpty()) {
             BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size, boundsOptions)
@@ -98,17 +131,40 @@ object MediaCompressor {
             }
         }
 
-        if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) {
+        if ((boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        ) {
+            decodedFromImageDecoder = runCatching {
+                val src = if (sourceBytes != null && sourceBytes.isNotEmpty()) {
+                    android.graphics.ImageDecoder.createSource(ByteBuffer.wrap(sourceBytes))
+                } else {
+                    android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+                }
+                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    val longest = max(info.size.width, info.size.height).coerceAtLeast(1)
+                    if (longest > preset.maxPhotoDimension) {
+                        val s = preset.maxPhotoDimension.toFloat() / longest.toFloat()
+                        decoder.setTargetSize(
+                            (info.size.width * s).roundToInt().coerceAtLeast(1),
+                            (info.size.height * s).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+        }
+
+        if (decodedFromImageDecoder == null && (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0)) {
             val err = IllegalStateException("Could not read image dimensions from selected photo.")
             KithDiagnostics.recordError("Media", "Photo bounds failed", err)
             throw err
         }
 
-        val rawW = max(1, boundsOptions.outWidth)
-        val rawH = max(1, boundsOptions.outHeight)
+        val rawW = decodedFromImageDecoder?.width ?: max(1, boundsOptions.outWidth)
+        val rawH = decodedFromImageDecoder?.height ?: max(1, boundsOptions.outHeight)
         var sampleSize = calculateInSampleSize(rawW, rawH, preset.maxPhotoDimension)
 
-        var sampled: Bitmap? = null
+        var sampled: Bitmap? = decodedFromImageDecoder
         var attempt = 0
         while (sampled == null && attempt < 4) {
             val decodeOptions = BitmapFactory.Options().apply {
@@ -136,7 +192,9 @@ object MediaCompressor {
             throw err
         }
 
-        val rotated = if (sourceBytes != null && sourceBytes.isNotEmpty()) {
+        val rotated = if (decodedFromImageDecoder != null) {
+            decoded // ImageDecoder already applies EXIF orientation
+        } else if (sourceBytes != null && sourceBytes.isNotEmpty()) {
             applyExifOrientationFromBytes(sourceBytes, decoded)
         } else {
             applyExifOrientation(context, uri, decoded)

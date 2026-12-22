@@ -7,7 +7,9 @@ import android.util.LruCache
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,6 +23,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -136,6 +143,24 @@ fun Base64Photo(
     contentScale: ContentScale = ContentScale.Crop
 ) {
     val reducedMotion = LocalKithReducedMotion.current
+    val trimmed = remember(base64) { base64.trim() }
+    val isRemoteUrl = remember(trimmed) {
+        trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)
+    }
+
+    if (isRemoteUrl) {
+        coil.compose.AsyncImage(
+            model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                .data(trimmed)
+                .crossfade(!reducedMotion)
+                .build(),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainer)
+        )
+        return
+    }
+
     val cached = remember(base64) { Base64BitmapCache.peek(base64) }
     val decodeState by androidx.compose.runtime.produceState<Pair<Boolean, ImageBitmap?>>(
         initialValue = (cached != null) to cached,
@@ -755,39 +780,275 @@ fun SpotifyTrackCard(
 }
 
 @Composable
-fun VideoPlayerDialog(
-    videoPath: String,
+fun ZoomablePhotoDialog(
+    photoPayload: String,
     title: String,
     onDismiss: () -> Unit
 ) {
-    val fileExists = remember(videoPath) { File(videoPath).exists() }
+    val reducedMotion = LocalKithReducedMotion.current
+    var entered by remember { mutableStateOf(false) }
+    var targetScale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(Unit) { entered = true }
+
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(if (reducedMotion) 0 else 220),
+        label = "zoom_photo_alpha"
+    )
+    val enterScale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.92f,
+        animationSpec = if (reducedMotion) tween(0) else spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "zoom_photo_enter_scale"
+    )
+    val zoomScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = if (reducedMotion) tween(0) else spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "zoom_photo_pinch_scale"
+    )
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Surface(
-            color = Color.Black,
-            modifier = Modifier.fillMaxSize()
+            color = Color.Black.copy(alpha = enterAlpha),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("zoomable_photo_dialog")
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (fileExists) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (targetScale > 1.2f) {
+                                    targetScale = 1f
+                                    panOffset = Offset.Zero
+                                } else {
+                                    targetScale = 2.5f
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                            val nextScale = (targetScale * gestureZoom).coerceIn(1f, 5f)
+                            targetScale = nextScale
+                            panOffset = if (nextScale <= 1.01f) {
+                                Offset.Zero
+                            } else {
+                                val maxX = (size.width * (nextScale - 1f)) / 2f
+                                val maxY = (size.height * (nextScale - 1f)) / 2f
+                                Offset(
+                                    (panOffset.x + pan.x).coerceIn(-maxX, maxX),
+                                    (panOffset.y + pan.y).coerceIn(-maxY, maxY)
+                                )
+                            }
+                        }
+                    }
+            ) {
+                Base64Photo(
+                    base64 = photoPayload,
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .align(Alignment.Center)
+                        .graphicsLayer {
+                            val combined = enterScale * zoomScale
+                            scaleX = combined
+                            scaleY = combined
+                            translationX = panOffset.x
+                            translationY = panOffset.y
+                            alpha = enterAlpha
+                        }
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                            .testTag("close_zoom_photo_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close photo",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.52f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 20.dp)
+                ) {
+                    Text(
+                        text = if (targetScale > 1.05f) "Pinch or double-tap to reset" else "Pinch or double-tap to zoom",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.86f),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VideoPlayerDialog(
+    videoPath: String?,
+    title: String,
+    videoUrl: String? = null,
+    videoUri: Uri? = null,
+    onDismiss: () -> Unit
+) {
+    val reducedMotion = LocalKithReducedMotion.current
+    val localExists = remember(videoPath) { !videoPath.isNullOrBlank() && File(videoPath).exists() }
+    val streamUri = remember(videoPath, videoUrl, videoUri, localExists) {
+        when {
+            videoUri != null -> videoUri
+            localExists && !videoPath.isNullOrBlank() -> Uri.fromFile(File(videoPath))
+            !videoUrl.isNullOrBlank() && videoUrl.startsWith("https://", ignoreCase = true) -> Uri.parse(videoUrl)
+            else -> null
+        }
+    }
+
+    var entered by remember { mutableStateOf(false) }
+    var isBuffering by remember(streamUri) { mutableStateOf(streamUri != null && videoUri == null && !localExists) }
+    var targetScale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(Unit) { entered = true }
+
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(if (reducedMotion) 0 else 220),
+        label = "video_dialog_alpha"
+    )
+    val enterScale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.93f,
+        animationSpec = if (reducedMotion) tween(0) else spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "video_dialog_enter_scale"
+    )
+    val zoomScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = if (reducedMotion) tween(0) else spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "video_dialog_zoom_scale"
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Surface(
+            color = Color.Black.copy(alpha = enterAlpha),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("video_player_dialog")
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (targetScale > 1.2f) {
+                                    targetScale = 1f
+                                    panOffset = Offset.Zero
+                                } else {
+                                    targetScale = 2.2f
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                            val nextScale = (targetScale * gestureZoom).coerceIn(1f, 4f)
+                            targetScale = nextScale
+                            panOffset = if (nextScale <= 1.01f) {
+                                Offset.Zero
+                            } else {
+                                val maxX = (size.width * (nextScale - 1f)) / 2f
+                                val maxY = (size.height * (nextScale - 1f)) / 2f
+                                Offset(
+                                    (panOffset.x + pan.x).coerceIn(-maxX, maxX),
+                                    (panOffset.y + pan.y).coerceIn(-maxY, maxY)
+                                )
+                            }
+                        }
+                    }
+            ) {
+                if (streamUri != null) {
                     AndroidView(
                         factory = { ctx ->
                             VideoView(ctx).apply {
                                 val controller = MediaController(ctx)
                                 controller.setAnchorView(this)
                                 setMediaController(controller)
-                                setVideoURI(Uri.fromFile(File(videoPath)))
+                                setVideoURI(streamUri)
                                 setOnPreparedListener { mp ->
+                                    isBuffering = false
                                     mp.isLooping = true
                                     start()
+                                }
+                                setOnErrorListener { _, _, _ ->
+                                    isBuffering = false
+                                    true
                                 }
                             }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.Center)
+                            .graphicsLayer {
+                                val combined = enterScale * zoomScale
+                                scaleX = combined
+                                scaleY = combined
+                                translationX = panOffset.x
+                                translationY = panOffset.y
+                                alpha = enterAlpha
+                            }
                     )
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
                 } else {
                     Column(
                         modifier = Modifier
@@ -802,7 +1063,7 @@ fun VideoPlayerDialog(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Video clip stays local on the sender's phone while the poster frame is shared with your circle.",
+                            text = "This video is only available on the device it was shared from.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.LightGray,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -814,7 +1075,8 @@ fun VideoPlayerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
-                        .padding(horizontal = 16.dp, vertical = 28.dp),
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -826,7 +1088,10 @@ fun VideoPlayerDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = onDismiss) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close video",

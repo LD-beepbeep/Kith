@@ -542,3 +542,95 @@ test("New circle members see full circle history, invitedUids events stay privat
   await assertFails(carolDb.collection("circles").doc(CIRCLE_ID).collection("events").doc("ev_private").get());
 });
 
+test("Posts enforce expiresAtEpochMs validation and allow circle members to delete expired posts", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = nowPast();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("circles").doc(CIRCLE_ID).set({
+      name: "Sunday Porch",
+      description: "Close friends",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("posts").doc("expired_post").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "PHOTO",
+      caption: "Old photo",
+      likedByUids: [],
+      reactionEntries: [],
+      commentCount: 0,
+      expiresAtEpochMs: Date.now() - 60000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("posts").doc("live_post").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "PHOTO",
+      caption: "Still live",
+      likedByUids: [],
+      reactionEntries: [],
+      commentCount: 0,
+      expiresAtEpochMs: Date.now() + 86400000 * 2,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Valid expiresAtEpochMs allowed
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("valid_exp_post").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "PHOTO",
+      caption: "Expires in 2 days",
+      likedByUids: [],
+      reactionEntries: [],
+      commentCount: 0,
+      expiresAtEpochMs: Date.now() + 86400000 * 2,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Negative expiresAtEpochMs rejected
+  await assertFails(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("bad_exp_post").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "PHOTO",
+      caption: "Bad expiry",
+      likedByUids: [],
+      reactionEntries: [],
+      commentCount: 0,
+      expiresAtEpochMs: -10,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Non-author cannot delete unexpired post, CAN delete expired post
+  await assertFails(bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("live_post").delete());
+  await assertSucceeds(bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("expired_post").delete());
+});
+
+

@@ -207,6 +207,7 @@ service cloud.firestore {
              isBoundedStringList(data.likedByUids, 50) &&
              (!('reactionEntries' in data) || isBoundedStringList(data.reactionEntries, 200)) &&
              data.commentCount is int && data.commentCount >= 0 && data.commentCount <= 5000 &&
+             (!('expiresAtEpochMs' in data) || (data.expiresAtEpochMs is int && data.expiresAtEpochMs >= 0)) &&
              isNonEmptyStringList(data.memberUids, 50) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -569,7 +570,9 @@ service cloud.firestore {
                             incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'updatedAt']))
                          );
         allow delete: if isSignedIn() && isValidId(circleId) && isValidId(postId) &&
-                         (existing().authorId == request.auth.uid || isCircleAdmin(circleId));
+                         (existing().authorId == request.auth.uid ||
+                          isCircleAdmin(circleId) ||
+                          (isCircleMember(circleId) && 'expiresAtEpochMs' in existing() && existing().expiresAtEpochMs > 0 && existing().expiresAtEpochMs <= request.time.toMillis()));
 
         match /comments/{commentId} {
           allow get: if isSignedIn() && isValidId(circleId) && isValidId(postId) && isValidId(commentId) &&

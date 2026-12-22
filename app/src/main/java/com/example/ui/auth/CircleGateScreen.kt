@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.components.KithErrorBanner
 import com.example.ui.components.KithPillTabBar
 import com.example.ui.components.KithPrimaryButton
+import com.example.ui.components.KithSecondaryButton
+import com.example.ui.components.MAX_CIRCLE_NAME_LENGTH
+import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
@@ -78,6 +82,7 @@ fun CircleGateScreen(
     initialIconKey: String = "leaf",
     initialGenres: List<String> = emptyList(),
     initialArtists: List<String> = emptyList(),
+    initialInviteCode: String = "",
     onJoinWithInvite: (
         code: String,
         displayName: String,
@@ -105,7 +110,8 @@ fun CircleGateScreen(
     val reducedMotion = LocalKithReducedMotion.current
 
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Join with Invite, 1 = Create Circle
-    var inviteCode by remember { mutableStateOf("") }
+    var inviteCode by remember(initialInviteCode) { mutableStateOf(initialInviteCode.trim().uppercase()) }
+    var showQrScanner by remember { mutableStateOf(false) }
     var circleName by remember { mutableStateOf("") }
     var circleDescription by remember { mutableStateOf("Just our close circle.") }
     var circleType by remember { mutableStateOf("FRIENDS") }
@@ -225,6 +231,14 @@ fun CircleGateScreen(
                                     .fillMaxWidth()
                                     .testTag("invite_code_input")
                             )
+                            KithSecondaryButton(
+                                text = "Scan QR code",
+                                icon = Icons.Rounded.QrCodeScanner,
+                                onClick = { showQrScanner = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("scan_invite_qr_button")
+                            )
                         } else {
                             Text(
                                 text = "Your Private Circle",
@@ -232,8 +246,8 @@ fun CircleGateScreen(
                             )
                             KithTextField(
                                 value = circleName,
-                                onValueChange = { circleName = it },
-                                label = "Circle Name (e.g. Sunday Porch)",
+                                onValueChange = { circleName = it.take(MAX_CIRCLE_NAME_LENGTH) },
+                                label = "Circle Name (${circleName.length}/$MAX_CIRCLE_NAME_LENGTH)",
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("circle_name_input")
@@ -430,5 +444,15 @@ fun CircleGateScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            onCodeScanned = { code ->
+                inviteCode = code
+                showQrScanner = false
+            },
+            onDismiss = { showQrScanner = false }
+        )
     }
 }

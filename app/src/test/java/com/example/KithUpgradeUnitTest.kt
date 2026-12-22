@@ -154,12 +154,30 @@ class KithUpgradeUnitTest {
     @Test
     fun `LocalOnlyVideoProvider stays honestly unconfigured on Spark free tier`() {
         assertFalse(LocalOnlyVideoProvider.isConfigured())
-        assertEquals("On-device only", LocalOnlyVideoProvider.providerName)
+        assertEquals("On-device", LocalOnlyVideoProvider.providerName)
     }
 
     @Test
     fun `LocalOnlyVideoProvider returns failure without fake URL`() = kotlinx.coroutines.test.runTest {
         val result = LocalOnlyVideoProvider.uploadCompressedVideo(File("nonexistent.mp4"))
         assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun `video duration cap is 1 minute and post expiry options match specification`() {
+        assertEquals(60_000L, com.example.data.MediaCompressor.MAX_VIDEO_DURATION_MS)
+        assertEquals(listOf(2, 4, 6, 8, 10, 20, 30, 40, 50), FeedPost.EXPIRY_DAY_OPTIONS)
+
+        val now = 1_700_000_000_000L
+        val permanent = FeedPost(expiresAtEpochMs = 0L)
+        val active = FeedPost(expiresAtEpochMs = now + 86_400_000L)
+        val expired = FeedPost(expiresAtEpochMs = now - 1_000L)
+
+        assertFalse(permanent.isExpired(now))
+        assertTrue(permanent.isVisible(now))
+        assertFalse(active.isExpired(now))
+        assertTrue(active.isVisible(now))
+        assertTrue(expired.isExpired(now))
+        assertFalse(expired.isVisible(now))
     }
 }

@@ -130,6 +130,8 @@ fun KithSurfaceCard(
     }
 }
 
+const val MAX_CIRCLE_NAME_LENGTH = 28
+
 @Composable
 fun KithPrimaryButton(
     text: String,
@@ -138,7 +140,8 @@ fun KithPrimaryButton(
     enabled: Boolean = true,
     isLoading: Boolean = false,
     icon: ImageVector? = null,
-    shape: Shape = CircleShape
+    shape: Shape = CircleShape,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Button(
@@ -152,7 +155,7 @@ fun KithPrimaryButton(
             disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        contentPadding = contentPadding,
         modifier = modifier
             .heightIn(min = 50.dp)
             .kithPressScale(interactionSource, enabled = enabled && !isLoading)
@@ -176,6 +179,7 @@ fun KithPrimaryButton(
             text = text,
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -188,7 +192,8 @@ fun KithSecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    shape: Shape = CircleShape
+    shape: Shape = CircleShape,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     OutlinedButton(
@@ -200,7 +205,7 @@ fun KithSecondaryButton(
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = contentPadding,
         modifier = modifier
             .heightIn(min = 48.dp)
             .kithPressScale(interactionSource, enabled = enabled)
@@ -217,6 +222,7 @@ fun KithSecondaryButton(
             text = text,
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }

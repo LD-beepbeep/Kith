@@ -426,11 +426,17 @@ data class FeedPost(
     val likedByUids: List<String> = emptyList(),
     val reactionEntries: List<String> = emptyList(),
     val commentCount: Long = 0L,
+    val expiresAtEpochMs: Long = 0L,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun mediaTypeEnum(): PostMediaType = PostMediaType.fromRaw(mediaType)
+
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
+        expiresAtEpochMs > 0L && expiresAtEpochMs <= nowMs
+
+    fun isVisible(nowMs: Long = System.currentTimeMillis()): Boolean = !isExpired(nowMs)
 
     fun reactionsByKey(): Map<String, List<String>> =
         reactionEntries.mapNotNull { entry ->
@@ -442,6 +448,10 @@ data class FeedPost(
 
     fun hasReacted(key: String, uid: String): Boolean =
         "${key}|${uid}" in reactionEntries
+
+    companion object {
+        val EXPIRY_DAY_OPTIONS = listOf(2, 4, 6, 8, 10, 20, 30, 40, 50)
+    }
 }
 
 @Keep

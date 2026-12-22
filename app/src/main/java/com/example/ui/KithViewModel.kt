@@ -152,8 +152,7 @@ class KithViewModel(
     val postLimit: StateFlow<Long> = _postLimit.asStateFlow()
     private val _messageLimit = MutableStateFlow(50L)
     val messageLimit: StateFlow<Long> = _messageLimit.asStateFlow()
-    private val _pendingLocalVideos = MutableStateFlow<List<com.example.data.PendingLocalVideo>>(emptyList())
-    val pendingLocalVideos: StateFlow<List<com.example.data.PendingLocalVideo>> = _pendingLocalVideos.asStateFlow()
+    val pendingLocalVideos: StateFlow<List<com.example.data.PendingLocalVideo>> = com.example.data.VideoUploadQueue.items
 
     fun loadMorePosts() {
         _postLimit.value = (_postLimit.value + 25L).coerceAtMost(200L)
@@ -336,6 +335,8 @@ class KithViewModel(
     private val knownBucketIds = mutableSetOf<String>()
     private val knownFreeUntilByUid = mutableMapOf<String, Long>()
     private var lastBatterySyncedCircleId: String? = null
+    private var lastBatterySyncAtMs: Long = 0L
+    private var lastBatterySyncedPercent: Int? = null
     private val archivedCircleIds = mutableSetOf<String>()
 
     init {
@@ -357,7 +358,7 @@ class KithViewModel(
                             com.example.data.KithMessagingService.syncCurrentToken(appContext, cfg)
                         }
                         if (cfg.shareBattery) {
-                            refreshBatteryIfOptedIn(cid, true)
+                            refreshBatteryIfOptedIn(cid, true, force = true)
                         }
                         if (cfg.showCalendarBusy) {
                             refreshCalendarBusyBlocks()
@@ -376,6 +377,10 @@ class KithViewModel(
                             val removed = repository.purgeExpiredMoments(cid, space.moments)
                             if (removed > 0) {
                                 com.example.data.KithDiagnostics.recordEvent("Cleanup", "Deleted $removed expired moments")
+                            }
+                            val removedPosts = repository.purgeExpiredPosts(cid, space.posts)
+                            if (removedPosts > 0) {
+                                com.example.data.KithDiagnostics.recordEvent("Cleanup", "Deleted $removedPosts expired posts")
                             }
                             repository.purgeStaleDebtReminders(cid, space.circle.isAdmin(currentUserId))
                         }
@@ -608,9 +613,19 @@ class KithViewModel(
         }
     }
 
-    fun refreshBatteryIfOptedIn(circleId: String, shareEnabled: Boolean) {
+    fun refreshBatteryIfOptedIn(circleId: String, shareEnabled: Boolean, force: Boolean = false) {
         viewModelScope.launch {
             val pct = if (shareEnabled) DeviceContextHelper.readBatteryPercent(appContext) else null
+            val now = System.currentTimeMillis()
+            val shouldWrite = force ||
+                !shareEnabled ||
+                lastBatterySyncedCircleId != circleId ||
+                pct != lastBatterySyncedPercent ||
+                (now - lastBatterySyncAtMs) >= 60_000L
+            if (!shouldWrite) return@launch
+            lastBatterySyncedCircleId = circleId
+            lastBatterySyncedPercent = pct
+            lastBatterySyncAtMs = now
             repository.updateBatteryStatus(circleId, shareEnabled, pct)
         }
     }
@@ -862,6 +877,7 @@ class KithViewModel(
             .filter { post ->
                 post.authorId == currentUserId &&
                     !post.mediaPreviewB64.isNullOrBlank() &&
+                    !post.mediaPreviewB64.startsWith("http") &&
                     post.mediaPreviewB64.length > 82_000 &&
                     (post.createdAt?.toDate()?.time ?: Long.MAX_VALUE) < archiveCutoffMs
             }
@@ -1197,17 +1213,31 @@ class KithViewModel(
         locationLabel: String?,
         overridePhotoBase64: String? = null,
         linkedEventId: String? = null,
-        linkedEventTitle: String? = null
+        linkedEventTitle: String? = null,
+        expiresAtEpochMs: Long = 0L
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val mediaToSend = _compressedMedia.value?.let { base ->
+            val baseMedia = _compressedMedia.value?.let { base ->
                 if (mediaType == PostMediaType.PHOTO && !overridePhotoBase64.isNullOrBlank()) {
                     base.copy(previewBase64 = overridePhotoBase64)
                 } else {
                     base
                 }
+            }
+            val mediaToSend = if (
+                mediaType == PostMediaType.PHOTO &&
+                baseMedia != null &&
+                baseMedia.previewBase64.isNotBlank() &&
+                !baseMedia.previewBase64.startsWith("http") &&
+                com.example.data.CloudinaryUploader.isConfigured()
+            ) {
+                com.example.data.CloudinaryUploader.uploadPhotoBase64(baseMedia.previewBase64)
+                    .map { cloudUrl -> baseMedia.copy(previewBase64 = cloudUrl) }
+                    .getOrElse { baseMedia }
+            } else {
+                baseMedia
             }
             val resolvedTrackId = _resolvedSpotifyTrack.value?.let {
                 com.example.data.MusicSearchClient.extractDeezerTrackId(it.spotifyUrl)
@@ -1229,7 +1259,8 @@ class KithViewModel(
                 threadTitle = linkedThread?.title,
                 linkedEventId = linkedEventId,
                 linkedEventTitle = linkedEventTitle,
-                targetMemberUids = space.circle.memberUids
+                targetMemberUids = space.circle.memberUids,
+                expiresAtEpochMs = expiresAtEpochMs
             )
             res.onSuccess {
                 _compressedMedia.value = null
@@ -1247,9 +1278,9 @@ class KithViewModel(
     }
 
     /**
-     * Local-first video post flow: shows immediately only on the uploader's device while
-     * compressing in the background. Uses VideoUploadBridge.provider when a free external
-     * host is configured; otherwise publishes an honest poster+caption+local clip card.
+     * Shows the selected video immediately on the uploader's device playing directly from
+     * its original URI, while VideoUploadService prepares and posts it in the background
+     * with a calm notification so it finishes even if the user closes Kith.
      */
     fun queueLocalVideoPost(
         context: Context,
@@ -1258,143 +1289,63 @@ class KithViewModel(
         caption: String,
         locationLabel: String? = null,
         linkedEventId: String? = null,
-        linkedEventTitle: String? = null
+        linkedEventTitle: String? = null,
+        expiresAtEpochMs: Long = 0L
     ) {
+        val me = space.currentMember ?: return
+        val appContext = context.applicationContext
         val localId = "local_vid_${System.nanoTime()}"
         val item = com.example.data.PendingLocalVideo(
             localId = localId,
+            circleId = space.circle.id,
+            authorName = me.displayName,
+            authorEmoji = me.avatarEmoji,
             sourceUri = videoUri,
             caption = caption.trim(),
             locationLabel = locationLabel?.takeIf { it.isNotBlank() },
             linkedEventId = linkedEventId,
             linkedEventTitle = linkedEventTitle,
-            stage = com.example.data.PendingVideoStage.COMPRESSING,
-            progress = 0.05f,
-            statusText = "Saving preview on this device…"
+            expiresAtEpochMs = expiresAtEpochMs,
+            stage = com.example.data.PendingVideoStage.POSTING,
+            progress = 0.08f
         )
-        _pendingLocalVideos.value = listOf(item) + _pendingLocalVideos.value
-        processPendingVideo(context.applicationContext, space, item)
+        com.example.data.VideoUploadQueue.enqueue(item)
+        viewModelScope.launch {
+            val (posterB64, durationMs) = MediaCompressor.extractQuickPosterBase64(appContext, videoUri)
+            com.example.data.VideoUploadQueue.update(localId) {
+                it.copy(
+                    instantPosterB64 = posterB64 ?: it.instantPosterB64,
+                    durationMs = if (durationMs > 0L) durationMs else it.durationMs
+                )
+            }
+        }
+        com.example.data.VideoUploadService.enqueueAndStart(
+            context = appContext,
+            item = item,
+            memberUids = space.circle.memberUids,
+            useDataSaver = settings.value.mediaDataSaver
+        )
+        _actionMessage.value = "Posting video in the background"
     }
 
     fun retryPendingVideo(context: Context, space: CircleSpaceData, localId: String) {
-        val existing = _pendingLocalVideos.value.firstOrNull { it.localId == localId } ?: return
+        val existing = com.example.data.VideoUploadQueue.find(localId) ?: return
         val reset = existing.copy(
-            stage = com.example.data.PendingVideoStage.COMPRESSING,
-            progress = 0.05f,
-            statusText = "Retrying compression…",
+            stage = com.example.data.PendingVideoStage.POSTING,
+            progress = 0.08f,
             errorMessage = null
         )
-        _pendingLocalVideos.value = _pendingLocalVideos.value.map { if (it.localId == localId) reset else it }
-        processPendingVideo(context.applicationContext, space, reset)
+        com.example.data.VideoUploadQueue.update(localId) { reset }
+        com.example.data.VideoUploadService.enqueueAndStart(
+            context = context.applicationContext,
+            item = reset,
+            memberUids = space.circle.memberUids,
+            useDataSaver = settings.value.mediaDataSaver
+        )
     }
 
     fun discardPendingVideo(localId: String) {
-        _pendingLocalVideos.value = _pendingLocalVideos.value.filterNot { it.localId == localId }
-    }
-
-    private fun processPendingVideo(
-        appContext: Context,
-        space: CircleSpaceData,
-        initial: com.example.data.PendingLocalVideo
-    ) {
-        val me = space.currentMember ?: return
-        viewModelScope.launch {
-            val compressed = initial.compressedResult ?: runCatching {
-                MediaCompressor.compressAndResizeVideo(
-                    context = appContext,
-                    uri = initial.sourceUri,
-                    preset = activePreset(),
-                    onProgress = { pct, label ->
-                        _pendingLocalVideos.value = _pendingLocalVideos.value.map {
-                            if (it.localId == initial.localId) it.copy(progress = pct, statusText = label) else it
-                        }
-                    }
-                )
-            }.getOrElse { err ->
-                com.example.data.KithDiagnostics.recordError("Video", "Local compression failed", err)
-                _pendingLocalVideos.value = _pendingLocalVideos.value.map {
-                    if (it.localId == initial.localId) {
-                        it.copy(
-                            stage = com.example.data.PendingVideoStage.FAILED,
-                            statusText = "Could not prepare video",
-                            errorMessage = err.localizedMessage ?: "Try another clip."
-                        )
-                    } else it
-                }
-                return@launch
-            }
-
-            var cloudUrl: String? = null
-            var uploadStatus = "LOCAL_ONLY"
-            val provider = com.example.data.VideoUploadBridge.provider
-            val localFile = compressed.localVideoPath?.let { java.io.File(it) }
-            if (provider.isConfigured() && localFile != null && localFile.exists()) {
-                _pendingLocalVideos.value = _pendingLocalVideos.value.map {
-                    if (it.localId == initial.localId) {
-                        it.copy(
-                            stage = com.example.data.PendingVideoStage.UPLOADING,
-                            progress = 0.2f,
-                            statusText = "Uploading to ${provider.providerName}…",
-                            compressedResult = compressed
-                        )
-                    } else it
-                }
-                provider.uploadCompressedVideo(localFile) { pct ->
-                    _pendingLocalVideos.value = _pendingLocalVideos.value.map {
-                        if (it.localId == initial.localId) it.copy(progress = pct) else it
-                    }
-                }.onSuccess { url ->
-                    cloudUrl = url
-                    uploadStatus = "READY"
-                }.onFailure { err ->
-                    com.example.data.KithDiagnostics.recordError("Video", "External host upload failed", err)
-                    _pendingLocalVideos.value = _pendingLocalVideos.value.map {
-                        if (it.localId == initial.localId) {
-                            it.copy(
-                                stage = com.example.data.PendingVideoStage.FAILED,
-                                statusText = "Upload paused",
-                                errorMessage = err.localizedMessage ?: "Tap retry to try again.",
-                                compressedResult = compressed
-                            )
-                        } else it
-                    }
-                    return@launch
-                }
-            }
-
-            repository.createPost(
-                circleId = space.circle.id,
-                authorName = me.displayName,
-                authorEmoji = me.avatarEmoji,
-                mediaType = PostMediaType.VIDEO,
-                caption = initial.caption,
-                compressedMedia = compressed,
-                videoUrl = cloudUrl,
-                uploadStatus = uploadStatus,
-                locationLabel = initial.locationLabel,
-                linkedEventId = initial.linkedEventId,
-                linkedEventTitle = initial.linkedEventTitle,
-                targetMemberUids = space.circle.memberUids
-            ).onSuccess {
-                _pendingLocalVideos.value = _pendingLocalVideos.value.filterNot { it.localId == initial.localId }
-                _actionMessage.value = if (cloudUrl != null) {
-                    "Video shared with ${space.circle.name}"
-                } else {
-                    "Clip preview posted (video saved on this device)"
-                }
-            }.onFailure { err ->
-                _pendingLocalVideos.value = _pendingLocalVideos.value.map {
-                    if (it.localId == initial.localId) {
-                        it.copy(
-                            stage = com.example.data.PendingVideoStage.FAILED,
-                            statusText = "Could not publish clip",
-                            errorMessage = err.localizedMessage ?: "Tap retry to publish.",
-                            compressedResult = compressed
-                        )
-                    } else it
-                }
-            }
-        }
+        com.example.data.VideoUploadQueue.remove(localId)
     }
 
     fun editPost(circleId: String, postId: String, caption: String, locationLabel: String?) {

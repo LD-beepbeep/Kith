@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -114,9 +115,12 @@ import com.example.data.model.CircleMember
 import com.example.ui.CircleSpaceData
 import com.example.ui.components.Base64Photo
 import com.example.ui.components.FriendAvatarBubble
+import com.example.ui.components.InviteQrDialog
+import com.example.ui.components.InviteQrPreview
 import com.example.ui.components.KithEmptyState
 import com.example.ui.components.KithPrimaryButton
 import com.example.ui.components.KithSecondaryButton
+import com.example.ui.components.MAX_CIRCLE_NAME_LENGTH
 import com.example.ui.components.KithSpacing
 import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTextField
@@ -211,6 +215,7 @@ fun SettingsSheet(
     var memberToRemove by remember { mutableStateOf<CircleMember?>(null) }
     var confirmDeleteCircle by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
+    var showInviteQr by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var diagnosticsCopied by remember { mutableStateOf(false) }
 
@@ -389,56 +394,92 @@ fun SettingsSheet(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = ext.amberInk,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Invite code",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = ext.amberInk
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    modifier = Modifier.fillMaxWidth()
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = activeInviteCode,
-                                            style = KithInviteCodeTextStyle,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = ext.amberInk,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        IconButton(
-                                            onClick = {
-                                                copiedNotice = false
-                                                onGenerateInviteCode { activeInviteCode = it }
-                                            },
-                                            enabled = !isBusy,
-                                            modifier = Modifier.testTag("refresh_invite_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = "Generate new invite code"
-                                            )
-                                        }
+                                        Text(
+                                            text = "Invite code",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = ext.amberInk
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            copiedNotice = false
+                                            onGenerateInviteCode { activeInviteCode = it }
+                                        },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.testTag("refresh_invite_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Generate new invite code",
+                                            tint = ext.amberInk
+                                        )
                                     }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    InviteQrPreview(
+                                        inviteCode = activeInviteCode,
+                                        sizeDp = 88,
+                                        modifier = Modifier
+                                            .clickable { showInviteQr = true }
+                                            .testTag("invite_qr_preview")
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = activeInviteCode,
+                                                    style = KithInviteCodeTextStyle,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        KithSecondaryButton(
+                                            text = "Show QR",
+                                            icon = Icons.Rounded.QrCode2,
+                                            onClick = { showInviteQr = true },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("show_invite_qr_button")
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     KithSecondaryButton(
                                         text = if (copiedNotice) "Copied" else "Copy",
@@ -448,7 +489,10 @@ fun SettingsSheet(
                                             cm?.setPrimaryClip(ClipData.newPlainText("Kith Invite Code", activeInviteCode))
                                             copiedNotice = true
                                         },
-                                        modifier = Modifier.weight(1f)
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("copy_invite_code_button")
                                     )
                                     KithPrimaryButton(
                                         text = "Share",
@@ -463,7 +507,10 @@ fun SettingsSheet(
                                             }
                                             context.startActivity(Intent.createChooser(sendIntent, "Share invite code"))
                                         },
-                                        modifier = Modifier.weight(1f)
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("share_invite_code_button")
                                     )
                                 }
                             }
@@ -513,8 +560,8 @@ fun SettingsSheet(
                             )
                             KithTextField(
                                 value = editCircleName,
-                                onValueChange = { editCircleName = it },
-                                label = "Circle name",
+                                onValueChange = { editCircleName = it.take(MAX_CIRCLE_NAME_LENGTH) },
+                                label = "Circle name (${editCircleName.length}/$MAX_CIRCLE_NAME_LENGTH)",
                                 modifier = Modifier.fillMaxWidth()
                             )
                             KithTextField(
@@ -1022,74 +1069,34 @@ fun SettingsSheet(
                             }
                         }
 
-                        SettingsDivider()
-
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Made by",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Lars Dehairs",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = "Built independently as a calm, ad-free space for close circles. No algorithms, no followers, no manufactured urgency.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        SettingsDivider()
-
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Privacy & how Kith runs",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "• Circles are invite-only; friend-scoped plans stay strictly private to invited members.\n" +
-                                    "• Your personal phone calendar stays on your device and is never uploaded.\n" +
-                                    "• Live location, home address, battery, and microphone permissions are always opt-in and skippable.\n" +
-                                    "• Photos and voice clips are compressed automatically; video clips stay on the uploader's device on the free tier while a poster frame is shared.\n" +
-                                    "• Expired 24-hour Moments are deleted from the database rather than merely hidden.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        SettingsDivider()
-
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Services & attributions",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "• Maps & geocoding: © OpenStreetMap contributors (cached locally)\n" +
-                                    "• Music search & 30s previews: Deezer API\n" +
-                                    "• Sync, Auth, Push & App Check: Firebase (Spark free tier)\n" +
-                                    "• Support & feedback: lars.dehairs@gmail.com",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "Made by Lars Dehairs · lars.dehairs@gmail.com",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Invite-only & ad-free. Your phone calendar stays on-device and expired Moments are deleted.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "OpenStreetMap · Deezer · Firebase",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        )
 
                         SettingsDivider()
 
                         SettingsSwitchRow(
                             title = "December year recap",
-                            subtitle = "Show your circle's year-in-review card in Feed each late December",
+                            subtitle = "Enable your circle's year-in-review summary",
                             checked = settings.showDecemberRecap,
                             onCheckedChange = onSetShowDecemberRecap
                         )
 
                         KithSecondaryButton(
-                            text = "Preview Year in Kith recap",
+                            text = "Year in Kith recap",
                             icon = Icons.Rounded.AutoAwesome,
                             onClick = {
                                 onDismiss()
@@ -1282,6 +1289,30 @@ fun SettingsSheet(
             dismissButton = {
                 TextButton(onClick = { memberToRemove = null }) { Text("Cancel") }
             }
+        )
+    }
+
+    if (showInviteQr) {
+        InviteQrDialog(
+            circleName = space.circle.name,
+            inviteCode = activeInviteCode,
+            copied = copiedNotice,
+            onCopyCode = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("Kith Invite Code", activeInviteCode))
+                copiedNotice = true
+            },
+            onShare = {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        "Join my private circle \"${space.circle.name}\" on Kith using code: $activeInviteCode"
+                    )
+                }
+                context.startActivity(Intent.createChooser(sendIntent, "Share invite code"))
+            },
+            onDismiss = { showInviteQr = false }
         )
     }
 

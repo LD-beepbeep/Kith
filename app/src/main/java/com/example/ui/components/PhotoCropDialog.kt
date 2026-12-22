@@ -536,34 +536,131 @@ private fun performCropAndExport(
 }
 
 private fun decodeScaledBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    context.contentResolver.openInputStream(uri)?.use { stream ->
-        BitmapFactory.decodeStream(stream, null, bounds)
-    } ?: return null
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    while (max(bounds.outWidth / sample, bounds.outHeight / sample) > maxDim * 2) {
-        sample *= 2
-    }
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
-        BitmapFactory.decodeStream(stream, null, opts)
-    } ?: return null
+    val tempFile = copyUriToTempFile(context, uri)
+    try {
+        val file = tempFile ?: return null
+        if (!file.exists() || file.length() <= 0L) return null
 
-    val exifRotation = runCatching {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            when (ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+        // Primary path on Android 9+: ImageDecoder handles HEIC/HEIF/AVIF/WebP, 10-bit HDR,
+        // and EXIF orientation automatically in a single pass.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val source = android.graphics.ImageDecoder.createSource(file)
+                android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = false
+                    val srcW = info.size.width.coerceAtLeast(1)
+                    val srcH = info.size.height.coerceAtLeast(1)
+                    val longest = max(srcW, srcH)
+                    if (longest > maxDim) {
+                        val scale = maxDim.toFloat() / longest.toFloat()
+                        decoder.setTargetSize(
+                            (srcW * scale).roundToInt().coerceAtLeast(1),
+                            (srcH * scale).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
+
+        // Fallback path: BitmapFactory decode from local file with OOM retry + EXIF rotation
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sample = 1
+        while (max(bounds.outWidth / sample, bounds.outHeight / sample) > maxDim * 2) {
+            sample *= 2
+        }
+
+        var decoded: Bitmap? = null
+        var attempt = 0
+        while (decoded == null && attempt < 4) {
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = if (attempt == 0) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+            }
+            decoded = try {
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+            sample *= 2
+            attempt++
+        }
+        val safeBitmap = decoded ?: return null
+
+        val exifRotation = runCatching {
+            when (ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )) {
                 ExifInterface.ORIENTATION_ROTATE_90 -> 90f
                 ExifInterface.ORIENTATION_ROTATE_180 -> 180f
                 ExifInterface.ORIENTATION_ROTATE_270 -> 270f
                 else -> 0f
             }
-        } ?: 0f
-    }.getOrDefault(0f)
+        }.getOrDefault(0f)
 
-    if (exifRotation == 0f) return decoded
-    val matrix = Matrix().apply { postRotate(exifRotation) }
-    return runCatching {
-        Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-    }.getOrDefault(decoded)
+        val rotated = if (exifRotation == 0f) {
+            safeBitmap
+        } else {
+            val matrix = Matrix().apply { postRotate(exifRotation) }
+            runCatching {
+                Bitmap.createBitmap(safeBitmap, 0, 0, safeBitmap.width, safeBitmap.height, matrix, true)
+            }.getOrDefault(safeBitmap)
+        }
+
+        val longest = max(rotated.width, rotated.height)
+        return if (longest > maxDim) {
+            val scale = maxDim.toFloat() / longest.toFloat()
+            Bitmap.createScaledBitmap(
+                rotated,
+                (rotated.width * scale).roundToInt().coerceAtLeast(1),
+                (rotated.height * scale).roundToInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            rotated
+        }
+    } finally {
+        runCatching { tempFile?.delete() }
+    }
+}
+
+private fun copyUriToTempFile(context: Context, uri: Uri): File? {
+    val dir = File(context.cacheDir, "crop_src").apply { mkdirs() }
+    val outFile = File(dir, "src_${System.nanoTime()}.img")
+    val copied = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(outFile).use { output -> input.copyTo(output) }
+            true
+        } ?: false
+    }.getOrDefault(false)
+    if (copied && outFile.exists() && outFile.length() > 0L) return outFile
+
+    val fdCopied = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                FileOutputStream(outFile).use { output -> input.copyTo(output) }
+            }
+            true
+        } ?: false
+    }.getOrDefault(false)
+    if (fdCopied && outFile.exists() && outFile.length() > 0L) return outFile
+
+    // Direct file path fallback for Uri.fromFile(...) sources
+    if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+        val src = File(uri.path!!)
+        if (src.exists() && src.length() > 0L) {
+            return runCatching {
+                src.copyTo(outFile, overwrite = true)
+                outFile
+            }.getOrNull()
+        }
+    }
+
+    runCatching { outFile.delete() }
+    return null
 }

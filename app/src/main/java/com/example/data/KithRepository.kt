@@ -647,6 +647,22 @@ class KithRepository(
     }
 
     /**
+     * Permanently deletes expired photo/video posts from Firestore once past expiresAtEpochMs.
+     */
+    suspend fun purgeExpiredPosts(circleId: String, posts: List<FeedPost>, nowMs: Long = System.currentTimeMillis()): Int {
+        if (auth.currentUser?.uid == null) return 0
+        val expired = posts.filter { it.expiresAtEpochMs > 0L && it.expiresAtEpochMs <= nowMs }
+        if (expired.isEmpty()) return 0
+        var deleted = 0
+        val col = db.collection("circles").document(circleId).collection("posts")
+        for (post in expired.take(25)) {
+            val ok = runCatching { col.document(post.id).delete().await() }.isSuccess
+            if (ok) deleted++
+        }
+        return deleted
+    }
+
+    /**
      * Opportunistically deletes debtReminders older than 30 days ($0/month Spark cleanup).
      */
     suspend fun purgeStaleDebtReminders(circleId: String, isAdmin: Boolean) {
@@ -1352,6 +1368,7 @@ class KithRepository(
         trackId: String? = null,
         trackArtUrl: String? = null,
         locationLabel: String? = null,
+        expiresAtEpochMs: Long = 0L,
         targetMemberUids: List<String>
     ): Result<String> {
         var path = "circles/$circleId/posts"
@@ -1380,6 +1397,7 @@ class KithRepository(
                 videoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("videoUrl", it) }
                 compressedMedia?.durationMs?.takeIf { it > 0L }?.let { put("videoDurationMs", it) }
                 put("uploadStatus", resolvedStatus)
+                if (expiresAtEpochMs > 0L) put("expiresAtEpochMs", expiresAtEpochMs)
                 trackTitle?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("trackTitle", it) }
                 trackArtist?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("trackArtist", it) }
                 spotifyUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let { put("spotifyUrl", it) }

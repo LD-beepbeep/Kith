@@ -84,7 +84,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -112,6 +115,7 @@ import com.example.ui.components.KithLoadingState
 import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.CircleSwitcherSheet
 import com.example.ui.screens.FeedScreen
+import com.example.ui.screens.FreePingSheet
 import com.example.ui.screens.FriendProfileSheet
 import com.example.ui.screens.MapScreen
 import com.example.ui.screens.PlansScreen
@@ -146,6 +150,7 @@ private data class PendingDeepLink(
     val threadId: String? = null,
     val circleId: String? = null,
     val plansSection: String? = null,
+    val inviteCode: String? = null,
     val nonce: Long = System.nanoTime()
 )
 
@@ -155,6 +160,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck()
+        com.example.data.VideoUploadBridge.provider = com.example.data.CloudinaryUploader
         com.example.data.KithDiagnostics.installUncaughtHook()
         com.example.data.KithDiagnostics.recordEvent("App", "MainActivity created")
         enableEdgeToEdge()
@@ -209,13 +215,18 @@ class MainActivity : ComponentActivity() {
             "calendar", "events", "events_countdowns" -> "CALENDAR"
             else -> null
         }
-        if (!tab.isNullOrBlank() || !dmUid.isNullOrBlank() || !threadId.isNullOrBlank() || !circleId.isNullOrBlank() || mappedSection != null) {
+        val uriInviteCode = intent.data?.takeIf {
+            it.scheme.equals("kith", ignoreCase = true) && it.host.equals("join", ignoreCase = true)
+        }?.getQueryParameter("code")?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+
+        if (!tab.isNullOrBlank() || !dmUid.isNullOrBlank() || !threadId.isNullOrBlank() || !circleId.isNullOrBlank() || mappedSection != null || uriInviteCode != null) {
             pendingDeepLinkState.value = PendingDeepLink(
                 tab = tab,
                 dmUid = dmUid,
                 threadId = threadId,
                 circleId = circleId,
-                plansSection = mappedSection
+                plansSection = mappedSection,
+                inviteCode = uriInviteCode
             )
         }
     }
@@ -417,7 +428,9 @@ private fun KithAuthenticatedRoot(
                 isBusy = isBusy,
                 errorMessage = gateError,
                 isAddingAdditionalCircle = false,
+                initialInviteCode = deepLink?.inviteCode.orEmpty(),
                 onJoinWithInvite = { code, name, handle, iconKey, genres, artists ->
+                    if (!deepLink?.inviteCode.isNullOrBlank()) onConsumeDeepLink()
                     viewModel.joinWithInvite(code, name, handle, iconKey, genres, artists)
                 },
                 onCreateCircle = { cName, cDesc, name, handle, iconKey, genres, artists, seedStarter, circleType ->
@@ -553,7 +566,26 @@ private fun KithMainShell(
     var showCircleSwitcher by remember { mutableStateOf(false) }
     var showAddCircleFlow by remember { mutableStateOf(false) }
     var showAnnualRecap by remember { mutableStateOf(false) }
+    var showTopBarFreeSheet by remember { mutableStateOf(false) }
     var pendingEventFromChat by remember { mutableStateOf<com.example.data.PlanDraft?>(null) }
+    var pendingInviteCode by remember { mutableStateOf("") }
+
+    // Update battery percentage the instant the app opens or resumes
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(space.circle.id, settings.shareBattery) {
+        if (settings.shareBattery) {
+            viewModel.refreshBatteryIfOptedIn(space.circle.id, true, force = true)
+        }
+    }
+    DisposableEffect(lifecycleOwner, space.circle.id, settings.shareBattery) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && settings.shareBattery) {
+                viewModel.refreshBatteryIfOptedIn(space.circle.id, true, force = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val freeFriendsCount = remember(space.members, currentUserId) {
         space.freeFriends(currentUserId).size
@@ -568,6 +600,10 @@ private fun KithMainShell(
             return@LaunchedEffect
         }
         when {
+            !link.inviteCode.isNullOrBlank() -> {
+                pendingInviteCode = link.inviteCode
+                showAddCircleFlow = true
+            }
             !link.dmUid.isNullOrBlank() -> {
                 val friend = space.members.firstOrNull { it.userId == link.dmUid }
                 if (friend != null) {
@@ -616,7 +652,9 @@ private fun KithMainShell(
             initialIconKey = me?.avatarEmoji ?: space.userAccount.avatarEmoji,
             initialGenres = (me?.musicGenres ?: space.userAccount.musicGenres).distinct(),
             initialArtists = (me?.topArtists ?: space.userAccount.topArtists).distinct(),
+            initialInviteCode = pendingInviteCode,
             onJoinWithInvite = { code, name, handle, iconKey, genres, artists ->
+                pendingInviteCode = ""
                 viewModel.joinWithInvite(
                     code = code,
                     displayName = name.ifBlank { me?.displayName ?: space.userAccount.displayName },
@@ -698,16 +736,18 @@ private fun KithMainShell(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                 border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.testTag("circle_switcher_button")
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .testTag("circle_switcher_button")
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
                                 ) {
                                     Text(
                                         text = space.circle.name,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -716,21 +756,47 @@ private fun KithMainShell(
                                     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
                                         Text(
                                             text = "${space.members.size}",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                         )
                                     }
                                     Icon(
                                         imageVector = Icons.Rounded.ExpandMore,
                                         contentDescription = "Switch friend circle",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
                         },
                         actions = {
+                            val amFreeTop = space.currentMember?.isFreeNow() == true
+                            val extTop = LocalKithExtendedColors.current
+                            Surface(
+                                onClick = {
+                                    if (amFreeTop) viewModel.toggleFreeStatus(space, false)
+                                    else showTopBarFreeSheet = true
+                                },
+                                shape = CircleShape,
+                                color = if (amFreeTop) extTop.freeBg else MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(
+                                    0.8.dp,
+                                    if (amFreeTop) extTop.freeInk.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.testTag("im_free_toggle_button")
+                            ) {
+                                Text(
+                                    text = if (amFreeTop) "Free now" else "Free",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (amFreeTop) extTop.freeInk else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+
                             IconButton(
                                 onClick = { showSettingsSheet = true },
                                 modifier = Modifier.testTag("settings_button")
@@ -739,13 +805,13 @@ private fun KithMainShell(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                     border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier.size(38.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.Tune,
                                             contentDescription = "Settings",
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -753,7 +819,7 @@ private fun KithMainShell(
 
                             Box(
                                 modifier = Modifier
-                                    .padding(end = 8.dp)
+                                    .padding(end = 4.dp)
                                     .size(48.dp)
                                     .clickable { showProfileSheet = true }
                                     .testTag("profile_avatar_button"),
@@ -762,7 +828,7 @@ private fun KithMainShell(
                                 FriendAvatarBubble(
                                     iconKey = space.currentMember?.avatarEmoji ?: space.userAccount.avatarEmoji,
                                     photoB64 = space.currentMember?.avatarPhotoB64 ?: space.userAccount.avatarPhotoB64,
-                                    size = 38.dp,
+                                    size = 36.dp,
                                     isFreeNow = space.currentMember?.isFreeNow() == true,
                                     highlightRing = !space.currentMember?.nowSpinningTitle.isNullOrBlank()
                                 )
@@ -880,8 +946,8 @@ private fun KithMainShell(
                                     onStartVoiceRecord = { voiceRecorder.startRecording() },
                                     onStopVoiceRecord = { onClip -> voiceRecorder.stopRecording().onSuccess(onClip) },
                                     onTogglePlayAudio = { clipId, b64 -> voicePlayer.togglePlayback(clipId, b64) },
-                                    onPublishPost = { group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle ->
-                                        viewModel.publishPost(space, group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle)
+                                    onPublishPost = { group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs ->
+                                        viewModel.publishPost(space, group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs)
                                     },
                                     onEditPost = { postId, caption, loc ->
                                         viewModel.editPost(space.circle.id, postId, caption, loc)
@@ -932,8 +998,8 @@ private fun KithMainShell(
                                     pendingLocalVideos = pendingLocalVideos,
                                     postLimit = postLimit,
                                     onLoadMorePosts = { viewModel.loadMorePosts() },
-                                    onQueueLocalVideo = { uri, cap, loc, evId, evTitle ->
-                                        viewModel.queueLocalVideoPost(context, space, uri, cap, loc, evId, evTitle)
+                                    onQueueLocalVideo = { uri, cap, loc, evId, evTitle, expMs ->
+                                        viewModel.queueLocalVideoPost(context, space, uri, cap, loc, evId, evTitle, expMs)
                                     },
                                     onRetryPendingVideo = { localId ->
                                         viewModel.retryPendingVideo(context, space, localId)
@@ -1391,6 +1457,16 @@ private fun KithMainShell(
             },
             onAddAnotherCircle = { showAddCircleFlow = true },
             onDismiss = { showCircleSwitcher = false }
+        )
+    }
+
+    if (showTopBarFreeSheet) {
+        FreePingSheet(
+            onConfirm = { note, hours ->
+                viewModel.toggleFreeStatus(space, true, note, hours)
+                showTopBarFreeSheet = false
+            },
+            onDismiss = { showTopBarFreeSheet = false }
         )
     }
 
