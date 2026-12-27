@@ -18,6 +18,8 @@ import com.example.data.model.PostComment
 import com.example.data.model.PostCommentType
 import com.example.data.model.PostMediaType
 import com.example.data.model.SpinningTrackItem
+import com.example.data.model.StoryHighlight
+import com.example.data.model.StoryHighlightItem
 import com.example.data.model.UserAccount
 import com.example.ui.theme.KithIcons
 import com.google.firebase.Firebase
@@ -29,7 +31,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -354,6 +358,11 @@ class KithRepository(
                 put("pinnedPostIds", emptyList<String>())
                 put("musicGenres", cleanGenres)
                 put("topArtists", cleanArtists)
+                existingAccount?.spinningTracks?.takeIf { it.isNotEmpty() }?.let { put("spinningTracks", it.take(12)) }
+                existingAccount?.nowSpinningTitle?.takeIf { it.isNotBlank() }?.let { put("nowSpinningTitle", it) }
+                existingAccount?.nowSpinningArtist?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtist", it) }
+                existingAccount?.nowSpinningUrl?.takeIf { it.isNotBlank() }?.let { put("nowSpinningUrl", it) }
+                existingAccount?.nowSpinningArtUrl?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtUrl", it) }
                 put("locationSharing", false)
                 put("shareBattery", existingAccount?.shareBattery ?: false)
                 put("shareHomeAddress", existingAccount?.shareHomeAddress ?: false)
@@ -503,6 +512,11 @@ class KithRepository(
                     put("pinnedPostIds", emptyList<String>())
                     put("musicGenres", cleanGenres)
                     put("topArtists", cleanArtists)
+                    existingAccount?.spinningTracks?.takeIf { it.isNotEmpty() }?.let { put("spinningTracks", it.take(12)) }
+                    existingAccount?.nowSpinningTitle?.takeIf { it.isNotBlank() }?.let { put("nowSpinningTitle", it) }
+                    existingAccount?.nowSpinningArtist?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtist", it) }
+                    existingAccount?.nowSpinningUrl?.takeIf { it.isNotBlank() }?.let { put("nowSpinningUrl", it) }
+                    existingAccount?.nowSpinningArtUrl?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtUrl", it) }
                     put("locationSharing", false)
                     put("shareBattery", existingAccount?.shareBattery ?: false)
                     put("shareHomeAddress", existingAccount?.shareHomeAddress ?: false)
@@ -583,6 +597,57 @@ class KithRepository(
                         )
                     }
                     b.commit().await()
+                }
+            }
+        }
+        // Auto-add newly joined member to any group chat marked includeAllMembers = true
+        runCatching {
+            val allThreads = circleRef.collection("threads")
+                .whereEqualTo("includeAllMembers", true)
+                .get()
+                .await()
+            val allMemberThreadIds = allThreads.documents.map { it.id }.toSet()
+            val threadsToJoin = allThreads.documents.filter { doc ->
+                val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                memberUid !in existingUids
+            }
+            for (chunk in threadsToJoin.chunked(200)) {
+                val b = db.batch()
+                chunk.forEach { doc ->
+                    b.update(
+                        doc.reference,
+                        mapOf(
+                            "memberUids" to FieldValue.arrayUnion(memberUid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                b.commit().await()
+            }
+            // Share plans linked to all-member groups with the newly joined member
+            if (allMemberThreadIds.isNotEmpty()) {
+                for (planCol in listOf("events", "polls", "bucketList", "countdowns")) {
+                    runCatching {
+                        val snap = circleRef.collection(planCol).get().await()
+                        val docs = snap.documents.filter { doc ->
+                            val tid = doc.getString("threadId")
+                            val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                            tid != null && tid in allMemberThreadIds && memberUid !in existingUids
+                        }
+                        for (chunk in docs.chunked(200)) {
+                            val b = db.batch()
+                            chunk.forEach { doc ->
+                                b.update(
+                                    doc.reference,
+                                    mapOf(
+                                        "memberUids" to FieldValue.arrayUnion(memberUid),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                            b.commit().await()
+                        }
+                    }
                 }
             }
         }
@@ -934,18 +999,20 @@ class KithRepository(
         spinningTracks: List<SpinningTrackItem>? = null,
         birthdayMonth: Int? = null,
         birthdayDay: Int? = null,
-        updateBirthday: Boolean = false
+        updateBirthday: Boolean = false,
+        socialLinks: List<String>? = null
     ): Result<Unit> {
         var path = "circles/$circleId/members"
         return try {
             val uid = requireUserId()
             val cleanName = displayName.trim().take(50).ifBlank { "Friend" }
             val cleanHandle = formatHandle(handle, cleanName)
-            val cleanBio = bio.trim().take(200)
+            val cleanBio = bio.trim().take(150)
             val cleanIcon = KithIcons.normalizeKey(avatarEmoji)
             val cleanInterests = interests.map { it.trim().take(28) }.filter { it.isNotBlank() }.distinct().take(20)
             val cleanGenres = musicGenres.map { it.trim().take(28) }.filter { it.isNotBlank() }.distinct().take(16)
             val cleanArtists = topArtists.map { it.trim().take(40) }.filter { it.isNotBlank() }.distinct().take(16)
+            val cleanSocials = socialLinks?.map { it.trim().take(140) }?.filter { it.isNotBlank() }?.distinct()?.take(20)
 
             val memberRef = db.collection("circles").document(circleId).collection("members").document(uid)
             val userRef = db.collection("users").document(uid)
@@ -1011,6 +1078,7 @@ class KithRepository(
                         put("birthdayDay", FieldValue.delete())
                     }
                 }
+                if (cleanSocials != null) put("socialLinks", cleanSocials)
                 put("updatedAt", FieldValue.serverTimestamp())
             }
 
@@ -1027,6 +1095,34 @@ class KithRepository(
                 put("interests", cleanInterests)
                 put("musicGenres", cleanGenres)
                 put("topArtists", cleanArtists)
+                if (spinningTracks != null) {
+                    val cleanTracks = spinningTracks.filter { it.title.isNotBlank() }.take(8)
+                    put("spinningTracks", cleanTracks.map { it.encode() })
+                    val first = cleanTracks.firstOrNull()
+                    if (first != null) {
+                        put("nowSpinningTitle", first.title.trim().take(100))
+                        if (first.artist.isNotBlank()) put("nowSpinningArtist", first.artist.trim().take(80))
+                        else put("nowSpinningArtist", FieldValue.delete())
+                        if (first.url.isNotBlank()) put("nowSpinningUrl", first.url.trim().take(300))
+                        else put("nowSpinningUrl", FieldValue.delete())
+                        if (first.artUrl.isNotBlank()) put("nowSpinningArtUrl", first.artUrl.trim().take(400))
+                        else put("nowSpinningArtUrl", FieldValue.delete())
+                    } else {
+                        put("nowSpinningTitle", FieldValue.delete())
+                        put("nowSpinningArtist", FieldValue.delete())
+                        put("nowSpinningUrl", FieldValue.delete())
+                        put("nowSpinningArtUrl", FieldValue.delete())
+                    }
+                } else {
+                    if (!nowSpinningTitle.isNullOrBlank()) put("nowSpinningTitle", nowSpinningTitle.trim().take(100))
+                    else put("nowSpinningTitle", FieldValue.delete())
+                    if (!nowSpinningArtist.isNullOrBlank()) put("nowSpinningArtist", nowSpinningArtist.trim().take(80))
+                    else put("nowSpinningArtist", FieldValue.delete())
+                    if (!nowSpinningUrl.isNullOrBlank()) put("nowSpinningUrl", nowSpinningUrl.trim().take(300))
+                    else put("nowSpinningUrl", FieldValue.delete())
+                    if (!nowSpinningArtUrl.isNullOrBlank()) put("nowSpinningArtUrl", nowSpinningArtUrl.trim().take(400))
+                    else put("nowSpinningArtUrl", FieldValue.delete())
+                }
                 if (!spotifyProfileUrl.isNullOrBlank()) put("spotifyProfileUrl", spotifyProfileUrl.trim().take(300))
                 else put("spotifyProfileUrl", FieldValue.delete())
                 if (homeAddressLabel != null) {
@@ -1048,13 +1144,33 @@ class KithRepository(
                         put("birthdayDay", FieldValue.delete())
                     }
                 }
+                if (cleanSocials != null) put("socialLinks", cleanSocials)
                 put("updatedAt", FieldValue.serverTimestamp())
             }
 
+            // Read all circleIds so profile changes stay unified across every circle the user belongs to
+            val userSnap = runCatching { userRef.get().await() }.getOrNull()
+            val allCircleIds = buildSet {
+                add(circleId)
+                (userSnap?.get("circleIds") as? List<*>)?.filterIsInstance<String>()?.forEach { if (it.isNotBlank()) add(it) }
+                userSnap?.getString("circleId")?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+
             val batch = db.batch()
-            batch.update(memberRef, memberUpdates)
             batch.update(userRef, userUpdates)
+            batch.update(memberRef, memberUpdates)
             batch.commit().await()
+
+            // Propagate profile updates to every other circle best-effort
+            val otherCircles = allCircleIds.filter { it != circleId }
+            if (otherCircles.isNotEmpty()) {
+                val crossBatch = db.batch()
+                otherCircles.forEach { otherId ->
+                    val otherMemberRef = db.collection("circles").document(otherId).collection("members").document(uid)
+                    crossBatch.update(otherMemberRef, memberUpdates)
+                }
+                runCatching { crossBatch.commit().await() }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1120,10 +1236,27 @@ class KithRepository(
                 }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
+            val userSnap = runCatching { userRef.get().await() }.getOrNull()
+            val allCircleIds = buildSet {
+                add(circleId)
+                (userSnap?.get("circleIds") as? List<*>)?.filterIsInstance<String>()?.forEach { if (it.isNotBlank()) add(it) }
+                userSnap?.getString("circleId")?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
             val batch = db.batch()
             batch.update(ref, updates)
             batch.update(userRef, mapOf("shareBattery" to shareBattery, "updatedAt" to FieldValue.serverTimestamp()))
             batch.commit().await()
+            val otherCircles = allCircleIds.filter { it != circleId }
+            if (otherCircles.isNotEmpty()) {
+                val crossBatch = db.batch()
+                otherCircles.forEach { otherId ->
+                    crossBatch.update(
+                        db.collection("circles").document(otherId).collection("members").document(uid),
+                        updates
+                    )
+                }
+                runCatching { crossBatch.commit().await() }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1224,6 +1357,53 @@ class KithRepository(
         }
     }
 
+    /**
+     * Silently updates the user's location pin across every circle they belong to
+     * without overwriting any custom status note or spamming check-in history on app open.
+     */
+    suspend fun updateLocationAcrossAllCircles(
+        circleId: String?,
+        locationLabel: String,
+        latitude: Double,
+        longitude: Double
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val userSnap = runCatching { db.collection("users").document(uid).get().await() }.getOrNull()
+            val allCircleIds = buildSet {
+                if (!circleId.isNullOrBlank()) add(circleId)
+                (userSnap?.get("circleIds") as? List<*>)?.filterIsInstance<String>()?.forEach { if (it.isNotBlank()) add(it) }
+                userSnap?.getString("circleId")?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+            if (allCircleIds.isEmpty()) return Result.success(Unit)
+            val updates = mapOf<String, Any>(
+                "locationSharing" to true,
+                "locationLabel" to locationLabel.trim().take(80).ifBlank { "Nearby" },
+                "latitude" to latitude.coerceIn(-90.0, 90.0),
+                "longitude" to longitude.coerceIn(-180.0, 180.0),
+                "locationUpdatedAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            var primaryError: Exception? = null
+            allCircleIds.forEach { cid ->
+                runCatching {
+                    db.collection("circles").document(cid).collection("members").document(uid)
+                        .update(updates).await()
+                }.onFailure { err ->
+                    KithDiagnostics.recordError("LocationSync", "Failed updating circle $cid", err)
+                    if (cid == circleId && err is Exception) primaryError = err
+                }
+            }
+            if (primaryError != null) Result.failure(primaryError!!)
+            else Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/locationSync")
+            Result.failure(e)
+        }
+    }
+
     // --- Moments / Stories (Create, Edit, Delete, View, React) ---
 
     suspend fun createMoment(
@@ -1233,14 +1413,30 @@ class KithRepository(
         mediaType: MomentMediaType,
         caption: String,
         mediaPreviewB64: String? = null,
+        videoUrl: String? = null,
+        videoDurationMs: Long? = null,
         audioB64: String? = null,
         audioDurationMs: Long? = null,
         trackTitle: String? = null,
         trackArtist: String? = null,
         spotifyUrl: String? = null,
         locationLabel: String? = null,
-        circleMemberUids: List<String>
-    ): Result<Unit> {
+        circleMemberUids: List<String>,
+        trackArtUrl: String? = null,
+        overlayText: String? = null,
+        overlayX: Float = 0.5f,
+        overlayY: Float = 0.45f,
+        overlayScale: Float = 1f,
+        musicX: Float = 0.5f,
+        musicY: Float = 0.84f,
+        musicScale: Float = 1f,
+        locationX: Float = 0.5f,
+        locationY: Float = 0.22f,
+        locationScale: Float = 1f,
+        mediaZoom: Float = 1f,
+        mediaPanX: Float = 0f,
+        mediaPanY: Float = 0f
+    ): Result<String> {
         var path = "circles/$circleId/moments"
         return try {
             val uid = requireUserId()
@@ -1254,12 +1450,28 @@ class KithRepository(
                 put("mediaType", mediaType.name)
                 put("caption", caption.trim().take(300))
                 mediaPreviewB64?.takeIf { it.isNotBlank() }?.take(280_000)?.let { put("mediaPreviewB64", it) }
+                videoUrl?.trim()?.takeIf { it.startsWith("https://") }?.take(400)?.let { put("videoUrl", it) }
+                videoDurationMs?.takeIf { it >= 0L }?.let { put("videoDurationMs", it) }
                 audioB64?.takeIf { it.isNotBlank() }?.take(180_000)?.let { put("audioB64", it) }
                 audioDurationMs?.takeIf { it >= 0L }?.let { put("audioDurationMs", it) }
                 trackTitle?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("trackTitle", it) }
                 trackArtist?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("trackArtist", it) }
                 spotifyUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let { put("spotifyUrl", it) }
+                trackArtUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("trackArtUrl", it) }
+                overlayText?.trim()?.takeIf { it.isNotBlank() }?.take(160)?.let { put("overlayText", it) }
+                put("overlayX", overlayX.coerceIn(0f, 1f).toDouble())
+                put("overlayY", overlayY.coerceIn(0f, 1f).toDouble())
+                put("overlayScale", overlayScale.coerceIn(0.6f, 1.85f).toDouble())
+                put("musicX", musicX.coerceIn(0f, 1f).toDouble())
+                put("musicY", musicY.coerceIn(0f, 1f).toDouble())
+                put("musicScale", musicScale.coerceIn(0.6f, 1.85f).toDouble())
                 locationLabel?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("locationLabel", it) }
+                put("locationX", locationX.coerceIn(0f, 1f).toDouble())
+                put("locationY", locationY.coerceIn(0f, 1f).toDouble())
+                put("locationScale", locationScale.coerceIn(0.6f, 1.85f).toDouble())
+                put("mediaZoom", mediaZoom.coerceIn(1f, 3f).toDouble())
+                put("mediaPanX", mediaPanX.coerceIn(-1f, 1f).toDouble())
+                put("mediaPanY", mediaPanY.coerceIn(-1f, 1f).toDouble())
                 put("viewedByUids", listOf(uid))
                 put("reactionEntries", emptyList<String>())
                 put("expiresAtEpochMs", System.currentTimeMillis() + 86_400_000L)
@@ -1268,11 +1480,32 @@ class KithRepository(
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             ref.set(payload).await()
-            Result.success(Unit)
+            Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMomentVideoUrl(circleId: String, momentId: String, videoUrl: String): Result<Unit> {
+        val path = "circles/$circleId/moments/$momentId"
+        return try {
+            requireUserId()
+            db.collection("circles").document(circleId).collection("moments").document(momentId)
+                .update(
+                    mapOf(
+                        "videoUrl" to videoUrl.trim().take(400),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1360,6 +1593,7 @@ class KithRepository(
         mediaType: PostMediaType,
         caption: String,
         compressedMedia: CompressedMediaResult? = null,
+        extraPhotoPayloads: List<String> = emptyList(),
         videoUrl: String? = null,
         uploadStatus: String? = null,
         trackTitle: String? = null,
@@ -1368,6 +1602,9 @@ class KithRepository(
         trackId: String? = null,
         trackArtUrl: String? = null,
         locationLabel: String? = null,
+        mediaZoom: Float = 1f,
+        mediaPanX: Float = 0f,
+        mediaPanY: Float = 0f,
         expiresAtEpochMs: Long = 0L,
         targetMemberUids: List<String>
     ): Result<String> {
@@ -1393,6 +1630,8 @@ class KithRepository(
                 put("mediaType", mediaType.name)
                 put("caption", caption.trim().take(600))
                 compressedMedia?.previewBase64?.takeIf { it.isNotBlank() }?.take(350_000)?.let { put("mediaPreviewB64", it) }
+                val cleanExtras = extraPhotoPayloads.map { it.trim() }.filter { it.isNotBlank() }.take(5)
+                if (cleanExtras.isNotEmpty()) put("extraPhotoPayloads", cleanExtras)
                 compressedMedia?.localVideoPath?.takeIf { it.isNotBlank() }?.take(300)?.let { put("localVideoPath", it) }
                 videoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("videoUrl", it) }
                 compressedMedia?.durationMs?.takeIf { it > 0L }?.let { put("videoDurationMs", it) }
@@ -1404,7 +1643,11 @@ class KithRepository(
                 trackId?.trim()?.takeIf { it.isNotBlank() }?.take(40)?.let { put("trackId", it) }
                 trackArtUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("trackArtUrl", it) }
                 locationLabel?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("locationLabel", it) }
+                put("mediaZoom", mediaZoom.coerceIn(1f, 3f).toDouble())
+                put("mediaPanX", mediaPanX.coerceIn(-1f, 1f).toDouble())
+                put("mediaPanY", mediaPanY.coerceIn(-1f, 1f).toDouble())
                 put("likedByUids", emptyList<String>())
+                put("viewedByUids", listOf(uid))
                 put("reactionEntries", emptyList<String>())
                 put("commentCount", 0L)
                 put("memberUids", safeMembers)
@@ -1540,6 +1783,27 @@ class KithRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun markPostViewed(circleId: String, post: FeedPost): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (uid in post.viewedByUids) return Result.success(Unit)
+        val path = "circles/$circleId/posts/${post.id}"
+        return try {
+            db.collection("circles").document(circleId).collection("posts").document(post.id)
+                .update(
+                    mapOf(
+                        "viewedByUids" to FieldValue.arrayUnion(uid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
         }
     }
 
@@ -1757,7 +2021,8 @@ class KithRepository(
         description: String = "",
         iconKey: String,
         coverPhotoB64: String? = null,
-        memberUids: List<String>
+        memberUids: List<String>,
+        includeAllMembers: Boolean = false
     ): Result<String> {
         var path = "circles/$circleId/threads"
         return try {
@@ -1777,6 +2042,7 @@ class KithRepository(
                 coverPhotoB64?.takeIf { it.isNotBlank() }?.take(280_000)?.let { put("coverPhotoB64", it) }
                 put("pinnedMessageIds", emptyList<String>())
                 put("memberUids", cleanMembers)
+                put("includeAllMembers", includeAllMembers)
                 put("lastMessageText", "Group space created")
                 put("lastSenderName", creatorName.trim().take(50).ifBlank { "Friend" })
                 put("lastMessageAt", FieldValue.serverTimestamp())
@@ -1800,7 +2066,8 @@ class KithRepository(
         description: String,
         iconKey: String,
         coverPhotoB64: String? = null,
-        memberUids: List<String>? = null
+        memberUids: List<String>? = null,
+        includeAllMembers: Boolean? = null
     ): Result<Unit> {
         val path = "circles/$circleId/threads/$threadId"
         return try {
@@ -1813,6 +2080,7 @@ class KithRepository(
                 put("emoji", KithIcons.normalizeKey(iconKey))
                 if (!coverPhotoB64.isNullOrBlank()) put("coverPhotoB64", coverPhotoB64.take(280_000))
                 memberUids?.let { put("memberUids", it.distinct().take(50)) }
+                includeAllMembers?.let { put("includeAllMembers", it) }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             db.collection("circles").document(circleId).collection("threads").document(threadId).update(updates).await()
@@ -2092,6 +2360,159 @@ class KithRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Profile Story Highlights ---
+
+    fun observeHighlights(circleId: String, currentUserId: String): Flow<List<StoryHighlight>> = callbackFlow {
+        val reg = db.collection("circles").document(circleId).collection("highlights")
+            .whereArrayContains("memberUids", currentUserId)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    close(err)
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { doc ->
+                    doc.toObject(StoryHighlight::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }?.sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+                    ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun loadHighlightItems(circleId: String, highlightId: String): Result<List<StoryHighlightItem>> {
+        val path = "circles/$circleId/highlights/$highlightId/items"
+        return try {
+            val uid = requireUserId()
+            val snap = db.collection("circles").document(circleId)
+                .collection("highlights").document(highlightId)
+                .collection("items")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            val items = snap.documents.mapNotNull { doc ->
+                doc.toObject(StoryHighlightItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.sortedBy { it.savedAtEpochMs }
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveHighlight(
+        circleId: String,
+        memberUids: List<String>,
+        existingHighlight: StoryHighlight?,
+        name: String,
+        keptExistingItemIds: List<String>,
+        addedMoments: List<MomentItem>
+    ): Result<String> {
+        var path = "circles/$circleId/highlights"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim().take(36)
+            require(cleanName.isNotEmpty()) { "Please enter a highlight name." }
+            val highlightsCol = db.collection("circles").document(circleId).collection("highlights")
+            val highlightRef = if (existingHighlight != null) {
+                highlightsCol.document(existingHighlight.id)
+            } else {
+                highlightsCol.document()
+            }
+            path = highlightRef.path
+            val itemsCol = highlightRef.collection("items")
+            val normalizedMembers = (memberUids + uid).distinct().take(50)
+
+            // Determine removed existing items if editing
+            val existingIds = existingHighlight?.momentIds.orEmpty()
+            val removedIds = existingIds.filterNot { it in keptExistingItemIds }
+
+            val batch = db.batch()
+            val nowMs = System.currentTimeMillis()
+            addedMoments.forEachIndexed { idx, m ->
+                val itemRef = itemsCol.document(m.id)
+                val itemPayload = buildMap<String, Any> {
+                    put("highlightId", highlightRef.id)
+                    put("circleId", circleId)
+                    put("ownerId", uid)
+                    put("mediaType", m.mediaType)
+                    put("caption", m.caption.take(300))
+                    m.mediaPreviewB64?.takeIf { it.isNotBlank() }?.let { put("mediaPreviewB64", it.take(280_000)) }
+                    m.videoUrl?.takeIf { it.isNotBlank() }?.let { put("videoUrl", it.take(400)) }
+                    m.trackTitle?.takeIf { it.isNotBlank() }?.let { put("trackTitle", it.take(100)) }
+                    m.trackArtist?.takeIf { it.isNotBlank() }?.let { put("trackArtist", it.take(80)) }
+                    m.spotifyUrl?.takeIf { it.isNotBlank() }?.let { put("spotifyUrl", it.take(300)) }
+                    m.trackArtUrl?.takeIf { it.isNotBlank() }?.let { put("trackArtUrl", it.take(400)) }
+                    m.overlayText?.takeIf { it.isNotBlank() }?.let { put("overlayText", it.take(160)) }
+                    m.locationLabel?.takeIf { it.isNotBlank() }?.let { put("locationLabel", it.take(80)) }
+                    put("savedAtEpochMs", (m.createdAt?.toDate()?.time ?: (nowMs + idx)).coerceAtLeast(1L))
+                    put("memberUids", normalizedMembers)
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                batch.set(itemRef, itemPayload)
+            }
+            removedIds.forEach { rid ->
+                batch.delete(itemsCol.document(rid))
+            }
+
+            val allMomentIds = (keptExistingItemIds + addedMoments.map { it.id }).distinct().take(30)
+            val coverB64 = addedMoments.firstOrNull { !it.mediaPreviewB64.isNullOrBlank() }?.mediaPreviewB64
+                ?: existingHighlight?.coverPhotoB64
+            if (existingHighlight == null) {
+                val payload = buildMap<String, Any> {
+                    put("circleId", circleId)
+                    put("ownerId", uid)
+                    put("name", cleanName)
+                    if (!coverB64.isNullOrBlank()) put("coverPhotoB64", coverB64.take(240_000))
+                    put("itemCount", allMomentIds.size.toLong())
+                    put("momentIds", allMomentIds)
+                    put("memberUids", normalizedMembers)
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                batch.set(highlightRef, payload)
+            } else {
+                val updates = buildMap<String, Any> {
+                    put("name", cleanName)
+                    if (!coverB64.isNullOrBlank()) put("coverPhotoB64", coverB64.take(240_000))
+                    put("itemCount", allMomentIds.size.toLong())
+                    put("momentIds", allMomentIds)
+                    put("memberUids", normalizedMembers)
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                batch.update(highlightRef, updates)
+            }
+            batch.commit().await()
+            Result.success(highlightRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHighlight(circleId: String, highlightId: String): Result<Unit> {
+        val path = "circles/$circleId/highlights/$highlightId"
+        return try {
+            val highlightRef = db.collection("circles").document(circleId)
+                .collection("highlights").document(highlightId)
+            val itemsSnap = runCatching { highlightRef.collection("items").get().await() }.getOrNull()
+            val batch = db.batch()
+            itemsSnap?.documents?.forEach { batch.delete(it.reference) }
+            batch.delete(highlightRef)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

@@ -128,7 +128,8 @@ fun EventCameraRollSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberKithLockedSheetState(),
+        dragHandle = { KithSheetDragHandle(onDismiss = onDismiss) }
     ) {
         Column(
             modifier = Modifier

@@ -47,13 +47,18 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BrokenImage
+import android.widget.Toast
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.example.data.MediaDownloadHelper
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -179,17 +184,26 @@ fun Base64Photo(
     val (loaded, imageBitmap) = decodeState
     when {
         imageBitmap != null -> {
-            val alpha by animateFloatAsState(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = if (reducedMotion || cached != null) 0 else 180),
-                label = "photo_fade"
-            )
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = contentDescription,
-                modifier = modifier.graphicsLayer { this.alpha = alpha },
-                contentScale = contentScale
-            )
+            if (cached != null || reducedMotion) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = contentDescription,
+                    modifier = modifier,
+                    contentScale = contentScale
+                )
+            } else {
+                val alpha by animateFloatAsState(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "photo_fade"
+                )
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = contentDescription,
+                    modifier = modifier.graphicsLayer { this.alpha = alpha },
+                    contentScale = contentScale
+                )
+            }
         }
         !loaded -> {
             Box(
@@ -779,6 +793,173 @@ fun SpotifyTrackCard(
     }
 }
 
+/**
+ * Sleek, low-profile inline audio bar used beneath photo, video, and note posts
+ * so background music feels native and effortless instead of a bulky stacked card.
+ */
+@Composable
+fun BackgroundMusicStrip(
+    title: String,
+    artist: String,
+    spotifyUrl: String?,
+    artUrl: String?,
+    modifier: Modifier = Modifier,
+    trackId: String? = null
+) {
+    val context = LocalContext.current
+    val playerState by com.example.data.MusicPreviewPlayer.state.collectAsStateWithLifecycle()
+    val resolvedTrackId = remember(trackId, spotifyUrl) {
+        trackId?.takeIf { it.isNotBlank() }
+            ?: com.example.data.MusicSearchClient.extractDeezerTrackId(spotifyUrl)
+    }
+    val trackKey = remember(resolvedTrackId, title, artist) {
+        resolvedTrackId?.let { "bg_id_$it" } ?: "bg_${title.lowercase()}|${artist.lowercase()}"
+    }
+    val isActive = playerState.activeKey == trackKey
+    val isPlaying = isActive && playerState.isPlaying
+    val isBuffering = isActive && playerState.isBuffering
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable {
+                com.example.data.MusicPreviewPlayer.toggleTrackPreview(
+                    trackKey = trackKey,
+                    title = title,
+                    artist = artist,
+                    trackId = resolvedTrackId
+                )
+            }
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!artUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = artUrl,
+                            contentDescription = "$title cover",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Album,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (artist.isNotBlank()) {
+                        Text(
+                            text = artist,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        com.example.data.MusicPreviewPlayer.toggleTrackPreview(
+                            trackKey = trackKey,
+                            title = title,
+                            artist = artist,
+                            trackId = resolvedTrackId
+                        )
+                    },
+                    shape = CircleShape,
+                    color = if (isPlaying) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        when {
+                            isBuffering -> CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.8.dp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            isPlaying -> Icon(
+                                imageVector = Icons.Rounded.Pause,
+                                contentDescription = "Pause preview",
+                                tint = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Play preview",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = {
+                        com.example.data.MusicSearchClient.openMusicLink(
+                            context = context,
+                            urlOrQuery = spotifyUrl?.takeIf { it.isNotBlank() } ?: "$title $artist"
+                        )
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "Open full track",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            if (isPlaying) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { playerState.progress },
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun ZoomablePhotoDialog(
     photoPayload: String,
@@ -889,17 +1070,49 @@ fun ZoomablePhotoDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                            .testTag("close_zoom_photo_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close photo",
-                            tint = Color.White
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val dlContext = LocalContext.current
+                        val dlScope = rememberCoroutineScope()
+                        var isSavingPhoto by remember { mutableStateOf(false) }
+                        IconButton(
+                            onClick = {
+                                if (!isSavingPhoto) {
+                                    isSavingPhoto = true
+                                    dlScope.launch {
+                                        MediaDownloadHelper.savePhoto(dlContext, photoPayload)
+                                            .onSuccess {
+                                                KithNoticeBus.success("Saved to Pictures/Kith")
+                                            }
+                                            .onFailure { err ->
+                                                KithNoticeBus.error(err.localizedMessage ?: "Could not save photo.")
+                                            }
+                                        isSavingPhoto = false
+                                    }
+                                }
+                            },
+                            enabled = !isSavingPhoto,
+                            modifier = Modifier
+                                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                .testTag("download_zoom_photo_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Save photo to device",
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                .testTag("close_zoom_photo_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close photo",
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
 
@@ -918,6 +1131,7 @@ fun ZoomablePhotoDialog(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
+                KithInAppNoticeOverlay(modifier = Modifier.align(Alignment.TopCenter))
             }
         }
     }
@@ -929,6 +1143,9 @@ fun VideoPlayerDialog(
     title: String,
     videoUrl: String? = null,
     videoUri: Uri? = null,
+    initialZoom: Float = 1f,
+    initialPanX: Float = 0f,
+    initialPanY: Float = 0f,
     onDismiss: () -> Unit
 ) {
     val reducedMotion = LocalKithReducedMotion.current
@@ -944,8 +1161,9 @@ fun VideoPlayerDialog(
 
     var entered by remember { mutableStateOf(false) }
     var isBuffering by remember(streamUri) { mutableStateOf(streamUri != null && videoUri == null && !localExists) }
-    var targetScale by remember { mutableFloatStateOf(1f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var targetScale by remember(initialZoom) { mutableFloatStateOf(initialZoom.coerceIn(1f, 3f)) }
+    var panOffset by remember(initialPanX, initialPanY) { mutableStateOf(Offset.Zero) }
+    var hasAppliedInitialPan by remember(initialPanX, initialPanY) { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
 
     val enterAlpha by animateFloatAsState(
@@ -986,6 +1204,7 @@ fun VideoPlayerDialog(
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onDoubleTap = {
+                                hasAppliedInitialPan = true
                                 if (targetScale > 1.2f) {
                                     targetScale = 1f
                                     panOffset = Offset.Zero
@@ -997,6 +1216,7 @@ fun VideoPlayerDialog(
                     }
                     .pointerInput(Unit) {
                         detectTransformGestures { _, pan, gestureZoom, _ ->
+                            hasAppliedInitialPan = true
                             val nextScale = (targetScale * gestureZoom).coerceIn(1f, 4f)
                             targetScale = nextScale
                             panOffset = if (nextScale <= 1.01f) {
@@ -1038,8 +1258,10 @@ fun VideoPlayerDialog(
                                 val combined = enterScale * zoomScale
                                 scaleX = combined
                                 scaleY = combined
-                                translationX = panOffset.x
-                                translationY = panOffset.y
+                                val baseTx = if (!hasAppliedInitialPan && initialPanX != 0f) initialPanX * size.width * 0.5f else 0f
+                                val baseTy = if (!hasAppliedInitialPan && initialPanY != 0f) initialPanY * size.height * 0.5f else 0f
+                                translationX = panOffset.x + baseTx
+                                translationY = panOffset.y + baseTy
                                 alpha = enterAlpha
                             }
                     )
@@ -1088,20 +1310,66 @@ fun VideoPlayerDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close video",
-                            tint = Color.White
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!videoUrl.isNullOrBlank() || localExists) {
+                            val dlContext = LocalContext.current
+                            val dlScope = rememberCoroutineScope()
+                            var isSavingVideo by remember { mutableStateOf(false) }
+                            IconButton(
+                                onClick = {
+                                    if (!isSavingVideo) {
+                                        isSavingVideo = true
+                                        KithNoticeBus.show("Saving video…")
+                                        dlScope.launch {
+                                            MediaDownloadHelper.saveVideo(dlContext, videoUrl, videoPath)
+                                                .onSuccess {
+                                                    KithNoticeBus.success("Saved to Movies/Kith")
+                                                }
+                                                .onFailure { err ->
+                                                    KithNoticeBus.error(err.localizedMessage ?: "Could not save video.")
+                                                }
+                                            isSavingVideo = false
+                                        }
+                                    }
+                                },
+                                enabled = !isSavingVideo,
+                                modifier = Modifier
+                                    .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                    .testTag("download_video_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Save video to device",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close video",
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
+                KithInAppNoticeOverlay(modifier = Modifier.align(Alignment.TopCenter))
             }
         }
     }
+}
+
+private val relTimeFormatTl = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("MMM d", Locale.getDefault())
+}
+private val eventDateTimeFormatTl = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("EEE, MMM d • h:mm a", Locale.getDefault())
+}
+private val shortDateFormatTl = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 }
 
 fun formatRelativeTime(timestamp: Timestamp?): String {
@@ -1112,18 +1380,18 @@ fun formatRelativeTime(timestamp: Timestamp?): String {
         mins < 1 -> "Just now"
         mins < 60 -> "${mins}m ago"
         mins < 1440 -> "${mins / 60}h ago"
-        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(date)
+        else -> relTimeFormatTl.get()?.format(date) ?: ""
     }
 }
 
 fun formatEventDateTime(epochMs: Long): String {
     if (epochMs <= 0L) return "TBD"
-    return SimpleDateFormat("EEE, MMM d • h:mm a", Locale.getDefault()).format(Date(epochMs))
+    return eventDateTimeFormatTl.get()?.format(Date(epochMs)) ?: "TBD"
 }
 
 fun formatShortDate(epochMs: Long): String {
     if (epochMs <= 0L) return "TBD"
-    return SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(epochMs))
+    return shortDateFormatTl.get()?.format(Date(epochMs)) ?: "TBD"
 }
 
 fun formatDurationMs(durationMs: Long): String {

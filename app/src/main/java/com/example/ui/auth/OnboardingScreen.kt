@@ -80,6 +80,7 @@ import com.example.ui.theme.KithIcons
 fun OnboardingScreen(
     space: CircleSpaceData,
     initialShareBattery: Boolean,
+    initialAutoUpdateLocation: Boolean = false,
     initialShowCalendarBusy: Boolean,
     onSaveProfileBasics: (
         displayName: String,
@@ -95,6 +96,7 @@ fun OnboardingScreen(
         shareHome: Boolean,
         shareBattery: Boolean
     ) -> Unit,
+    onToggleAutoUpdateLocation: (Boolean) -> Unit = {},
     onToggleCalendarBusy: (Boolean) -> Unit,
     hasExistingCircle: Boolean = false,
     onFinish: () -> Unit
@@ -122,6 +124,7 @@ fun OnboardingScreen(
     var homeLng by remember { mutableStateOf(me?.homeLng ?: space.userAccount.homeLng) }
     var shareHome by remember { mutableStateOf(me?.shareHomeAddress ?: space.userAccount.shareHomeAddress) }
     var shareBattery by remember { mutableStateOf(initialShareBattery) }
+    var autoUpdateLocation by remember { mutableStateOf(initialAutoUpdateLocation) }
     var showCalendarBusy by remember { mutableStateOf(initialShowCalendarBusy) }
     var notifGranted by remember {
         mutableStateOf(
@@ -231,14 +234,19 @@ fun OnboardingScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 24.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
             ) {
-                AnimatedContent(
-                    targetState = step,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                    label = "onboarding_step"
-                ) { currentStep ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 18.dp, bottom = 28.dp)
+                ) {
+                    AnimatedContent(
+                        targetState = step,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "onboarding_step"
+                    ) { currentStep ->
                     when (currentStep) {
                         0 -> OnboardingStepCard(
                             icon = Icons.Rounded.Groups,
@@ -477,6 +485,24 @@ fun OnboardingScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OnboardingToggleRow(
+                                title = "Update location when opening Kith",
+                                subtitle = "Refreshes your pin in all circles on open and shows how long ago it updated.",
+                                checked = autoUpdateLocation,
+                                onCheckedChange = { enabled ->
+                                    autoUpdateLocation = enabled
+                                    onToggleAutoUpdateLocation(enabled)
+                                    if (enabled && !locationGranted) {
+                                        locationLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    }
+                                },
+                                icon = Icons.Rounded.LocationOn
+                            )
+                            OnboardingToggleRow(
                                 title = "Share phone battery %",
                                 subtitle = "Updates when you open Kith (shown like \"74% · 12m ago\").",
                                 checked = shareBattery,
@@ -490,27 +516,32 @@ fun OnboardingScreen(
                             title = "Plan without conflicts",
                             subtitle = "Optionally view your personal device calendar inside Plans and show private busy dots so picking hangout dates is effortless."
                         ) {
-                            KithSecondaryButton(
-                                text = if (showCalendarBusy) "Calendar view enabled" else "Allow calendar access",
-                                icon = if (showCalendarBusy) Icons.Rounded.Check else Icons.Rounded.CalendarMonth,
-                                onClick = {
-                                    calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("onboarding_calendar_button")
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                KithSecondaryButton(
+                                    text = if (showCalendarBusy) "Calendar enabled" else "Allow calendar",
+                                    icon = if (showCalendarBusy) Icons.Rounded.Check else Icons.Rounded.CalendarMonth,
+                                    onClick = {
+                                        calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("onboarding_calendar_button")
+                                )
+                                KithSecondaryButton(
+                                    text = "Skip",
+                                    onClick = { step += 1 },
+                                    modifier = Modifier.testTag("onboarding_calendar_skip")
+                                )
+                            }
                             Text(
                                 text = "Your personal calendar events stay only on your device and are never uploaded or shared with your circle.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            TextButton(
-                                onClick = { step += 1 },
-                                modifier = Modifier.testTag("onboarding_calendar_skip")
-                            ) {
-                                Text("Skip for now")
-                            }
                         }
 
                         else -> OnboardingStepCard(
@@ -535,8 +566,25 @@ fun OnboardingScreen(
                             )
                         }
                     }
+                    }
                 }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                colors = listOf(
+                                    androidx.compose.ui.graphics.Color.Transparent,
+                                    MaterialTheme.colorScheme.background
+                                )
+                            )
+                        )
+                )
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

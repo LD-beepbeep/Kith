@@ -94,16 +94,34 @@ internal object VideoTranscoder {
                     MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
                 )
                 setInteger(MediaFormat.KEY_BIT_RATE, targetBitrateBps)
-                setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+                setInteger(MediaFormat.KEY_FRAME_RATE, 24)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-                // Hint hardware encoder to run as fast as silicon allows instead of 1x realtime
+                // Optional fast-encode hints (retried without these if a device codec rejects them)
                 setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
             }
 
             encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                configure(encoderFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                try {
+                    configure(encoderFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                } catch (hintErr: Exception) {
+                    Log.w(TAG, "Encoder rejected fast hints (${hintErr.message}); retrying standard config")
+                    val safeFormat = MediaFormat.createVideoFormat(
+                        MediaFormat.MIMETYPE_VIDEO_AVC,
+                        targetWidth,
+                        targetHeight
+                    ).apply {
+                        setInteger(
+                            MediaFormat.KEY_COLOR_FORMAT,
+                            MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+                        )
+                        setInteger(MediaFormat.KEY_BIT_RATE, targetBitrateBps)
+                        setInteger(MediaFormat.KEY_FRAME_RATE, 24)
+                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
+                    }
+                    configure(safeFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                }
             }
             val encoderInputSurface = encoder.createInputSurface()
             encoder.start()
@@ -153,7 +171,7 @@ internal object VideoTranscoder {
             var lastReportedPct = -1
             var consecutiveTimeouts = 0
             var eosDrainMisses = 0
-            val transcodeDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(40L)
+            val transcodeDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(75L)
 
             val audioMime = audioFormat?.getString(MediaFormat.KEY_MIME)
             if (audioTrackIdx >= 0 && audioFormat != null && audioMime == MediaFormat.MIMETYPE_AUDIO_AAC) {

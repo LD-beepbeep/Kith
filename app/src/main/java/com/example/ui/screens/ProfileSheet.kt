@@ -34,14 +34,23 @@ import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Directions
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WavingHand
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,6 +81,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.DeviceContextHelper
 import com.example.data.SpotifyTrackMetadata
 import com.example.data.model.CircleMember
+import com.example.data.model.FeedPost
+import com.example.data.model.MomentItem
+import com.example.data.model.PostMediaType
 import com.example.data.model.SpinningTrackItem
 import com.example.ui.CircleSpaceData
 import kotlinx.coroutines.delay
@@ -80,6 +92,8 @@ import com.example.ui.components.BatteryBadgePill
 import com.example.ui.components.FreeStatusPill
 import com.example.ui.components.FriendAvatarBubble
 import com.example.ui.components.KithEmptyState
+import com.example.ui.components.KithInAppNoticeOverlay
+import com.example.ui.components.KithNoticeBus
 import com.example.ui.components.KithPillTabBar
 import com.example.ui.components.KithPrimaryButton
 import com.example.ui.components.KithSecondaryButton
@@ -90,9 +104,22 @@ import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
 import com.example.data.BirthdayHelper
+import com.example.data.SocialLinksHelper
+import com.example.data.SocialPlatform
+import com.example.ui.components.ExpandableBioText
 import com.example.ui.components.LocationSearchField
 import com.example.ui.components.PhotoCropDialog
+import com.example.ui.components.MAX_TOP_SOCIAL_LINKS
+import com.example.ui.components.SocialLinksDisplaySection
+import com.example.ui.components.SocialLinksEditorCard
+import com.example.ui.components.ZoomablePhotoDialog
+import com.example.data.model.StoryHighlight
+import com.example.data.model.StoryHighlightItem
+import com.example.ui.components.HighlightEditorSheet
+import com.example.ui.components.HighlightViewerDialog
+import com.example.ui.components.ProfileHighlightsRow
 import com.example.ui.components.SpotifyTrackCard
+import com.example.ui.components.encodeSocialLinksWithStars
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
 import com.example.ui.theme.LocalKithExtendedColors
@@ -112,7 +139,11 @@ fun FriendProfileSheet(
     member: CircleMember,
     space: CircleSpaceData,
     currentUserId: String,
+    highlights: List<StoryHighlight> = emptyList(),
+    onLoadHighlightItems: (String, (List<StoryHighlightItem>) -> Unit) -> Unit = { _, cb -> cb(emptyList()) },
     onStartDm: (CircleMember) -> Unit,
+    onOpenPost: (FeedPost) -> Unit = {},
+    onOpenMoment: (MomentItem) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -127,18 +158,53 @@ fun FriendProfileSheet(
     val pinnedPosts = remember(space.posts, member.pinnedPostIds) {
         member.pinnedPostIds.mapNotNull { pid -> space.posts.firstOrNull { it.id == pid } }
     }
+    val friendMoments = remember(space.moments, member.userId) {
+        space.moments
+            .filter { it.authorId == member.userId }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            .take(6)
+    }
     val memberPhotos = remember(space.collectionPhotos, member.userId) {
         space.collectionPhotos.filter { it.ownerId == member.userId }
     }
     val friendTracks = remember(member.spinningTracks, member.nowSpinningTitle) {
         member.parsedSpinningTracks()
     }
+    var zoomAvatarPayload by remember { mutableStateOf<String?>(null) }
+
+    zoomAvatarPayload?.let { payload ->
+        ZoomablePhotoDialog(
+            photoPayload = payload,
+            title = member.displayName,
+            onDismiss = { zoomAvatarPayload = null }
+        )
+    }
+
+    val friendHighlights = remember(highlights, member.userId) {
+        highlights.filter { it.ownerId == member.userId }
+    }
+    var viewingHighlight by remember { mutableStateOf<StoryHighlight?>(null) }
+    var viewingHighlightItems by remember { mutableStateOf<List<StoryHighlightItem>>(emptyList()) }
+    var isLoadingHighlight by remember { mutableStateOf(false) }
+
+    viewingHighlight?.let { hl ->
+        HighlightViewerDialog(
+            highlight = hl,
+            items = viewingHighlightItems,
+            isLoading = isLoadingHighlight,
+            canEdit = false,
+            onEdit = {},
+            onDismiss = { viewingHighlight = null }
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = com.example.ui.components.rememberKithLockedSheetState(),
+        dragHandle = { com.example.ui.components.KithSheetDragHandle(onDismiss = onDismiss) },
         containerColor = MaterialTheme.colorScheme.background
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
@@ -154,13 +220,24 @@ fun FriendProfileSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        FriendAvatarBubble(
-                            iconKey = member.avatarEmoji,
-                            photoB64 = member.avatarPhotoB64,
-                            size = 72.dp,
-                            isFreeNow = member.isFreeNow(),
-                            highlightRing = !member.nowSpinningTitle.isNullOrBlank()
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .then(
+                                    if (!member.avatarPhotoB64.isNullOrBlank()) {
+                                        Modifier.clickable { zoomAvatarPayload = member.avatarPhotoB64 }
+                                    } else Modifier
+                                )
+                                .testTag("friend_profile_avatar_zoom")
+                        ) {
+                            FriendAvatarBubble(
+                                iconKey = member.avatarEmoji,
+                                photoB64 = member.avatarPhotoB64,
+                                size = 72.dp,
+                                isFreeNow = member.isFreeNow(),
+                                highlightRing = !member.nowSpinningTitle.isNullOrBlank()
+                            )
+                        }
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -177,12 +254,7 @@ fun FriendProfileSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (member.bio.isNotBlank()) {
-                                Text(
-                                    text = member.bio,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                ExpandableBioText(bio = member.bio, collapsedMaxLines = 2)
                             }
                         }
                     }
@@ -217,6 +289,25 @@ fun FriendProfileSheet(
                             onStartDm(member)
                         },
                         modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            if (friendHighlights.isNotEmpty()) {
+                item(key = "friend_highlights") {
+                    ProfileHighlightsRow(
+                        highlights = friendHighlights,
+                        canCreate = false,
+                        onOpenHighlight = { hl ->
+                            viewingHighlight = hl
+                            isLoadingHighlight = true
+                            viewingHighlightItems = emptyList()
+                            onLoadHighlightItems(hl.id) { loaded ->
+                                viewingHighlightItems = loaded
+                                isLoadingHighlight = false
+                            }
+                        },
+                        onCreateHighlight = {}
                     )
                 }
             }
@@ -292,35 +383,123 @@ fun FriendProfileSheet(
                 }
             }
 
-            if (member.interests.isNotEmpty() || member.musicGenres.isNotEmpty()) {
-                item(key = "friend_tags") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        KithSectionHeader(title = "Interests & Music")
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+            if (member.topArtists.isNotEmpty()) {
+                item(key = "friend_favorite_bands") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            member.interests.forEach { tag ->
-                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
-                                    Text(
-                                        text = tag,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                            member.musicGenres.forEach { genre ->
-                                Surface(shape = CircleShape, color = ext.amberBg) {
-                                    Text(
-                                        text = genre,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ext.amberInk,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
+                            Text(
+                                text = "Bands & Artists",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                member.topArtists.forEach { artist ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = artist,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
+            }
+
+            if (member.musicGenres.isNotEmpty()) {
+                item(key = "friend_genres") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Favorite Genres",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                member.musicGenres.forEach { genre ->
+                                    Surface(shape = CircleShape, color = ext.amberBg) {
+                                        Text(
+                                            text = genre,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ext.amberInk,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (member.interests.isNotEmpty()) {
+                item(key = "friend_interests") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Interests",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                member.interests.forEach { tag ->
+                                    Surface(shape = CircleShape, color = ext.sageBg) {
+                                        Text(
+                                            text = tag,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ext.sageInk,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (member.socialLinks.isNotEmpty()) {
+                item(key = "friend_socials") {
+                    SocialLinksDisplaySection(socialLinksRaw = member.socialLinks)
                 }
             }
 
@@ -330,19 +509,31 @@ fun FriendProfileSheet(
                 }
                 items(pinnedPosts, key = { "fp_${it.id}" }) { post ->
                     KithSurfaceCard(
+                        onClick = { onOpenPost(post) },
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        contentPadding = PaddingValues(12.dp)
+                        contentPadding = PaddingValues(12.dp),
+                        modifier = Modifier.testTag("friend_pinned_post_${post.id}")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            if (!post.mediaPreviewB64.isNullOrBlank()) {
+                                Base64Photo(
+                                    base64 = post.mediaPreviewB64,
+                                    contentDescription = post.caption,
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = post.caption.ifBlank { post.trackTitle ?: post.mediaTypeEnum().label },
@@ -351,10 +542,71 @@ fun FriendProfileSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = formatRelativeTime(post.createdAt),
+                                    text = "${post.mediaTypeEnum().label} · ${formatRelativeTime(post.createdAt)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (friendMoments.isNotEmpty()) {
+                item(key = "friend_moments") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KithSectionHeader(title = "Recent Moments", countBadge = friendMoments.size.toString())
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(friendMoments, key = { "fm_${it.id}" }) { m ->
+                                val isActive = m.isActive(System.currentTimeMillis())
+                                KithSurfaceCard(
+                                    onClick = {
+                                        if (isActive) onOpenMoment(m)
+                                        else KithNoticeBus.error("This story has expired and is no longer available.")
+                                    },
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    contentPadding = PaddingValues(8.dp),
+                                    modifier = Modifier
+                                        .width(146.dp)
+                                        .testTag("friend_moment_${m.id}")
+                                ) {
+                                    Box {
+                                        if (!m.mediaPreviewB64.isNullOrBlank()) {
+                                            Base64Photo(
+                                                base64 = m.mediaPreviewB64,
+                                                contentDescription = m.caption,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(104.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .graphicsLayer { alpha = if (isActive) 1f else 0.55f }
+                                            )
+                                        }
+                                        if (!isActive) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.Black.copy(alpha = 0.7f),
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Expired",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = m.caption.ifBlank { m.trackTitle ?: m.mediaTypeEnum().label },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -379,6 +631,8 @@ fun FriendProfileSheet(
                     }
                 }
             }
+        }
+        KithInAppNoticeOverlay(modifier = Modifier.align(Alignment.TopCenter))
         }
     }
 }
@@ -418,13 +672,20 @@ fun ProfileSheet(
         spinningTracks: List<SpinningTrackItem>,
         birthdayMonth: Int?,
         birthdayDay: Int?,
+        socialLinks: List<String>,
         quiet: Boolean
     ) -> Unit,
     onTogglePinPost: (String) -> Unit,
+    onOpenPost: (FeedPost) -> Unit = {},
+    onOpenMoment: (MomentItem) -> Unit = {},
     onAddCollectionPhoto: (albumTitle: String, caption: String, uri: Uri) -> Unit,
     onDeleteCollectionPhoto: (photoId: String) -> Unit,
     onToggleFree: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    highlights: List<StoryHighlight> = emptyList(),
+    onLoadHighlightItems: (String, (List<StoryHighlightItem>) -> Unit) -> Unit = { _, cb -> cb(emptyList()) },
+    onSaveHighlight: (existing: StoryHighlight?, name: String, keptIds: List<String>, addedMoments: List<MomentItem>, onDone: () -> Unit) -> Unit = { _, _, _, _, done -> done() },
+    onDeleteHighlight: (highlightId: String, onDone: () -> Unit) -> Unit = { _, done -> done() },
     onDismiss: () -> Unit,
     autoSaveProfile: Boolean = true
 ) {
@@ -432,33 +693,50 @@ fun ProfileSheet(
     val ext = LocalKithExtendedColors.current
 
     var subTab by remember { mutableIntStateOf(0) } // 0 = Profile, 1 = Edit
-    var displayName by remember(me) { mutableStateOf(me?.displayName ?: space.userAccount.displayName) }
-    var handle by remember(me) { mutableStateOf(me?.handle ?: space.userAccount.handle) }
-    var bio by remember(me) { mutableStateOf(me?.bio ?: space.userAccount.bio) }
-    var iconKey by remember(me) { mutableStateOf(KithIcons.normalizeKey(me?.avatarEmoji ?: space.userAccount.avatarEmoji)) }
-    var avatarPhotoB64 by remember(me) { mutableStateOf(me?.avatarPhotoB64 ?: space.userAccount.avatarPhotoB64) }
+    var displayName by remember(currentUserId) {
+        mutableStateOf(me?.displayName?.takeIf { it.isNotBlank() } ?: space.userAccount.displayName)
+    }
+    var handle by remember(currentUserId) {
+        mutableStateOf(me?.handle?.takeIf { it.isNotBlank() } ?: space.userAccount.handle)
+    }
+    var bio by remember(currentUserId) {
+        mutableStateOf(me?.bio?.takeIf { it.isNotBlank() } ?: space.userAccount.bio)
+    }
+    var iconKey by remember(currentUserId) {
+        mutableStateOf(KithIcons.normalizeKey(me?.avatarEmoji?.takeIf { it.isNotBlank() } ?: space.userAccount.avatarEmoji))
+    }
+    var avatarPhotoB64 by remember(currentUserId) {
+        mutableStateOf(me?.avatarPhotoB64?.takeIf { it.isNotBlank() } ?: space.userAccount.avatarPhotoB64)
+    }
 
-    val selectedInterests = remember(me) {
-        mutableStateListOf<String>().apply { addAll(me?.interests ?: space.userAccount.interests) }
+    val selectedInterests = remember(currentUserId) {
+        mutableStateListOf<String>().apply {
+            addAll(me?.interests?.takeIf { it.isNotEmpty() } ?: space.userAccount.interests)
+        }
     }
     var customInterestInput by remember { mutableStateOf("") }
 
-    val selectedGenres = remember(me) {
-        mutableStateListOf<String>().apply { addAll(me?.musicGenres ?: space.userAccount.musicGenres) }
+    val selectedGenres = remember(currentUserId) {
+        mutableStateListOf<String>().apply {
+            addAll(me?.musicGenres?.takeIf { it.isNotEmpty() } ?: space.userAccount.musicGenres)
+        }
     }
     var customGenreInput by remember { mutableStateOf("") }
 
-    var artistsInput by remember(me) {
-        mutableStateOf((me?.topArtists ?: space.userAccount.topArtists).joinToString(", "))
+    val selectedArtists = remember(currentUserId) {
+        mutableStateListOf<String>().apply {
+            addAll(me?.topArtists?.takeIf { it.isNotEmpty() } ?: space.userAccount.topArtists)
+        }
     }
-    var spotifyProfileInput by remember(space.userAccount) {
+    var customArtistInput by remember { mutableStateOf("") }
+    var spotifyProfileInput by remember(currentUserId) {
         mutableStateOf(space.userAccount.spotifyProfileUrl.orEmpty())
     }
-    var spotifyLinkInput by remember(me) { mutableStateOf(me?.nowSpinningUrl.orEmpty()) }
-    var nowSpinningTitle by remember(me) { mutableStateOf(me?.nowSpinningTitle.orEmpty()) }
-    var nowSpinningArtist by remember(me) { mutableStateOf(me?.nowSpinningArtist.orEmpty()) }
-    var nowSpinningArtUrl by remember(me) { mutableStateOf(me?.nowSpinningArtUrl.orEmpty()) }
-    val spinningTracks = remember(me) {
+    var spotifyLinkInput by remember(currentUserId) { mutableStateOf(me?.nowSpinningUrl.orEmpty()) }
+    var nowSpinningTitle by remember(currentUserId) { mutableStateOf(me?.nowSpinningTitle.orEmpty()) }
+    var nowSpinningArtist by remember(currentUserId) { mutableStateOf(me?.nowSpinningArtist.orEmpty()) }
+    var nowSpinningArtUrl by remember(currentUserId) { mutableStateOf(me?.nowSpinningArtUrl.orEmpty()) }
+    val spinningTracks = remember(currentUserId) {
         mutableStateListOf<SpinningTrackItem>().apply {
             addAll(me?.parsedSpinningTracks().orEmpty())
         }
@@ -466,18 +744,28 @@ fun ProfileSheet(
     var autoSavedLabel by remember { mutableStateOf<String?>(null) }
     var initialRenderSkipped by remember { mutableStateOf(false) }
 
-    var homeAddressLabel by remember(me) {
-        mutableStateOf(me?.homeAddressLabel ?: space.userAccount.homeAddressLabel.orEmpty())
+    var homeAddressLabel by remember(currentUserId) {
+        mutableStateOf(me?.homeAddressLabel?.takeIf { it.isNotBlank() } ?: space.userAccount.homeAddressLabel.orEmpty())
     }
-    var homeLat by remember(me) { mutableStateOf(me?.homeLat ?: space.userAccount.homeLat) }
-    var homeLng by remember(me) { mutableStateOf(me?.homeLng ?: space.userAccount.homeLng) }
-    var shareHomeAddress by remember(me) {
+    var homeLat by remember(currentUserId) { mutableStateOf(me?.homeLat ?: space.userAccount.homeLat) }
+    var homeLng by remember(currentUserId) { mutableStateOf(me?.homeLng ?: space.userAccount.homeLng) }
+    var shareHomeAddress by remember(currentUserId) {
         mutableStateOf(me?.shareHomeAddress ?: space.userAccount.shareHomeAddress)
     }
     var shareBattery by remember(shareBatteryInitial) { mutableStateOf(shareBatteryInitial) }
-    var birthdayMonth by remember(me) { mutableStateOf(me?.birthdayMonth ?: space.userAccount.birthdayMonth) }
-    var birthdayDay by remember(me) { mutableStateOf(me?.birthdayDay ?: space.userAccount.birthdayDay) }
+    var birthdayMonth by remember(currentUserId) { mutableStateOf(me?.birthdayMonth ?: space.userAccount.birthdayMonth) }
+    var birthdayDay by remember(currentUserId) { mutableStateOf(me?.birthdayDay ?: space.userAccount.birthdayDay) }
+    var socialLinksMap by remember(currentUserId) {
+        val raw = (me?.socialLinks?.takeIf { it.isNotEmpty() } ?: space.userAccount.socialLinks)
+        mutableStateOf(SocialLinksHelper.decode(raw))
+    }
+    var starredSocialPlatforms by remember(currentUserId) {
+        val raw = (me?.socialLinks?.takeIf { it.isNotEmpty() } ?: space.userAccount.socialLinks)
+        mutableStateOf(SocialLinksHelper.decode(raw).keys.take(MAX_TOP_SOCIAL_LINKS).toList())
+    }
+    var spinningLimitError by remember { mutableStateOf<String?>(null) }
     var pendingAvatarCropUri by remember { mutableStateOf<Uri?>(null) }
+    var zoomAvatarPayload by remember { mutableStateOf<String?>(null) }
 
     var albumTitle by remember { mutableStateOf("Camera Roll") }
     var albumCaption by remember { mutableStateOf("") }
@@ -503,6 +791,14 @@ fun ProfileSheet(
                 pendingAvatarCropUri = null
                 avatarPhotoB64 = result.jpegBase64
             }
+        )
+    }
+
+    zoomAvatarPayload?.let { payload ->
+        ZoomablePhotoDialog(
+            photoPayload = payload,
+            title = displayName.ifBlank { "Your profile photo" },
+            onDismiss = { zoomAvatarPayload = null }
         )
     }
 
@@ -543,7 +839,7 @@ fun ProfileSheet(
         avatarPhotoB64,
         selectedInterests.toList(),
         selectedGenres.toList(),
-        artistsInput,
+        selectedArtists.toList(),
         spotifyProfileInput,
         homeAddressLabel,
         homeLat,
@@ -552,7 +848,9 @@ fun ProfileSheet(
         shareBattery,
         spinningTracks.toList(),
         birthdayMonth,
-        birthdayDay
+        birthdayDay,
+        socialLinksMap,
+        starredSocialPlatforms
     ) {
         if (!autoSaveProfile || subTab != 1 || displayName.isBlank()) return@LaunchedEffect
         if (!initialRenderSkipped) {
@@ -565,12 +863,12 @@ fun ProfileSheet(
         onSaveProfile(
             displayName,
             handle,
-            bio,
+            bio.take(150),
             iconKey,
             avatarPhotoB64,
             selectedInterests.toList(),
             selectedGenres.toList(),
-            artistsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(8),
+            selectedArtists.toList().take(8),
             spotifyProfileInput.ifBlank { null },
             primary?.title ?: nowSpinningTitle.ifBlank { null },
             primary?.artist ?: nowSpinningArtist.ifBlank { null },
@@ -584,6 +882,7 @@ fun ProfileSheet(
             spinningTracks.toList(),
             birthdayMonth,
             birthdayDay,
+            encodeSocialLinksWithStars(socialLinksMap, starredSocialPlatforms),
             true
         )
         autoSavedLabel = "Saved"
@@ -603,11 +902,96 @@ fun ProfileSheet(
         myCollectionPhotos.groupBy { it.albumTitle }
     }
 
+    val myHighlights = remember(highlights, currentUserId) {
+        highlights.filter { it.ownerId == currentUserId }
+    }
+    var viewingHighlight by remember { mutableStateOf<StoryHighlight?>(null) }
+    var viewingHighlightItems by remember { mutableStateOf<List<StoryHighlightItem>>(emptyList()) }
+    var isLoadingHighlight by remember { mutableStateOf(false) }
+    var editingHighlight by remember { mutableStateOf<StoryHighlight?>(null) }
+    var showHighlightEditor by remember { mutableStateOf(false) }
+    var editingHighlightItems by remember { mutableStateOf<List<StoryHighlightItem>>(emptyList()) }
+
+    viewingHighlight?.let { hl ->
+        HighlightViewerDialog(
+            highlight = hl,
+            items = viewingHighlightItems,
+            isLoading = isLoadingHighlight,
+            canEdit = true,
+            onEdit = {
+                editingHighlight = hl
+                editingHighlightItems = viewingHighlightItems
+                viewingHighlight = null
+                showHighlightEditor = true
+            },
+            onDismiss = { viewingHighlight = null }
+        )
+    }
+
+    if (showHighlightEditor) {
+        val allMyMoments = remember(space.moments, space.posts, currentUserId) {
+            val directMoments = space.moments.filter { it.authorId == currentUserId }
+            val momentIds = directMoments.map { it.id }.toSet()
+            val photoPostMoments = space.posts
+                .filter { it.authorId == currentUserId && !it.mediaPreviewB64.isNullOrBlank() && "post_${it.id}" !in momentIds }
+                .take(24)
+                .map { p ->
+                    MomentItem(
+                        id = "post_${p.id}",
+                        circleId = p.circleId,
+                        authorId = p.authorId,
+                        authorName = p.authorName,
+                        authorEmoji = p.authorEmoji,
+                        mediaType = if (p.mediaTypeEnum() == PostMediaType.VIDEO) "VIDEO" else "PHOTO",
+                        caption = p.caption,
+                        mediaPreviewB64 = p.mediaPreviewB64,
+                        videoUrl = p.videoUrl,
+                        trackTitle = p.trackTitle,
+                        trackArtist = p.trackArtist,
+                        spotifyUrl = p.spotifyUrl,
+                        trackArtUrl = p.trackArtUrl,
+                        locationLabel = p.locationLabel,
+                        createdAt = p.createdAt
+                    )
+                }
+            directMoments + photoPostMoments
+        }
+        HighlightEditorSheet(
+            existingHighlight = editingHighlight,
+            availableMoments = allMyMoments,
+            existingItems = editingHighlightItems,
+            isBusy = isBusy,
+            onSave = { name, keptIds, addedMoments ->
+                onSaveHighlight(editingHighlight, name, keptIds, addedMoments) {
+                    showHighlightEditor = false
+                    editingHighlight = null
+                    editingHighlightItems = emptyList()
+                }
+            },
+            onDelete = editingHighlight?.let { hl ->
+                {
+                    onDeleteHighlight(hl.id) {
+                        showHighlightEditor = false
+                        editingHighlight = null
+                        editingHighlightItems = emptyList()
+                    }
+                }
+            },
+            onDismiss = {
+                showHighlightEditor = false
+                editingHighlight = null
+                editingHighlightItems = emptyList()
+            }
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = com.example.ui.components.rememberKithLockedSheetState(),
+        dragHandle = { com.example.ui.components.KithSheetDragHandle(onDismiss = onDismiss) },
         containerColor = MaterialTheme.colorScheme.background
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(
@@ -627,13 +1011,24 @@ fun ProfileSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        FriendAvatarBubble(
-                            iconKey = iconKey,
-                            photoB64 = avatarPhotoB64,
-                            size = 72.dp,
-                            isFreeNow = me?.isFreeNow() == true,
-                            highlightRing = nowSpinningTitle.isNotBlank()
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .then(
+                                    if (!avatarPhotoB64.isNullOrBlank()) {
+                                        Modifier.clickable { zoomAvatarPayload = avatarPhotoB64 }
+                                    } else Modifier
+                                )
+                                .testTag("own_profile_avatar_zoom")
+                        ) {
+                            FriendAvatarBubble(
+                                iconKey = iconKey,
+                                photoB64 = avatarPhotoB64,
+                                size = 72.dp,
+                                isFreeNow = me?.isFreeNow() == true,
+                                highlightRing = nowSpinningTitle.isNotBlank()
+                            )
+                        }
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -652,14 +1047,22 @@ fun ProfileSheet(
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (bio.isNotBlank()) {
-                                Text(
-                                    text = bio,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                ExpandableBioText(bio = bio, collapsedMaxLines = 2)
                             }
                         }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val myPostCount = remember(space.posts, currentUserId) { space.posts.count { it.authorId == currentUserId } }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        ProfileStatChip(value = "$myPostCount", label = "Posts")
+                        ProfileStatChip(value = "${myCollectionPhotos.size}", label = "Photos")
+                        ProfileStatChip(value = "${spinningTracks.size}", label = "Songs")
+                        ProfileStatChip(value = "${space.userAccount.circleIds.size.coerceAtLeast(1)}", label = "Circles")
                     }
                 }
             }
@@ -748,33 +1151,147 @@ fun ProfileSheet(
             }
 
             if (subTab == 0) {
-                val myGenres = me?.musicGenres ?: space.userAccount.musicGenres
-                val myArtists = me?.topArtists ?: space.userAccount.topArtists
-                if (spinningTracks.isNotEmpty() || nowSpinningTitle.isNotBlank() || myGenres.isNotEmpty() || myArtists.isNotEmpty()) {
-                    item(key = "profile_music") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            KithSectionHeader(
-                                title = if (spinningTracks.size > 1) "Spinning Songs" else "Music",
-                                countBadge = if (spinningTracks.size > 1) spinningTracks.size.toString() else null
-                            )
-                            if (spinningTracks.isNotEmpty()) {
-                                spinningTracks.forEach { track ->
+                item(key = "profile_highlights") {
+                    ProfileHighlightsRow(
+                        highlights = myHighlights,
+                        canCreate = true,
+                        onOpenHighlight = { hl ->
+                            viewingHighlight = hl
+                            isLoadingHighlight = true
+                            viewingHighlightItems = emptyList()
+                            onLoadHighlightItems(hl.id) { loaded ->
+                                viewingHighlightItems = loaded
+                                isLoadingHighlight = false
+                            }
+                        },
+                        onCreateHighlight = {
+                            editingHighlight = null
+                            editingHighlightItems = emptyList()
+                            showHighlightEditor = true
+                        }
+                    )
+                }
+
+                val myGenres = selectedGenres.toList().ifEmpty {
+                    me?.musicGenres?.takeIf { it.isNotEmpty() } ?: space.userAccount.musicGenres
+                }
+                val myArtists = selectedArtists.toList().ifEmpty {
+                    me?.topArtists?.takeIf { it.isNotEmpty() } ?: space.userAccount.topArtists
+                }
+                if (spinningTracks.isNotEmpty() || nowSpinningTitle.isNotBlank()) {
+                    item(key = "profile_spinning_songs") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Spinning Songs",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (spinningTracks.size > 1) {
+                                        Text(
+                                            text = "${spinningTracks.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (spinningTracks.isNotEmpty()) {
+                                    spinningTracks.forEachIndexed { index, track ->
+                                        SpotifyTrackCard(
+                                            title = track.title,
+                                            artist = track.artist,
+                                            spotifyUrl = track.url ?: space.userAccount.spotifyProfileUrl,
+                                            artUrl = track.artUrl
+                                        )
+                                        if (index < spinningTracks.lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                            )
+                                        }
+                                    }
+                                } else if (nowSpinningTitle.isNotBlank()) {
                                     SpotifyTrackCard(
-                                        title = track.title,
-                                        artist = track.artist,
-                                        spotifyUrl = track.url ?: space.userAccount.spotifyProfileUrl,
-                                        artUrl = track.artUrl
+                                        title = nowSpinningTitle,
+                                        artist = nowSpinningArtist,
+                                        spotifyUrl = spotifyLinkInput.ifBlank { space.userAccount.spotifyProfileUrl },
+                                        artUrl = nowSpinningArtUrl.ifBlank { null }
                                     )
                                 }
-                            } else if (nowSpinningTitle.isNotBlank()) {
-                                SpotifyTrackCard(
-                                    title = nowSpinningTitle,
-                                    artist = nowSpinningArtist,
-                                    spotifyUrl = spotifyLinkInput.ifBlank { space.userAccount.spotifyProfileUrl },
-                                    artUrl = nowSpinningArtUrl.ifBlank { null }
-                                )
                             }
-                            if (myGenres.isNotEmpty() || myArtists.isNotEmpty()) {
+                        }
+                    }
+                }
+
+                if (myArtists.isNotEmpty()) {
+                    item(key = "profile_music_bands") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Bands & Artists",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    myArtists.forEach { artist ->
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = artist,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (myGenres.isNotEmpty()) {
+                    item(key = "profile_music_genres") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Favorite Genres",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -789,15 +1306,6 @@ fun ProfileSheet(
                                             )
                                         }
                                     }
-                                    myArtists.forEach { artist ->
-                                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
-                                            Text(
-                                                text = artist,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -807,24 +1315,45 @@ fun ProfileSheet(
                 val allInterests = me?.interests ?: space.userAccount.interests
                 if (allInterests.isNotEmpty()) {
                     item(key = "profile_interests") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            KithSectionHeader(title = "Interests")
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                allInterests.forEach { tag ->
-                                    Surface(shape = CircleShape, color = ext.sageBg) {
-                                        Text(
-                                            text = tag,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = ext.sageInk,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                        )
+                                Text(
+                                    text = "Interests",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    allInterests.forEach { tag ->
+                                        Surface(shape = CircleShape, color = ext.sageBg) {
+                                            Text(
+                                                text = tag,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = ext.sageInk,
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+
+                val encodedMySocials = encodeSocialLinksWithStars(socialLinksMap, starredSocialPlatforms)
+                if (encodedMySocials.isNotEmpty()) {
+                    item(key = "profile_socials") {
+                        SocialLinksDisplaySection(socialLinksRaw = encodedMySocials)
                     }
                 }
 
@@ -850,16 +1379,28 @@ fun ProfileSheet(
                 } else {
                     items(pinnedPosts, key = { "pin_${it.id}" }) { post ->
                         KithSurfaceCard(
+                            onClick = { onOpenPost(post) },
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            contentPadding = PaddingValues(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp)
+                            contentPadding = PaddingValues(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                            modifier = Modifier.testTag("profile_pinned_post_${post.id}")
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PushPin,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                if (!post.mediaPreviewB64.isNullOrBlank()) {
+                                    Base64Photo(
+                                        base64 = post.mediaPreviewB64,
+                                        contentDescription = post.caption,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PushPin,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -869,7 +1410,7 @@ fun ProfileSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = formatRelativeTime(post.createdAt),
+                                        text = "${post.mediaTypeEnum().label} · ${formatRelativeTime(post.createdAt)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -888,21 +1429,49 @@ fun ProfileSheet(
                             KithSectionHeader(title = "Recent Moments", countBadge = myMoments.size.toString())
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(myMoments, key = { it.id }) { m ->
+                                    val isActive = m.isActive(System.currentTimeMillis())
                                     KithSurfaceCard(
+                                        onClick = {
+                                            if (isActive) onOpenMoment(m)
+                                            else KithNoticeBus.error("This story has expired and is no longer available.")
+                                        },
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                                         contentPadding = PaddingValues(8.dp),
-                                        modifier = Modifier.width(146.dp)
+                                        modifier = Modifier
+                                            .width(146.dp)
+                                            .testTag("profile_moment_${m.id}")
                                     ) {
+                                        Box {
+                                            if (!m.mediaPreviewB64.isNullOrBlank()) {
+                                                Base64Photo(
+                                                    base64 = m.mediaPreviewB64,
+                                                    contentDescription = m.caption,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(104.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .graphicsLayer { alpha = if (isActive) 1f else 0.55f }
+                                                )
+                                            }
+                                            if (!isActive) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color.Black.copy(alpha = 0.7f),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Expired",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         if (!m.mediaPreviewB64.isNullOrBlank()) {
-                                            Base64Photo(
-                                                base64 = m.mediaPreviewB64,
-                                                contentDescription = m.caption,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(104.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                            )
-                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Spacer(modifier = Modifier.height(6.dp))
                                         }
                                         Text(
                                             text = m.caption.ifBlank { m.trackTitle ?: m.mediaTypeEnum().label },
@@ -1099,8 +1668,9 @@ fun ProfileSheet(
                             )
                             KithTextField(
                                 value = bio,
-                                onValueChange = { bio = it },
-                                label = "Bio",
+                                onValueChange = { bio = it.take(150) },
+                                label = "About me (${bio.length}/150)",
+                                placeholder = "A short note friends see on your profile",
                                 singleLine = false,
                                 maxLines = 3,
                                 modifier = Modifier.fillMaxWidth()
@@ -1266,24 +1836,13 @@ fun ProfileSheet(
                     }
                 }
 
-                item(key = "edit_music") {
+                item(key = "edit_music_genres") {
                     KithSurfaceCard(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                         contentPadding = PaddingValues(16.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Album,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text("Music & Now Spinning", style = MaterialTheme.typography.titleSmall)
-                            }
+                            Text("Favorite genres", style = MaterialTheme.typography.titleSmall)
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1323,22 +1882,112 @@ fun ProfileSheet(
                                     }
                                 )
                             }
-                            KithTextField(
-                                value = artistsInput,
-                                onValueChange = { artistsInput = it },
-                                label = "Favorite artists",
-                                placeholder = "Comma separated",
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        }
+                    }
+                }
+
+                item(key = "edit_music_bands") {
+                    KithSurfaceCard(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Favorite bands & artists", style = MaterialTheme.typography.titleSmall)
+                            if (selectedArtists.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    selectedArtists.forEach { artist ->
+                                        KithTonalPill(
+                                            text = artist,
+                                            selected = true,
+                                            icon = Icons.Rounded.Close,
+                                            onClick = {
+                                                selectedArtists.removeAll { it.equals(artist, ignoreCase = true) }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                KithTextField(
+                                    value = customArtistInput,
+                                    onValueChange = { customArtistInput = it.take(40) },
+                                    label = "Add band or artist (${selectedArtists.size}/8)",
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("favorite_band_input")
+                                )
+                                KithSecondaryButton(
+                                    text = "Add",
+                                    icon = Icons.Rounded.Add,
+                                    enabled = customArtistInput.trim().isNotBlank() && selectedArtists.size < 8,
+                                    onClick = {
+                                        val clean = customArtistInput.trim().take(40)
+                                        if (clean.isNotBlank() && selectedArtists.none { it.equals(clean, ignoreCase = true) } && selectedArtists.size < 8) {
+                                            selectedArtists.add(clean)
+                                            customArtistInput = ""
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("add_favorite_band_button")
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                             KithTextField(
                                 value = spotifyProfileInput,
                                 onValueChange = { spotifyProfileInput = it },
                                 label = "Spotify profile link (optional)",
                                 modifier = Modifier.fillMaxWidth()
                             )
+                        }
+                    }
+                }
+
+                item(key = "edit_music_spinning") {
+                    KithSurfaceCard(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Album,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text("Spinning Songs", style = MaterialTheme.typography.titleSmall)
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (spinningTracks.size >= 8) MaterialTheme.colorScheme.errorContainer
+                                    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                ) {
+                                    Text(
+                                        text = "${spinningTracks.size}/8",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (spinningTracks.size >= 8) MaterialTheme.colorScheme.onErrorContainer
+                                        else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                             com.example.ui.components.DeezerMusicSearchPicker(
                                 selectedTrackTitle = "",
-                                label = "Add a Spinning Song (${spinningTracks.size}/8)",
+                                label = if (spinningTracks.size >= 8) "Limit reached (8/8)" else "Search a song to add",
                                 onTrackSelected = { track ->
                                     val item = SpinningTrackItem(
                                         title = track.title,
@@ -1346,46 +1995,63 @@ fun ProfileSheet(
                                         url = track.externalUrl,
                                         artUrl = track.coverUrl.orEmpty()
                                     )
-                                    if (spinningTracks.none { it.title.equals(item.title, true) && it.artist.equals(item.artist, true) } && spinningTracks.size < 8) {
-                                        spinningTracks.add(item)
+                                    val alreadyAdded = spinningTracks.any {
+                                        it.title.equals(item.title, true) && it.artist.equals(item.artist, true)
                                     }
-                                    nowSpinningTitle = spinningTracks.firstOrNull()?.title ?: track.title
-                                    nowSpinningArtist = spinningTracks.firstOrNull()?.artist ?: track.artist
-                                    nowSpinningArtUrl = (spinningTracks.firstOrNull()?.artUrl ?: track.coverUrl).orEmpty()
-                                    spotifyLinkInput = spinningTracks.firstOrNull()?.url ?: track.externalUrl
+                                    when {
+                                        alreadyAdded -> spinningLimitError = "\"${item.title}\" is already in your spinning songs."
+                                        spinningTracks.size >= 8 -> spinningLimitError = "You can save up to 8 spinning songs. Remove one first to add another."
+                                        else -> {
+                                            spinningLimitError = null
+                                            spinningTracks.add(item)
+                                            nowSpinningTitle = spinningTracks.firstOrNull()?.title ?: track.title
+                                            nowSpinningArtist = spinningTracks.firstOrNull()?.artist ?: track.artist
+                                            nowSpinningArtUrl = (spinningTracks.firstOrNull()?.artUrl ?: track.coverUrl).orEmpty()
+                                            spotifyLinkInput = spinningTracks.firstOrNull()?.url ?: track.externalUrl
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            spinningTracks.forEachIndexed { idx, track ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        SpotifyTrackCard(
-                                            title = track.title,
-                                            artist = track.artist,
-                                            spotifyUrl = track.url,
-                                            artUrl = track.artUrl
-                                        )
-                                    }
-                                    IconButton(onClick = {
-                                        spinningTracks.removeAt(idx)
-                                        val first = spinningTracks.firstOrNull()
-                                        nowSpinningTitle = first?.title.orEmpty()
-                                        nowSpinningArtist = first?.artist.orEmpty()
-                                        nowSpinningArtUrl = first?.artUrl.orEmpty()
-                                        spotifyLinkInput = first?.url.orEmpty()
-                                    }) {
-                                        Icon(
-                                            Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Remove song",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                            if (spinningLimitError != null) {
+                                com.example.ui.components.KithErrorBanner(message = spinningLimitError.orEmpty())
+                            }
+                            if (spinningTracks.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    spinningTracks.forEachIndexed { idx, track ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                SpotifyTrackCard(
+                                                    title = track.title,
+                                                    artist = track.artist,
+                                                    spotifyUrl = track.url,
+                                                    artUrl = track.artUrl
+                                                )
+                                            }
+                                            IconButton(onClick = {
+                                                spinningTracks.removeAt(idx)
+                                                spinningLimitError = null
+                                                val first = spinningTracks.firstOrNull()
+                                                nowSpinningTitle = first?.title.orEmpty()
+                                                nowSpinningArtist = first?.artist.orEmpty()
+                                                nowSpinningArtUrl = first?.artUrl.orEmpty()
+                                                spotifyLinkInput = first?.url.orEmpty()
+                                            }) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Remove song",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1407,44 +2073,130 @@ fun ProfileSheet(
                     }
                 }
 
-                item(key = "edit_save") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (autoSaveProfile && autoSavedLabel != null) {
-                            Text(
-                                text = "Auto-save: $autoSavedLabel",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                item(key = "edit_socials") {
+                    val context = LocalContext.current
+                    SocialLinksEditorCard(
+                        values = socialLinksMap,
+                        starred = starredSocialPlatforms,
+                        onValueChange = { platform, value ->
+                            val next = socialLinksMap.toMutableMap()
+                            if (value.isBlank()) {
+                                next.remove(platform)
+                                starredSocialPlatforms = starredSocialPlatforms.filterNot { it == platform }
+                            } else {
+                                next[platform] = value
+                                // Auto-star newly filled link if fewer than 3 are starred
+                                if (platform !in starredSocialPlatforms && starredSocialPlatforms.size < MAX_TOP_SOCIAL_LINKS) {
+                                    starredSocialPlatforms = starredSocialPlatforms + platform
+                                }
+                            }
+                            socialLinksMap = next
+                        },
+                        onToggleStar = { platform ->
+                            val valText = socialLinksMap[platform]?.trim().orEmpty()
+                            if (valText.isBlank()) return@SocialLinksEditorCard
+                            val current = starredSocialPlatforms.toMutableList()
+                            if (platform in current) {
+                                current.remove(platform)
+                            } else {
+                                if (current.size >= MAX_TOP_SOCIAL_LINKS) {
+                                    KithNoticeBus.error("Unstar one link first to pin ${platform.label} (max $MAX_TOP_SOCIAL_LINKS).")
+                                    return@SocialLinksEditorCard
+                                }
+                                current.add(platform)
+                            }
+                            starredSocialPlatforms = current
                         }
+                    )
+                }
+
+                item(key = "edit_save") {
+                    val triggerSave: () -> Unit = {
+                        val primary = spinningTracks.firstOrNull()
+                        onSaveProfile(
+                            displayName,
+                            handle,
+                            bio.take(150),
+                            iconKey,
+                            avatarPhotoB64,
+                            selectedInterests.toList(),
+                            selectedGenres.toList(),
+                            selectedArtists.toList().take(8),
+                            spotifyProfileInput.ifBlank { null },
+                            primary?.title ?: nowSpinningTitle.ifBlank { null },
+                            primary?.artist ?: nowSpinningArtist.ifBlank { null },
+                            primary?.url ?: spotifyLinkInput.ifBlank { null },
+                            primary?.artUrl ?: nowSpinningArtUrl.ifBlank { null },
+                            homeAddressLabel.trim().ifBlank { null },
+                            homeLat,
+                            homeLng,
+                            shareHomeAddress,
+                            shareBattery,
+                            spinningTracks.toList(),
+                            birthdayMonth,
+                            birthdayDay,
+                            encodeSocialLinksWithStars(socialLinksMap, starredSocialPlatforms),
+                            false
+                        )
+                    }
+                    if (autoSaveProfile) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = ext.sageBg,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = ext.sageInk,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Column {
+                                        Text(
+                                            text = autoSavedLabel ?: "Saved",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Syncs across all circles",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = triggerSave,
+                                    enabled = !isBusy && displayName.isNotBlank()
+                                ) {
+                                    Text(if (isBusy) "Saving..." else "Save", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    } else {
                         KithPrimaryButton(
-                            text = if (autoSaveProfile) "Save now" else "Save profile",
-                            onClick = {
-                                val primary = spinningTracks.firstOrNull()
-                                onSaveProfile(
-                                    displayName,
-                                    handle,
-                                    bio,
-                                    iconKey,
-                                    avatarPhotoB64,
-                                    selectedInterests.toList(),
-                                    selectedGenres.toList(),
-                                    artistsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(8),
-                                    spotifyProfileInput.ifBlank { null },
-                                    primary?.title ?: nowSpinningTitle.ifBlank { null },
-                                    primary?.artist ?: nowSpinningArtist.ifBlank { null },
-                                    primary?.url ?: spotifyLinkInput.ifBlank { null },
-                                    primary?.artUrl ?: nowSpinningArtUrl.ifBlank { null },
-                                    homeAddressLabel.trim().ifBlank { null },
-                                    homeLat,
-                                    homeLng,
-                                    shareHomeAddress,
-                                    shareBattery,
-                                    spinningTracks.toList(),
-                                    birthdayMonth,
-                                    birthdayDay,
-                                    false
-                                )
-                            },
+                            text = "Save profile",
+                            onClick = triggerSave,
                             enabled = !isBusy && displayName.isNotBlank(),
                             isLoading = isBusy,
                             modifier = Modifier.fillMaxWidth()
@@ -1453,5 +2205,195 @@ fun ProfileSheet(
                 }
             }
         }
+        KithInAppNoticeOverlay(modifier = Modifier.align(Alignment.TopCenter))
+        }
     }
 }
+
+@Composable
+private fun ProfileStatChip(value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+fun PinnedPostViewerDialog(
+    post: FeedPost,
+    author: CircleMember?,
+    onPlayVideo: (FeedPost) -> Unit,
+    onZoomPhoto: (FeedPost) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val likesCount = remember(post.reactionEntries, post.likedByUids) {
+        (post.reactionsByKey()["heart"].orEmpty() + post.likedByUids).distinct().size
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            KithSurfaceCard(
+                shape = RoundedCornerShape(26.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                contentPadding = PaddingValues(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pinned_post_viewer_dialog")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FriendAvatarBubble(
+                            iconKey = author?.avatarEmoji ?: post.authorEmoji,
+                            photoB64 = author?.avatarPhotoB64,
+                            size = 40.dp,
+                            isFreeNow = author?.isFreeNow() == true
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = post.authorName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    append(formatRelativeTime(post.createdAt))
+                                    if (!post.locationLabel.isNullOrBlank()) {
+                                        append(" · ")
+                                        append(post.locationLabel)
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close post")
+                        }
+                    }
+
+                    if (post.mediaTypeEnum() == PostMediaType.VIDEO && !post.mediaPreviewB64.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(240.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { onPlayVideo(post) }
+                        ) {
+                            Base64Photo(
+                                base64 = post.mediaPreviewB64,
+                                contentDescription = post.caption,
+                                modifier = Modifier.fillMaxWidth().height(240.dp)
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.62f),
+                                modifier = Modifier.size(54.dp).align(Alignment.Center)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (!post.mediaPreviewB64.isNullOrBlank()) {
+                        Base64Photo(
+                            base64 = post.mediaPreviewB64,
+                            contentDescription = post.caption,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { onZoomPhoto(post) }
+                        )
+                    }
+
+                    if (!post.trackTitle.isNullOrBlank()) {
+                        SpotifyTrackCard(
+                            title = post.trackTitle,
+                            artist = post.trackArtist.orEmpty(),
+                            spotifyUrl = post.spotifyUrl,
+                            artUrl = post.trackArtUrl,
+                            trackId = post.trackId
+                        )
+                    }
+
+                    if (post.caption.isNotBlank()) {
+                        Text(
+                            text = post.caption,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "$likesCount",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Visibility,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${post.viewedByUids.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

@@ -283,7 +283,7 @@ fun DebtSummaryBanner(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SplitTheBillSection(
     event: CircleEvent,
@@ -307,6 +307,7 @@ fun SplitTheBillSection(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier.weight(1f).padding(end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -319,7 +320,10 @@ fun SplitTheBillSection(
                 Text(
                     text = if (expenses.isEmpty()) "Split the bill" else "Bill split (${formatCents(expenses.sumOf { it.amountCents })})",
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 val eventNet = remember(expenses, currentUserId) {
                     var net = 0L
@@ -350,6 +354,8 @@ fun SplitTheBillSection(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                             color = when {
                                 eventNet > 0L -> ext.sageInk
                                 eventNet < 0L -> MaterialTheme.colorScheme.onErrorContainer
@@ -360,9 +366,18 @@ fun SplitTheBillSection(
                     }
                 }
             }
-            TextButton(onClick = { showAddDialog = true }) {
+            TextButton(
+                onClick = { showAddDialog = true },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text("Add bill", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    text = "Add bill",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
@@ -521,38 +536,84 @@ fun SplitTheBillSection(
             event.goingUids.takeIf { it.size >= 2 }?.toSet() ?: members.map { it.userId }.toSet()
         }
         var selectedSplitUids by remember { mutableStateOf(defaultSplit) }
+        val parsedPreview = amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0
+        val previewCents = (parsedPreview * 100.0).toLong()
+        val previewShare = if (previewCents > 0L && selectedSplitUids.isNotEmpty()) {
+            (previewCents / selectedSplitUids.size.toLong()).coerceAtLeast(1L)
+        } else 0L
 
-        AlertDialog(
+        androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("Split a bill") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            containerColor = MaterialTheme.colorScheme.background,
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    KithTextField(
-                        value = billTitle,
-                        onValueChange = { billTitle = it },
-                        label = "What was it?",
-                        placeholder = "Dinner, tickets, groceries",
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    KithTextField(
-                        value = amountInput,
-                        onValueChange = { input ->
-                            amountInput = input.filter { it.isDigit() || it == '.' || it == ',' }
-                        },
-                        label = "Total amount (€)",
-                        placeholder = "48.00",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Split a bill",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                        Text(
+                            text = event.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (previewShare > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "${formatCents(previewShare)} each",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                KithTextField(
+                    value = billTitle,
+                    onValueChange = { billTitle = it },
+                    label = "What was it?",
+                    placeholder = "Dinner, tickets, groceries",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                KithTextField(
+                    value = amountInput,
+                    onValueChange = { input ->
+                        amountInput = input.filter { it.isDigit() || it == '.' || it == ',' }
+                    },
+                    label = "Total amount (€)",
+                    placeholder = "48.00",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Who paid?", style = MaterialTheme.typography.labelLarge)
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         members.forEach { m ->
                             KithTonalPill(
@@ -562,44 +623,37 @@ fun SplitTheBillSection(
                             )
                         }
                     }
-                    val parsedPreview = amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0
-                    val previewCents = (parsedPreview * 100.0).toLong()
-                    val previewShare = if (previewCents > 0L && selectedSplitUids.isNotEmpty()) {
-                        (previewCents / selectedSplitUids.size.toLong()).coerceAtLeast(1L)
-                    } else 0L
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (previewShare > 0L) {
-                                "Split (${selectedSplitUids.size}) · ${formatCents(previewShare)} each"
-                            } else {
-                                "Split evenly between (${selectedSplitUids.size})"
-                            },
-                            style = MaterialTheme.typography.labelLarge
+                            text = "Split between (${selectedSplitUids.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f)
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (event.goingUids.isNotEmpty()) {
-                                TextButton(
-                                    onClick = { selectedSplitUids = event.goingUids.toSet() },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text("Going", style = MaterialTheme.typography.labelSmall)
-                                }
+                                KithTonalPill(
+                                    text = "Going",
+                                    selected = selectedSplitUids == event.goingUids.toSet(),
+                                    onClick = { selectedSplitUids = event.goingUids.toSet() }
+                                )
                             }
-                            TextButton(
-                                onClick = { selectedSplitUids = members.map { it.userId }.toSet() },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("All", style = MaterialTheme.typography.labelSmall)
-                            }
+                            KithTonalPill(
+                                text = "All",
+                                selected = selectedSplitUids.size == members.size,
+                                onClick = { selectedSplitUids = members.map { it.userId }.toSet() }
+                            )
                         }
                     }
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         members.forEach { m ->
                             val selected = m.userId in selectedSplitUids
@@ -617,33 +671,38 @@ fun SplitTheBillSection(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val parsed = amountInput.replace(',', '.').toDoubleOrNull() ?: 0.0
-                        val cents = (parsed * 100.0).toLong()
-                        if (cents > 0L && billTitle.isNotBlank() && selectedSplitUids.isNotEmpty()) {
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    KithSecondaryButton(
+                        text = "Cancel",
+                        onClick = { showAddDialog = false },
+                        modifier = Modifier.weight(0.38f)
+                    )
+                    KithPrimaryButton(
+                        text = if (previewShare > 0L) "Add · ${formatCents(previewCents)}" else "Add bill",
+                        enabled = previewCents > 0L && billTitle.isNotBlank() && selectedSplitUids.isNotEmpty(),
+                        onClick = {
                             val payerName = membersById[payerUid]?.displayName ?: "Friend"
                             val newExpense = PlanExpense(
                                 id = UUID.randomUUID().toString().take(8),
                                 payerUid = payerUid,
                                 payerName = payerName,
                                 title = billTitle.trim().take(40),
-                                amountCents = cents,
+                                amountCents = previewCents,
                                 splitUids = selectedSplitUids.toList(),
                                 settledUids = emptyList()
                             )
                             onUpdateExpenses(expenses + newExpense, "Bill added & split")
                             showAddDialog = false
-                        }
-                    }
-                ) { Text("Split") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) { Text("Cancel") }
+                        },
+                        modifier = Modifier.weight(0.62f)
+                    )
+                }
             }
-        )
+        }
     }
 }
 

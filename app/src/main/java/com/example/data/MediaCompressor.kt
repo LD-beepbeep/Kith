@@ -32,22 +32,22 @@ enum class CompressionPreset(
     val videoBitrateBps: Int,
     val maxVideoDurationMs: Long
 ) {
-    /** Ultra-lean profile for avatars, covers, and Data Saver mode. */
+    /** Ultra-lean 480p profile for avatars, covers, stories, and Data Saver mode (~0.75 MB per 11s clip). */
     COMPACT(
         label = "Compact 480p",
         maxPhotoDimension = 640,
         maxPhotoBytes = 68_000,
         maxVideoDimension = 480,
-        videoBitrateBps = 580_000,
+        videoBitrateBps = 520_000,
         maxVideoDurationMs = 60_000L
     ),
-    /** Default crisp quality encoded as lossy WebP (30-50% smaller than JPEG). */
+    /** Default crisp quality (~1.1 MB per 11s clip) encoded as lean H.264 / WebP. */
     BALANCED(
         label = "Balanced 720p",
         maxPhotoDimension = 880,
         maxPhotoBytes = 115_000,
         maxVideoDimension = 720,
-        videoBitrateBps = 1_050_000,
+        videoBitrateBps = 760_000,
         maxVideoDurationMs = 60_000L
     ),
     /** Secondary archive tier used to slim down older uploaded media automatically. */
@@ -56,7 +56,7 @@ enum class CompressionPreset(
         maxPhotoDimension = 600,
         maxPhotoBytes = 46_000,
         maxVideoDimension = 480,
-        videoBitrateBps = 480_000,
+        videoBitrateBps = 400_000,
         maxVideoDurationMs = 60_000L
     )
 }
@@ -331,32 +331,19 @@ object MediaCompressor {
 
         val maxDim = max(orientedSrcW, orientedSrcH)
         val withinDuration = durationMs <= preset.maxVideoDurationMs
-        val cloudConfigured = VideoUploadBridge.provider.isConfigured()
-        val fastCapBytes = if (cloudConfigured) 48_000_000L else 28_000_000L
-        // Fast path handles everyday clips (incl. 1080p/4K short clips & URIs with unknown size) in <0.5s
-        val alreadyOptimized = withinDuration && (
-            (originalBytes in 1L..16_000_000L && maxDim <= 1920) ||
-                (cloudConfigured && originalBytes in 1L..24_000_000L)
-            )
-        val fastRemuxEligible = originalBytes <= fastCapBytes && (maxDim <= 2160 || cloudConfigured || originalBytes == 0L)
+        // Only skip transcoding when the clip is already tiny AND within the target resolution.
+        // Never bypass transcoding just because Cloudinary is configured (avoids 30 MB uploads).
+        val alreadyOptimized = withinDuration &&
+            originalBytes in 1L..2_500_000L &&
+            maxDim <= preset.maxVideoDimension
 
         var transcoded = false
-        val remuxed = when {
-            alreadyOptimized -> {
-                onProgress(0.55f, "Preparing video…")
-                copyFallbackVideo(context, uri, outFile)
-                outFile.exists() && outFile.length() > 0L
-            }
-            fastRemuxEligible -> {
-                onProgress(0.45f, "Preparing video…")
-                remuxTrimmedMp4(
-                    context = context,
-                    sourceUri = uri,
-                    outputFile = outFile,
-                    maxDurationMs = preset.maxVideoDurationMs
-                )
-            }
-            else -> false
+        val remuxed = if (alreadyOptimized) {
+            onProgress(0.55f, "Preparing video…")
+            copyFallbackVideo(context, uri, outFile)
+            outFile.exists() && outFile.length() > 0L
+        } else {
+            false
         }
 
         if (!remuxed) {

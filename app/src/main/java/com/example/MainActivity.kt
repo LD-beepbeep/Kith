@@ -8,9 +8,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -53,8 +56,6 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -101,6 +102,8 @@ import com.example.data.SettingsPreferences
 import com.example.data.VoicePlayerManager
 import com.example.data.VoiceRecorderManager
 import com.example.data.model.CircleMember
+import com.example.data.model.FeedPost
+import com.example.data.model.MomentItem
 import com.example.ui.CircleSpaceData
 import com.example.ui.GateState
 import com.example.ui.KithViewModel
@@ -112,13 +115,20 @@ import com.example.ui.components.FloatingDarkNavBar
 import com.example.ui.components.FloatingNavItem
 import com.example.ui.components.FriendAvatarBubble
 import com.example.ui.components.KithEmptyState
+import com.example.ui.components.KithInAppNoticeOverlay
 import com.example.ui.components.KithLoadingState
+import com.example.ui.components.KithNoticeBus
+import com.example.ui.components.KithNoticeTone
+import com.example.ui.components.VideoPlayerDialog
+import com.example.ui.components.ZoomablePhotoDialog
 import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.CircleSwitcherSheet
 import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.FreePingSheet
 import com.example.ui.screens.FriendProfileSheet
 import com.example.ui.screens.MapScreen
+import com.example.ui.screens.MomentViewerDialog
+import com.example.ui.screens.PinnedPostViewerDialog
 import com.example.ui.screens.PlansScreen
 import com.example.ui.screens.PlansSection
 import com.example.ui.screens.ProfileSheet
@@ -161,6 +171,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck()
+        com.example.data.CloudinaryUploader.init(applicationContext)
         com.example.data.VideoUploadBridge.provider = com.example.data.CloudinaryUploader
         com.example.data.KithDiagnostics.installUncaughtHook()
         com.example.data.KithDiagnostics.recordEvent("App", "MainActivity created")
@@ -179,6 +190,9 @@ class MainActivity : ComponentActivity() {
                     val controller = WindowCompat.getInsetsController(window, view)
                     controller.isAppearanceLightStatusBars = !isDark
                     controller.isAppearanceLightNavigationBars = !isDark
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        window.isNavigationBarContrastEnforced = false
+                    }
                 }
                 AppContent(
                     settingsPreferences = settingsPreferences,
@@ -457,6 +471,7 @@ private fun KithAuthenticatedRoot(
                 OnboardingScreen(
                     space = space,
                     initialShareBattery = settings.shareBattery,
+                    initialAutoUpdateLocation = settings.autoUpdateLocationOnOpen,
                     initialShowCalendarBusy = settings.showCalendarBusy,
                     hasExistingCircle = space.userAccount.circleIds.size > 1 || space.userAccount.onboardingDone,
                     onSaveProfileBasics = { dName, dHandle, dEmoji, bio, interests, genres, artists, homeLabel, homeLat, homeLng, shareHome, shareBattery ->
@@ -480,9 +495,11 @@ private fun KithAuthenticatedRoot(
                             homeLat = homeLat,
                             homeLng = homeLng,
                             shareHomeAddress = shareHome,
-                            shareBattery = shareBattery
+                            shareBattery = shareBattery,
+                            spinningTracks = me?.parsedSpinningTracks()?.takeIf { it.isNotEmpty() }
                         )
                     },
+                    onToggleAutoUpdateLocation = { viewModel.setAutoUpdateLocationOnOpen(space.circle.id, it) },
                     onToggleCalendarBusy = { viewModel.setShowCalendarBusy(it) },
                     onFinish = { viewModel.completeOnboarding(space.circle.id) }
                 )
@@ -513,7 +530,6 @@ private fun KithMainShell(
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
-    val snackbarHostState = remember { SnackbarHostState() }
 
     val userCircles by viewModel.userCircles.collectAsStateWithLifecycle()
     val commentsState by viewModel.commentsState.collectAsStateWithLifecycle()
@@ -534,6 +550,7 @@ private fun KithMainShell(
     val gateError by viewModel.gateError.collectAsStateWithLifecycle()
     val postLimit by viewModel.postLimit.collectAsStateWithLifecycle()
     val pendingLocalVideos by viewModel.pendingLocalVideos.collectAsStateWithLifecycle()
+    val highlights by viewModel.highlights.collectAsStateWithLifecycle()
 
     LaunchedEffect(settings.showPersonalCalendar) {
         if (settings.showPersonalCalendar) {
@@ -571,18 +588,32 @@ private fun KithMainShell(
     var showGlobalSearch by remember { mutableStateOf(false) }
     var pendingEventFromChat by remember { mutableStateOf<com.example.data.PlanDraft?>(null) }
     var pendingInviteCode by remember { mutableStateOf("") }
+    var profileViewingPost by remember { mutableStateOf<FeedPost?>(null) }
+    var profileViewingMoment by remember { mutableStateOf<MomentItem?>(null) }
+    var profileZoomPhotoPost by remember { mutableStateOf<FeedPost?>(null) }
+    var profilePlayVideoPost by remember { mutableStateOf<FeedPost?>(null) }
+    var highlightCandidateMoment by remember { mutableStateOf<MomentItem?>(null) }
+    val rootHaptics = com.example.ui.components.rememberKithHaptics()
 
-    // Update battery percentage the instant the app opens or resumes
+    // Update battery percentage and opt-in location the instant the app opens or resumes
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(space.circle.id, settings.shareBattery) {
+    LaunchedEffect(space.circle.id, settings.shareBattery, settings.autoUpdateLocationOnOpen) {
         if (settings.shareBattery) {
             viewModel.refreshBatteryIfOptedIn(space.circle.id, true, force = true)
         }
+        if (settings.autoUpdateLocationOnOpen) {
+            viewModel.refreshLocationIfOptedIn(space.circle.id, context, force = true)
+        }
     }
-    DisposableEffect(lifecycleOwner, space.circle.id, settings.shareBattery) {
+    DisposableEffect(lifecycleOwner, space.circle.id, settings.shareBattery, settings.autoUpdateLocationOnOpen) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && settings.shareBattery) {
-                viewModel.refreshBatteryIfOptedIn(space.circle.id, true, force = true)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (settings.shareBattery) {
+                    viewModel.refreshBatteryIfOptedIn(space.circle.id, true, force = true)
+                }
+                if (settings.autoUpdateLocationOnOpen) {
+                    viewModel.refreshLocationIfOptedIn(space.circle.id, context, force = true)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -638,7 +669,19 @@ private fun KithMainShell(
 
     LaunchedEffect(actionMessage) {
         val msg = actionMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
+        val lower = msg.lowercase()
+        val tone = when {
+            lower.contains("could not") || lower.contains("couldn't") || lower.contains("unable") ||
+                lower.contains("failed") || lower.contains("error") || lower.contains("expired") ||
+                lower.contains("unstar") || lower.contains("maximum") || lower.contains("missing") ||
+                lower.contains("denied") -> KithNoticeTone.ERROR
+            lower.contains("saved") || lower.contains("posted") || lower.contains("shared") ||
+                lower.contains("copied") || lower.contains("updated") || lower.contains("created") ||
+                lower.contains("deleted") || lower.contains("removed") || lower.contains("pinned") ||
+                lower.contains("joined") || lower.contains("synced") -> KithNoticeTone.SUCCESS
+            else -> KithNoticeTone.INFO
+        }
+        KithNoticeBus.show(msg, tone)
         viewModel.clearActionMessage()
     }
 
@@ -722,12 +765,6 @@ private fun KithMainShell(
                         WindowInsets(0, 0, 0, 0)
                     } else {
                         WindowInsets.safeDrawing
-                    },
-                    snackbarHost = {
-                        SnackbarHost(
-                            hostState = snackbarHostState,
-                            modifier = Modifier.padding(bottom = effectiveBottomNavPadding)
-                        )
                     },
             topBar = {
                 if (!inFullScreenChat) {
@@ -879,8 +916,15 @@ private fun KithMainShell(
                     AnimatedContent(
                         targetState = currentTab,
                         transitionSpec = {
-                            val dur = if (reducedMotion) 0 else 170
-                            fadeIn(tween(dur)) togetherWith fadeOut(tween(dur))
+                            if (reducedMotion) {
+                                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                            } else {
+                                fadeIn(
+                                    animationSpec = tween(145, easing = FastOutSlowInEasing)
+                                ) togetherWith fadeOut(
+                                    animationSpec = tween(95, easing = FastOutSlowInEasing)
+                                )
+                            }
                         },
                         label = "kith_tab_transition",
                         modifier = Modifier
@@ -908,7 +952,10 @@ private fun KithMainShell(
                                     onToggleFreeStatus = { freeNow, note, hours ->
                                         viewModel.toggleFreeStatus(space, freeNow, note, hours)
                                     },
-                                    onOpenFriendProfile = { viewingFriend = it },
+                                    onOpenFriendProfile = { member ->
+                                        if (member.userId == currentUserId) showProfileSheet = true
+                                        else viewingFriend = space.members.firstOrNull { it.userId == member.userId } ?: member
+                                    },
                                     onOpenGroupChat = { threadId ->
                                         activeChatThreadId = threadId
                                         viewModel.openChatThread(space.circle.id, threadId)
@@ -922,22 +969,90 @@ private fun KithMainShell(
                                     onStartVoiceRecord = { voiceRecorder.startRecording() },
                                     onStopVoiceRecord = { onClip -> voiceRecorder.stopRecording().onSuccess(onClip) },
                                     onTogglePlayAudio = { clipId, b64 -> voicePlayer.togglePlayback(clipId, b64) },
-                                    onPublishPost = { group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs ->
-                                        viewModel.publishPost(space, group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs)
+                                    onPublishPost = { group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs, extraUris ->
+                                        viewModel.publishPost(
+                                            space = space,
+                                            linkedThread = group,
+                                            mediaType = type,
+                                            caption = caption,
+                                            trackTitle = title,
+                                            trackArtist = artist,
+                                            spotifyUrl = url,
+                                            trackArtUrl = art,
+                                            locationLabel = loc,
+                                            overridePhotoBase64 = editedB64,
+                                            linkedEventId = evId,
+                                            linkedEventTitle = evTitle,
+                                            expiresAtEpochMs = expMs,
+                                            extraPhotoUris = extraUris
+                                        )
                                     },
                                     onEditPost = { postId, caption, loc ->
                                         viewModel.editPost(space.circle.id, postId, caption, loc)
                                     },
                                     onDeletePost = { postId -> viewModel.deletePost(space.circle.id, postId) },
-                                    onPublishMoment = { type, caption, photoB64, audioB64, audioMs, title, artist, url, loc ->
-                                        viewModel.publishMoment(space, type, caption, photoB64, audioB64, audioMs, title, artist, url, loc)
+                                    onPublishMoment = { type, caption, photoB64, audioB64, audioMs, title, artist, url, loc, artUrl, overlay, ovX, ovY, muX, muY, locX, locY, zoom, panX, panY, ovScale, muScale, locScale ->
+                                        viewModel.publishMoment(
+                                            space = space,
+                                            mediaType = type,
+                                            caption = caption,
+                                            mediaPreviewB64 = photoB64,
+                                            audioB64 = audioB64,
+                                            audioDurationMs = audioMs,
+                                            trackTitle = title,
+                                            trackArtist = artist,
+                                            spotifyUrl = url,
+                                            locationLabel = loc,
+                                            trackArtUrl = artUrl,
+                                            overlayText = overlay,
+                                            overlayX = ovX,
+                                            overlayY = ovY,
+                                            overlayScale = ovScale,
+                                            musicX = muX,
+                                            musicY = muY,
+                                            musicScale = muScale,
+                                            locationX = locX,
+                                            locationY = locY,
+                                            locationScale = locScale,
+                                            mediaZoom = zoom,
+                                            mediaPanX = panX,
+                                            mediaPanY = panY
+                                        )
+                                    },
+                                    onPublishVideoMoment = { videoUri, caption, title, artist, url, loc, artUrl, overlay, ovX, ovY, muX, muY, locX, locY, zoom, panX, panY, ovScale, muScale, locScale ->
+                                        viewModel.publishVideoMoment(
+                                            context = context,
+                                            space = space,
+                                            videoUri = videoUri,
+                                            caption = caption,
+                                            trackTitle = title,
+                                            trackArtist = artist,
+                                            spotifyUrl = url,
+                                            locationLabel = loc,
+                                            trackArtUrl = artUrl,
+                                            overlayText = overlay,
+                                            overlayX = ovX,
+                                            overlayY = ovY,
+                                            overlayScale = ovScale,
+                                            musicX = muX,
+                                            musicY = muY,
+                                            musicScale = muScale,
+                                            locationX = locX,
+                                            locationY = locY,
+                                            locationScale = locScale,
+                                            mediaZoom = zoom,
+                                            mediaPanX = panX,
+                                            mediaPanY = panY
+                                        )
                                     },
                                     onEditMoment = { momentId, caption ->
                                         viewModel.editMomentCaption(space.circle.id, momentId, caption)
                                     },
                                     onDeleteMoment = { momentId -> viewModel.deleteMoment(space.circle.id, momentId) },
                                     onMarkMomentViewed = { moment -> viewModel.markMomentViewed(space.circle.id, moment) },
+                                    onMarkPostViewed = { post -> viewModel.markPostViewed(space.circle.id, post) },
                                     onToggleMomentReaction = { moment, key -> viewModel.toggleMomentReaction(space.circle.id, moment, key) },
+                                    onAddMomentToHighlight = { moment -> highlightCandidateMoment = moment },
                                     onToggleReaction = { post, key -> viewModel.toggleReaction(space.circle.id, post, key) },
                                     onTogglePinPost = { post -> viewModel.togglePinPost(space, post.id) },
                                     onSharePostToThread = { thread, post -> viewModel.sharePostToThread(space, thread, post) },
@@ -974,8 +1089,8 @@ private fun KithMainShell(
                                     pendingLocalVideos = pendingLocalVideos,
                                     postLimit = postLimit,
                                     onLoadMorePosts = { viewModel.loadMorePosts() },
-                                    onQueueLocalVideo = { uri, cap, loc, evId, evTitle, expMs ->
-                                        viewModel.queueLocalVideoPost(context, space, uri, cap, loc, evId, evTitle, expMs)
+                                    onQueueLocalVideo = { uri, cap, loc, evId, evTitle, expMs, zoom, panX, panY ->
+                                        viewModel.queueLocalVideoPost(context, space, uri, cap, loc, evId, evTitle, expMs, zoom, panX, panY)
                                     },
                                     onRetryPendingVideo = { localId ->
                                         viewModel.retryPendingVideo(context, space, localId)
@@ -1016,13 +1131,13 @@ private fun KithMainShell(
                                     onStartDm = { friend ->
                                         viewModel.startDm(space, friend) { threadId -> activeChatThreadId = threadId }
                                     },
-                                    onCreateGroupChat = { title, desc, iconKey, coverB64, memberUids ->
-                                        viewModel.createGroupChat(space, title, desc, iconKey, coverB64, memberUids) { threadId ->
+                                    onCreateGroupChat = { title, desc, iconKey, coverB64, memberUids, includeAll ->
+                                        viewModel.createGroupChat(space, title, desc, iconKey, coverB64, memberUids, includeAll) { threadId ->
                                             activeChatThreadId = threadId
                                         }
                                     },
-                                    onUpdateGroup = { threadId, title, desc, iconKey, coverB64, memberUids ->
-                                        viewModel.updateGroupThread(space, threadId, title, desc, iconKey, coverB64, memberUids)
+                                    onUpdateGroup = { threadId, title, desc, iconKey, coverB64, memberUids, includeAll ->
+                                        viewModel.updateGroupThread(space, threadId, title, desc, iconKey, coverB64, memberUids, includeAll)
                                     },
                                     onDeleteGroup = { threadId ->
                                         viewModel.deleteGroupThread(space, threadId) { activeChatThreadId = null }
@@ -1051,7 +1166,10 @@ private fun KithMainShell(
                                     onDeleteMessage = { thread, msgId ->
                                         viewModel.deleteMessage(space.circle.id, thread.id, msgId)
                                     },
-                                    onOpenFriendProfile = { viewingFriend = it },
+                                    onOpenFriendProfile = { member ->
+                                        if (member.userId == currentUserId) showProfileSheet = true
+                                        else viewingFriend = space.members.firstOrNull { it.userId == member.userId } ?: member
+                                    },
                                     onOpenPlansTab = {
                                         activeChatThreadId = null
                                         plansInitialSection = PlansSection.CALENDAR
@@ -1139,7 +1257,10 @@ private fun KithMainShell(
                                         plansInitialSection = PlansSection.CALENDAR
                                         currentTab = KithTab.PLANS
                                     },
-                                    onOpenFriendProfile = { viewingFriend = it },
+                                    onOpenFriendProfile = { member ->
+                                        if (member.userId == currentUserId) showProfileSheet = true
+                                        else viewingFriend = space.members.firstOrNull { it.userId == member.userId } ?: member
+                                    },
                                     onStartDm = { friend ->
                                         viewModel.startDm(space, friend) { threadId ->
                                             activeChatThreadId = threadId
@@ -1268,6 +1389,7 @@ private fun KithMainShell(
                         items = navItems,
                         selected = currentTab,
                         onSelect = { tab ->
+                            if (tab != currentTab) rootHaptics.tap()
                             if (tab != KithTab.CHATS) {
                                 activeChatThreadId = null
                                 viewModel.closeChatThread()
@@ -1282,6 +1404,10 @@ private fun KithMainShell(
                             }
                     )
                 }
+
+                KithInAppNoticeOverlay(
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             }
         }
     }
@@ -1292,12 +1418,18 @@ private fun KithMainShell(
             member = freshFriend,
             space = space,
             currentUserId = currentUserId,
+            highlights = highlights,
+            onLoadHighlightItems = { hlId, cb ->
+                viewModel.loadHighlightItems(space.circle.id, hlId, cb)
+            },
             onStartDm = { target ->
                 viewModel.startDm(space, target) { threadId ->
                     activeChatThreadId = threadId
                     currentTab = KithTab.CHATS
                 }
             },
+            onOpenPost = { profileViewingPost = it },
+            onOpenMoment = { profileViewingMoment = it },
             onDismiss = { viewingFriend = null }
         )
     }
@@ -1315,7 +1447,7 @@ private fun KithMainShell(
             onPrepareAvatarPhoto = { uri, onReady -> viewModel.prepareAvatarPhoto(context, uri, onReady) },
             onResolveSpotify = { url -> viewModel.resolveSpotifyLink(url) },
             autoSaveProfile = settings.autoSaveProfile,
-            onSaveProfile = { name, handle, bio, iconKey, photoB64, interests, genres, artists, sProfile, sTitle, sArtist, sUrl, sArt, homeLabel, homeLat, homeLng, shareHome, shareBattery, tracks, bMonth, bDay, quiet ->
+            onSaveProfile = { name, handle, bio, iconKey, photoB64, interests, genres, artists, sProfile, sTitle, sArtist, sUrl, sArt, homeLabel, homeLat, homeLng, shareHome, shareBattery, tracks, bMonth, bDay, socials, quiet ->
                 viewModel.updateProfileAndMusic(
                     space = space,
                     displayName = name,
@@ -1340,12 +1472,15 @@ private fun KithMainShell(
                     birthdayMonth = bMonth,
                     birthdayDay = bDay,
                     updateBirthday = true,
+                    socialLinks = socials,
                     quiet = quiet
                 )
             },
             onTogglePinPost = { postId -> viewModel.togglePinPost(space, postId) },
             onAddCollectionPhoto = { album, caption, uri -> viewModel.addPhotoToCollection(context, space, album, caption, uri) },
             onDeleteCollectionPhoto = { photoId -> viewModel.deleteCollectionPhoto(space.circle.id, photoId) },
+            onOpenPost = { profileViewingPost = it },
+            onOpenMoment = { profileViewingMoment = it },
             onToggleFree = {
                 val amFree = space.currentMember?.isFreeNow() == true
                 showProfileSheet = false
@@ -1356,10 +1491,138 @@ private fun KithMainShell(
                 showProfileSheet = false
                 showSettingsSheet = true
             },
+            highlights = highlights,
+            onLoadHighlightItems = { hlId, cb ->
+                viewModel.loadHighlightItems(space.circle.id, hlId, cb)
+            },
+            onSaveHighlight = { existing, name, keptIds, addedMoments, onDone ->
+                viewModel.saveHighlight(space, existing, name, keptIds, addedMoments, onDone)
+            },
+            onDeleteHighlight = { hlId, onDone ->
+                viewModel.deleteHighlight(space.circle.id, hlId, onDone)
+            },
             onDismiss = {
                 viewModel.clearResolvedSpotify()
                 showProfileSheet = false
             }
+        )
+    }
+
+    profileViewingPost?.let { post ->
+        val freshPost = space.posts.firstOrNull { it.id == post.id } ?: post
+        val author = space.members.firstOrNull { it.userId == freshPost.authorId }
+        PinnedPostViewerDialog(
+            post = freshPost,
+            author = author,
+            onPlayVideo = { target ->
+                profileViewingPost = null
+                profilePlayVideoPost = target
+            },
+            onZoomPhoto = { target ->
+                profileViewingPost = null
+                profileZoomPhotoPost = target
+            },
+            onDismiss = { profileViewingPost = null }
+        )
+    }
+
+    profileZoomPhotoPost?.let { post ->
+        val payload = post.mediaPreviewB64.orEmpty()
+        if (payload.isNotBlank()) {
+            ZoomablePhotoDialog(
+                photoPayload = payload,
+                title = post.authorName.ifBlank { "Photo" },
+                onDismiss = { profileZoomPhotoPost = null }
+            )
+        } else {
+            profileZoomPhotoPost = null
+        }
+    }
+
+    profilePlayVideoPost?.let { post ->
+        VideoPlayerDialog(
+            videoPath = post.localVideoPath,
+            videoUrl = post.videoUrl,
+            title = post.authorName.ifBlank { "Video" },
+            initialZoom = post.mediaZoom,
+            initialPanX = post.mediaPanX,
+            initialPanY = post.mediaPanY,
+            onDismiss = { profilePlayVideoPost = null }
+        )
+    }
+
+    profileViewingMoment?.let { moment ->
+        val now = System.currentTimeMillis()
+        if (!moment.isActive(now)) {
+            LaunchedEffect(moment.id) {
+                KithNoticeBus.error("This story has expired and is no longer available.")
+                profileViewingMoment = null
+            }
+        } else {
+            val author = space.members.firstOrNull { it.userId == moment.authorId }
+            val activeAuthorStories = remember(space.moments, moment.authorId) {
+                space.moments
+                    .filter { it.authorId == moment.authorId && it.isActive(System.currentTimeMillis()) }
+                    .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                    .ifEmpty { listOf(moment) }
+            }
+            MomentViewerDialog(
+                moment = moment,
+                stories = activeAuthorStories,
+                author = author,
+                currentUserId = currentUserId,
+                canManage = moment.authorId == currentUserId || space.circle.isAdmin(currentUserId),
+                playingClipId = playingClipId,
+                onTogglePlayAudio = { clipId, b64 -> voicePlayer.togglePlayback(clipId, b64) },
+                onMarkViewed = { viewModel.markMomentViewed(space.circle.id, it) },
+                onToggleReaction = { target, key -> viewModel.toggleMomentReaction(space.circle.id, target, key) },
+                onEditCaption = { target, cap -> viewModel.editMomentCaption(space.circle.id, target.id, cap) },
+                onDelete = { target ->
+                    viewModel.deleteMoment(space.circle.id, target.id)
+                    profileViewingMoment = null
+                },
+                onAddToHighlight = { target -> highlightCandidateMoment = target },
+                onTapAuthor = {
+                    profileViewingMoment = null
+                    if (moment.authorId == currentUserId) {
+                        showProfileSheet = true
+                    } else if (author != null) {
+                        viewingFriend = author
+                    }
+                },
+                onDismiss = { profileViewingMoment = null }
+            )
+        }
+    }
+
+    highlightCandidateMoment?.let { candidate ->
+        val myHighlights = remember(highlights, currentUserId) {
+            highlights.filter { it.ownerId == currentUserId }
+        }
+        com.example.ui.components.QuickAddToHighlightDialog(
+            moment = candidate,
+            existingHighlights = myHighlights,
+            onAddToExisting = { hl ->
+                viewModel.saveHighlight(
+                    space = space,
+                    existing = hl,
+                    name = hl.name,
+                    keptExistingItemIds = hl.momentIds,
+                    addedMoments = listOf(candidate),
+                    onDone = { highlightCandidateMoment = null }
+                )
+            },
+            onCreateNew = { name ->
+                viewModel.saveHighlight(
+                    space = space,
+                    existing = null,
+                    name = name,
+                    keptExistingItemIds = emptyList(),
+                    addedMoments = listOf(candidate),
+                    onDone = { highlightCandidateMoment = null }
+                )
+            },
+            onDismiss = { highlightCandidateMoment = null }
         )
     }
 
@@ -1397,6 +1660,7 @@ private fun KithMainShell(
             onSetThemeId = { viewModel.setThemeId(it) },
             onSetNavBarStyle = { viewModel.setNavBarStyle(it) },
             onSetShareBattery = { viewModel.setShareBattery(space.circle.id, it) },
+            onSetAutoUpdateLocationOnOpen = { viewModel.setAutoUpdateLocationOnOpen(space.circle.id, it) },
             onSetDefaultGhostLocation = { viewModel.setDefaultGhostLocation(it) },
             onSetShowCalendarBusy = { viewModel.setShowCalendarBusy(it) },
             onSetShowPersonalCalendar = { viewModel.setShowPersonalCalendar(it) },
@@ -1456,7 +1720,10 @@ private fun KithMainShell(
                     allCircleIds = userCircles.map { it.id }.ifEmpty { listOf(space.circle.id) }
                 )
             },
-            onOpenFriendProfile = { viewingFriend = it },
+            onOpenFriendProfile = { member ->
+                if (member.userId == currentUserId) showProfileSheet = true
+                else viewingFriend = space.members.firstOrNull { it.userId == member.userId } ?: member
+            },
             onOpenCircleManager = { showCircleSwitcher = true },
             onSignOut = onSignOut,
             onDismiss = {
@@ -1472,6 +1739,8 @@ private fun KithMainShell(
             activeCircleId = space.circle.id,
             onSelectCircle = { circle ->
                 activeChatThreadId = null
+                viewModel.closeChatThread()
+                currentTab = KithTab.FEED
                 viewModel.switchCircle(circle.id)
             },
             onOpenCircleSettings = {

@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.WeatherForecast
@@ -654,19 +655,30 @@ fun BucketListTab(
     onEditItem: (itemId: String, title: String, description: String, categoryKey: String) -> Unit,
     onDeleteItem: (itemId: String) -> Unit,
     onOpenItemMemories: (BucketListItem) -> Unit,
-    onOpenCreateBucketItem: () -> Unit
+    onOpenCreateBucketItem: () -> Unit,
+    onQuickAddShoppingItem: (String) -> Unit = {},
+    isFamily: Boolean = false
 ) {
     val extColors = LocalKithExtendedColors.current
     var showCompleted by remember { mutableStateOf<Boolean?>(null) }
+    var onlyShopping by remember { mutableStateOf(false) }
+    var quickGrocery by remember { mutableStateOf("") }
     var editingItem by remember { mutableStateOf<BucketListItem?>(null) }
     var deletingItem by remember { mutableStateOf<BucketListItem?>(null) }
 
-    val filteredItems = remember(space.bucketList, showCompleted) {
-        when (showCompleted) {
+    val shoppingCount = remember(space.bucketList) {
+        space.bucketList.count { !it.completed && it.categoryKey.equals("groceries", ignoreCase = true) }
+    }
+
+    val filteredItems = remember(space.bucketList, showCompleted, onlyShopping, isFamily) {
+        val byStatus = when (showCompleted) {
             null -> space.bucketList
             false -> space.bucketList.filter { !it.completed }
             true -> space.bucketList.filter { it.completed }
         }
+        val scoped = if (isFamily) byStatus else byStatus.filterNot { it.categoryKey.equals("groceries", ignoreCase = true) }
+        if (isFamily && onlyShopping) scoped.filter { it.categoryKey.equals("groceries", ignoreCase = true) }
+        else scoped
     }
 
     LazyColumn(
@@ -674,6 +686,72 @@ fun BucketListTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp + LocalKithBottomNavPadding.current),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (isFamily) {
+        item(key = "shopping_list_quick_add") {
+            KithSurfaceCard(
+                containerColor = extColors.amberBg.copy(alpha = 0.35f),
+                contentPadding = PaddingValues(14.dp),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("shopping_list_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Shopping list",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = extColors.amberInk
+                            )
+                            Text(
+                                text = "$shoppingCount item${if (shoppingCount == 1) "" else "s"} to pick up",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        KithTonalPill(
+                            text = if (onlyShopping) "Showing list" else "Filter",
+                            selected = onlyShopping,
+                            onClick = { onlyShopping = !onlyShopping }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        KithTextField(
+                            value = quickGrocery,
+                            onValueChange = { quickGrocery = it },
+                            label = "Add item (e.g. Milk, bread)",
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("quick_grocery_input")
+                        )
+                        KithPrimaryButton(
+                            text = "Add",
+                            enabled = quickGrocery.isNotBlank(),
+                            onClick = {
+                                val clean = quickGrocery.trim()
+                                if (clean.isNotEmpty()) {
+                                    onQuickAddShoppingItem(clean)
+                                    quickGrocery = ""
+                                }
+                            },
+                            modifier = Modifier.testTag("quick_grocery_add_button")
+                        )
+                    }
+                }
+            }
+        }
+        }
+
         item(key = "bucket_filters") {
             KithPillTabBar(
                 options = listOf(

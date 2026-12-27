@@ -384,7 +384,7 @@ private fun saveAndShareChatFile(
         }
         context.startActivity(Intent.createChooser(intent, "Open or share $safeName"))
     }.onFailure {
-        Toast.makeText(context, "Saved temporarily — unable to open this file type.", Toast.LENGTH_SHORT).show()
+        com.example.ui.components.KithNoticeBus.error("Saved temporarily — unable to open this file type.")
     }
 }
 

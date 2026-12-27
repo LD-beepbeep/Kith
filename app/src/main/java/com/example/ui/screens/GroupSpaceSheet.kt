@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.components.KithSheetDragHandle
+import com.example.ui.components.rememberKithLockedSheetState
+
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -50,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.WeatherForecast
 import com.example.data.model.ChatMessage
@@ -67,6 +71,7 @@ import com.example.ui.components.KithTextField
 import com.example.ui.components.KithTonalPill
 import com.example.ui.components.CropAspectPreset
 import com.example.ui.components.PhotoCropDialog
+import com.example.ui.components.ZoomablePhotoDialog
 import com.example.ui.components.WeatherBadgePill
 import com.example.ui.components.formatEventDateTime
 import com.example.ui.theme.KithIcons
@@ -88,7 +93,7 @@ fun GroupSpaceDrawerSheet(
     isAdmin: Boolean,
     isBusy: Boolean,
     onPrepareCoverPhoto: (Uri, (String) -> Unit) -> Unit,
-    onUpdateGroup: (title: String, desc: String, iconKey: String, coverB64: String?, memberUids: List<String>) -> Unit,
+    onUpdateGroup: (title: String, desc: String, iconKey: String, coverB64: String?, memberUids: List<String>, includeAllMembers: Boolean) -> Unit,
     onDeleteGroup: () -> Unit,
     onOpenFriendProfile: (CircleMember) -> Unit,
     onOpenPlansTab: () -> Unit,
@@ -118,6 +123,7 @@ fun GroupSpaceDrawerSheet(
     var editIcon by remember(thread.id, thread.emoji) { mutableStateOf(thread.emoji) }
     var editCover by remember(thread.id, thread.coverPhotoB64) { mutableStateOf(thread.coverPhotoB64) }
     var editMembers by remember(thread.id, thread.memberUids) { mutableStateOf(thread.memberUids.toSet()) }
+    var editIncludeAll by remember(thread.id, thread.includeAllMembers) { mutableStateOf(thread.includeAllMembers) }
     var pendingCoverCropUri by remember { mutableStateOf<Uri?>(null) }
 
     val coverPicker = rememberLauncherForActivityResult(
@@ -146,7 +152,8 @@ fun GroupSpaceDrawerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberKithLockedSheetState(),
+        dragHandle = { KithSheetDragHandle(onDismiss = onDismiss) }
     ) {
         Column(
             modifier = Modifier
@@ -156,6 +163,14 @@ fun GroupSpaceDrawerSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            var zoomBannerPayload by remember { mutableStateOf<String?>(null) }
+            zoomBannerPayload?.let { payload ->
+                ZoomablePhotoDialog(
+                    photoPayload = payload,
+                    title = thread.title,
+                    onDismiss = { zoomBannerPayload = null }
+                )
+            }
             if (!thread.coverPhotoB64.isNullOrBlank()) {
                 Base64Photo(
                     base64 = thread.coverPhotoB64,
@@ -164,6 +179,8 @@ fun GroupSpaceDrawerSheet(
                         .fillMaxWidth()
                         .height(128.dp)
                         .clip(RoundedCornerShape(20.dp))
+                        .clickable { zoomBannerPayload = thread.coverPhotoB64 }
+                        .testTag("group_banner_zoom")
                 )
             }
 
@@ -411,22 +428,48 @@ fun GroupSpaceDrawerSheet(
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Text("Included friends", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            space.members.forEach { member ->
-                                val selected = member.userId in editMembers
-                                KithTonalPill(
-                                    text = if (member.userId == currentUserId) "You" else member.displayName,
-                                    selected = selected,
-                                    onClick = {
-                                        if (member.userId != currentUserId) {
-                                            editMembers = if (selected) editMembers - member.userId else editMembers + member.userId
-                                        }
-                                    }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Include all circle members", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    "Auto-adds new members and shares linked plans",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            androidx.compose.material3.Switch(
+                                checked = editIncludeAll,
+                                onCheckedChange = { checked ->
+                                    editIncludeAll = checked
+                                    if (checked) {
+                                        editMembers = space.members.map { it.userId }.toSet()
+                                    }
+                                },
+                                modifier = Modifier.testTag("edit_group_include_all_switch")
+                            )
+                        }
+                        if (!editIncludeAll) {
+                            Text("Included friends", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                space.members.forEach { member ->
+                                    val selected = member.userId in editMembers
+                                    KithTonalPill(
+                                        text = if (member.userId == currentUserId) "You" else member.displayName,
+                                        selected = selected,
+                                        onClick = {
+                                            if (member.userId != currentUserId) {
+                                                editMembers = if (selected) editMembers - member.userId else editMembers + member.userId
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                         KithPrimaryButton(
@@ -434,12 +477,18 @@ fun GroupSpaceDrawerSheet(
                             isLoading = isBusy,
                             enabled = editTitle.isNotBlank() && !isBusy,
                             onClick = {
+                                val finalUids = if (editIncludeAll) {
+                                    (space.members.map { it.userId } + currentUserId).distinct()
+                                } else {
+                                    (editMembers + currentUserId).toList()
+                                }
                                 onUpdateGroup(
                                     editTitle.trim(),
                                     editDesc.trim(),
                                     editIcon,
                                     editCover,
-                                    (editMembers + currentUserId).toList()
+                                    finalUids,
+                                    editIncludeAll
                                 )
                                 onDismiss()
                             },

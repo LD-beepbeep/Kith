@@ -30,6 +30,7 @@ enum class PostCommentType {
 
 enum class MomentMediaType(val label: String) {
     PHOTO("Photo"),
+    VIDEO("Video"),
     NOTE("Note"),
     MUSIC("Track"),
     VOICE("Voice");
@@ -246,6 +247,11 @@ data class UserAccount(
     val musicGenres: List<String> = emptyList(),
     val topArtists: List<String> = emptyList(),
     val spotifyProfileUrl: String? = null,
+    val nowSpinningTitle: String? = null,
+    val nowSpinningArtist: String? = null,
+    val nowSpinningUrl: String? = null,
+    val nowSpinningArtUrl: String? = null,
+    val spinningTracks: List<String> = emptyList(),
     val homeAddressLabel: String? = null,
     val homeLat: Double? = null,
     val homeLng: Double? = null,
@@ -253,6 +259,7 @@ data class UserAccount(
     val shareBattery: Boolean = false,
     val birthdayMonth: Int? = null,
     val birthdayDay: Int? = null,
+    val socialLinks: List<String> = emptyList(),
     val onboardingDone: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -333,6 +340,7 @@ data class CircleMember(
     val shareHomeAddress: Boolean = false,
     val birthdayMonth: Int? = null,
     val birthdayDay: Int? = null,
+    val socialLinks: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -371,13 +379,29 @@ data class MomentItem(
     val mediaType: String = MomentMediaType.NOTE.name,
     val caption: String = "",
     val mediaPreviewB64: String? = null,
+    val videoUrl: String? = null,
+    val videoDurationMs: Long? = null,
     val audioB64: String? = null,
     val audioDurationMs: Long? = null,
     val trackTitle: String? = null,
     val trackArtist: String? = null,
     val spotifyUrl: String? = null,
     val trackId: String? = null,
+    val trackArtUrl: String? = null,
+    val overlayText: String? = null,
+    val overlayX: Float = 0.5f,
+    val overlayY: Float = 0.45f,
+    val overlayScale: Float = 1f,
+    val musicX: Float = 0.5f,
+    val musicY: Float = 0.84f,
+    val musicScale: Float = 1f,
     val locationLabel: String? = null,
+    val locationX: Float = 0.5f,
+    val locationY: Float = 0.22f,
+    val locationScale: Float = 1f,
+    val mediaZoom: Float = 1f,
+    val mediaPanX: Float = 0f,
+    val mediaPanY: Float = 0f,
     val viewedByUids: List<String> = emptyList(),
     val reactionEntries: List<String> = emptyList(),
     val expiresAtEpochMs: Long = 0L,
@@ -400,6 +424,46 @@ data class MomentItem(
 
 @Keep
 @IgnoreExtraProperties
+data class StoryHighlight(
+    @DocumentId val id: String = "",
+    val circleId: String = "",
+    val ownerId: String = "",
+    val name: String = "",
+    val coverPhotoB64: String? = null,
+    val itemCount: Long = 0L,
+    val momentIds: List<String> = emptyList(),
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoryHighlightItem(
+    @DocumentId val id: String = "",
+    val highlightId: String = "",
+    val circleId: String = "",
+    val ownerId: String = "",
+    val mediaType: String = MomentMediaType.NOTE.name,
+    val caption: String = "",
+    val mediaPreviewB64: String? = null,
+    val videoUrl: String? = null,
+    val trackTitle: String? = null,
+    val trackArtist: String? = null,
+    val spotifyUrl: String? = null,
+    val trackArtUrl: String? = null,
+    val overlayText: String? = null,
+    val locationLabel: String? = null,
+    val savedAtEpochMs: Long = 0L,
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun mediaTypeEnum(): MomentMediaType = MomentMediaType.fromRaw(mediaType)
+}
+
+@Keep
+@IgnoreExtraProperties
 data class FeedPost(
     @DocumentId val id: String = "",
     val circleId: String = "",
@@ -413,6 +477,7 @@ data class FeedPost(
     val mediaType: String = PostMediaType.NOTE.name,
     val caption: String = "",
     val mediaPreviewB64: String? = null,
+    val extraPhotoPayloads: List<String> = emptyList(),
     val localVideoPath: String? = null,
     val videoUrl: String? = null,
     val videoDurationMs: Long? = null,
@@ -423,7 +488,11 @@ data class FeedPost(
     val trackId: String? = null,
     val trackArtUrl: String? = null,
     val locationLabel: String? = null,
+    val mediaZoom: Float = 1f,
+    val mediaPanX: Float = 0f,
+    val mediaPanY: Float = 0f,
     val likedByUids: List<String> = emptyList(),
+    val viewedByUids: List<String> = emptyList(),
     val reactionEntries: List<String> = emptyList(),
     val commentCount: Long = 0L,
     val expiresAtEpochMs: Long = 0L,
@@ -437,6 +506,11 @@ data class FeedPost(
         expiresAtEpochMs > 0L && expiresAtEpochMs <= nowMs
 
     fun isVisible(nowMs: Long = System.currentTimeMillis()): Boolean = !isExpired(nowMs)
+
+    fun allPhotoPayloads(): List<String> = buildList {
+        mediaPreviewB64?.takeIf { it.isNotBlank() }?.let { add(it) }
+        extraPhotoPayloads.forEach { if (it.isNotBlank()) add(it) }
+    }
 
     fun reactionsByKey(): Map<String, List<String>> =
         reactionEntries.mapNotNull { entry ->
@@ -507,6 +581,7 @@ data class ChatThread(
     val readReceiptEntries: List<String> = emptyList(),
     val typingEntries: List<String> = emptyList(),
     val memberUids: List<String> = emptyList(),
+    val includeAllMembers: Boolean = false,
     val lastMessageText: String = "",
     val lastSenderName: String = "",
     val lastMessageAt: Timestamp? = null,
@@ -611,6 +686,11 @@ data class CircleEvent(
 ) {
     fun categoryEnum(): EventCategory = EventCategory.fromRaw(category)
     fun statusEnum(): EventStatus = EventStatus.fromRaw(status)
+
+    fun isPrivateToSelected(): Boolean = invitedUids.isNotEmpty()
+    fun isParticipant(uid: String): Boolean =
+        uid == creatorId || uid in invitedUids || uid in goingUids || uid in maybeUids
+    fun canView(uid: String): Boolean = !isPrivateToSelected() || isParticipant(uid)
 
     fun parsedExpenses(): List<PlanExpense> =
         expenseEntries.mapNotNull { PlanExpense.decode(it) }

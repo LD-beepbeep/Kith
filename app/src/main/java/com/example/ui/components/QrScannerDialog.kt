@@ -221,6 +221,7 @@ fun QrScannerDialog(
                         modifier = Modifier.fillMaxSize()
                     )
 
+                    val scanSuccessColor = MaterialTheme.colorScheme.primary
                     // Subtle dark scrim + rounded scan cutout
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val boxSize = (minOf(size.width, size.height) * 0.66f).coerceIn(180f, 320f * density)
@@ -242,7 +243,7 @@ fun QrScannerDialog(
                         }
                         drawPath(scrim, color = Color.Black.copy(alpha = 0.58f))
                         drawRoundRect(
-                            color = if (scannedCode != null) Color(0xFF22C55E) else Color.White.copy(alpha = 0.92f),
+                            color = if (scannedCode != null) scanSuccessColor else Color.White.copy(alpha = 0.92f),
                             topLeft = Offset(left, top),
                             size = Size(boxSize, boxSize),
                             cornerRadius = CornerRadius(radius, radius),
@@ -252,52 +253,54 @@ fun QrScannerDialog(
 
                     AnimatedVisibility(
                         visible = scannedCode != null,
-                        enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                        enter = fadeIn() + scaleIn(initialScale = 0.88f),
                         modifier = Modifier.align(Alignment.Center)
                     ) {
+                        val extQr = com.example.ui.theme.LocalKithExtendedColors.current
                         Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = Color(0xE6111827),
-                            tonalElevation = 8.dp,
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            tonalElevation = 6.dp,
                             modifier = Modifier
                                 .padding(horizontal = 32.dp)
                                 .testTag("qr_scan_success_overlay")
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = Color(0xFF22C55E).copy(alpha = 0.18f),
+                                    color = extQr.sageBg,
                                     modifier = Modifier.size(60.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.CheckCircle,
                                             contentDescription = "Scan successful",
-                                            tint = Color(0xFF22C55E),
-                                            modifier = Modifier.size(36.dp)
+                                            tint = extQr.sageInk,
+                                            modifier = Modifier.size(34.dp)
                                         )
                                     }
                                 }
                                 Text(
-                                    text = "QR code scanned!",
+                                    text = "Invite code found",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Surface(
                                     shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.12f)
+                                    color = MaterialTheme.colorScheme.primaryContainer
                                 ) {
                                     Text(
                                         text = scannedCode.orEmpty(),
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF86EFAC),
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                     )
                                 }
                             }

@@ -115,4 +115,34 @@ class KithPlanningAndMediaUnitTest {
         assertEquals("supper", KithIcons.normalizeKey("Supper Club"))
         assertEquals("leaf", KithIcons.normalizeKey("unknown_key"))
     }
+
+    @Test
+    fun cloudinaryAssetParser_extractsPublicIdAndType() {
+        val video = com.example.data.CloudinaryUploader.parseCloudinaryAsset(
+            "https://res.cloudinary.com/demo/video/upload/v1700000000/kith/clip_123.mp4"
+        )
+        assertEquals("demo", video?.cloudName)
+        assertEquals("video", video?.resourceType)
+        assertEquals("kith/clip_123", video?.publicId)
+
+        val img = com.example.data.CloudinaryUploader.parseCloudinaryAsset(
+            "https://res.cloudinary.com/demo/image/upload/c_fill,w_480/v42/folder/photo.jpg"
+        )
+        assertEquals("demo", img?.cloudName)
+        assertEquals("image", img?.resourceType)
+        assertEquals("folder/photo", img?.publicId)
+    }
+
+    @Test
+    fun feedPost_allPhotoPayloadsCombinesMainAndExtras() {
+        val post = FeedPost(
+            mediaPreviewB64 = "https://example.com/1.jpg",
+            extraPhotoPayloads = listOf("https://example.com/2.jpg", "https://example.com/3.jpg", " ")
+        )
+        assertEquals(
+            listOf("https://example.com/1.jpg", "https://example.com/2.jpg", "https://example.com/3.jpg"),
+            post.allPhotoPayloads()
+        )
+    }
 }
+

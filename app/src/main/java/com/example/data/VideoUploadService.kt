@@ -54,6 +54,9 @@ class VideoUploadService : Service() {
         val linkedEventId = intent.getStringExtra(EXTRA_EVENT_ID)
         val linkedEventTitle = intent.getStringExtra(EXTRA_EVENT_TITLE)
         val expiresAtEpochMs = intent.getLongExtra(EXTRA_EXPIRES_AT, 0L)
+        val mediaZoom = intent.getFloatExtra(EXTRA_MEDIA_ZOOM, 1f).coerceIn(1f, 3f)
+        val mediaPanX = intent.getFloatExtra(EXTRA_MEDIA_PAN_X, 0f).coerceIn(-1f, 1f)
+        val mediaPanY = intent.getFloatExtra(EXTRA_MEDIA_PAN_Y, 0f).coerceIn(-1f, 1f)
         val memberUids = intent.getStringArrayListExtra(EXTRA_MEMBER_UIDS)?.toList().orEmpty()
         val useDataSaver = intent.getBooleanExtra(EXTRA_DATA_SAVER, false)
 
@@ -83,6 +86,9 @@ class VideoUploadService : Service() {
                     linkedEventId = linkedEventId,
                     linkedEventTitle = linkedEventTitle,
                     expiresAtEpochMs = expiresAtEpochMs,
+                    mediaZoom = mediaZoom,
+                    mediaPanX = mediaPanX,
+                    mediaPanY = mediaPanY,
                     memberUids = memberUids,
                     preset = if (useDataSaver) CompressionPreset.COMPACT else CompressionPreset.BALANCED
                 )
@@ -112,6 +118,9 @@ class VideoUploadService : Service() {
         linkedEventId: String?,
         linkedEventTitle: String?,
         expiresAtEpochMs: Long,
+        mediaZoom: Float,
+        mediaPanX: Float,
+        mediaPanY: Float,
         memberUids: List<String>,
         preset: CompressionPreset
     ) {
@@ -173,6 +182,9 @@ class VideoUploadService : Service() {
             videoUrl = cloudUrl,
             uploadStatus = uploadStatus,
             locationLabel = locationLabel,
+            mediaZoom = mediaZoom,
+            mediaPanX = mediaPanX,
+            mediaPanY = mediaPanY,
             linkedEventId = linkedEventId,
             linkedEventTitle = linkedEventTitle,
             expiresAtEpochMs = expiresAtEpochMs,
@@ -275,6 +287,9 @@ class VideoUploadService : Service() {
         private const val EXTRA_EVENT_ID = "extra_event_id"
         private const val EXTRA_EVENT_TITLE = "extra_event_title"
         private const val EXTRA_EXPIRES_AT = "extra_expires_at"
+        private const val EXTRA_MEDIA_ZOOM = "extra_media_zoom"
+        private const val EXTRA_MEDIA_PAN_X = "extra_media_pan_x"
+        private const val EXTRA_MEDIA_PAN_Y = "extra_media_pan_y"
         private const val EXTRA_MEMBER_UIDS = "extra_member_uids"
         private const val EXTRA_DATA_SAVER = "extra_data_saver"
 
@@ -295,6 +310,9 @@ class VideoUploadService : Service() {
                 item.linkedEventId?.let { putExtra(EXTRA_EVENT_ID, it) }
                 item.linkedEventTitle?.let { putExtra(EXTRA_EVENT_TITLE, it) }
                 putExtra(EXTRA_EXPIRES_AT, item.expiresAtEpochMs)
+                putExtra(EXTRA_MEDIA_ZOOM, item.mediaZoom)
+                putExtra(EXTRA_MEDIA_PAN_X, item.mediaPanX)
+                putExtra(EXTRA_MEDIA_PAN_Y, item.mediaPanY)
                 putStringArrayListExtra(EXTRA_MEMBER_UIDS, ArrayList(memberUids))
                 putExtra(EXTRA_DATA_SAVER, useDataSaver)
             }

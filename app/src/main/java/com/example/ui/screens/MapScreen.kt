@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
@@ -60,8 +64,11 @@ import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -121,6 +128,7 @@ import com.example.ui.components.BatteryBadgePill
 import com.example.ui.components.CropAspectPreset
 import com.example.ui.components.FreeStatusPill
 import com.example.ui.components.FriendAvatarBubble
+import com.example.ui.components.KithNoticeBus
 import com.example.ui.components.KithPrimaryButton
 import com.example.ui.components.KithSecondaryButton
 import com.example.ui.components.KithSurfaceCard
@@ -134,8 +142,10 @@ import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
 import com.example.ui.theme.LocalKithBottomNavPadding
 import com.example.ui.theme.LocalKithExtendedColors
+import com.example.ui.theme.LocalKithReducedMotion
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
@@ -150,6 +160,7 @@ private enum class MapFilter(
     val placeCategory: PlaceCategory? = null
 ) {
     ALL("All"),
+    FREE("Free now"),
     FRIENDS("Friends"),
     HOMES("Homes"),
     SAVED("Saved", PlaceCategory.FAVORITE),
@@ -162,6 +173,7 @@ private enum class MapFilter(
 
 private fun MapFilter.icon(): ImageVector = when (this) {
     MapFilter.ALL -> Icons.Rounded.Explore
+    MapFilter.FREE -> Icons.Rounded.Bolt
     MapFilter.FRIENDS -> Icons.Rounded.People
     MapFilter.HOMES -> Icons.Rounded.Home
     MapFilter.PLANS -> Icons.Rounded.CalendarMonth
@@ -216,32 +228,40 @@ private fun fitMapToPoints(mapView: MapView, points: List<GeoPoint>, fallback: G
     when {
         valid.isEmpty() -> {
             mapView.controller.animateTo(fallback)
-            mapView.controller.setZoom(12.5)
+            mapView.controller.setZoom(13.2)
         }
         valid.size == 1 -> {
             mapView.controller.animateTo(valid.first())
-            mapView.controller.setZoom(14.5)
+            mapView.controller.setZoom(14.8)
         }
         else -> {
             runCatching {
                 val box = BoundingBox.fromGeoPointsSafe(valid)
-                val latSpan = (box.latNorth - box.latSouth).coerceAtLeast(0.01)
-                val lonSpan = (box.lonEast - box.lonWest).coerceAtLeast(0.01)
+                val latSpan = (box.latNorth - box.latSouth)
+                val lonSpan = (box.lonEast - box.lonWest)
+                // If all pins are clustered in the same town/street, zoom right in cleanly
+                if (latSpan < 0.008 && lonSpan < 0.008) {
+                    mapView.controller.animateTo(box.centerWithDateLine)
+                    mapView.controller.setZoom(14.6)
+                    return@runCatching
+                }
+                val safeLatSpan = latSpan.coerceAtLeast(0.01)
+                val safeLonSpan = lonSpan.coerceAtLeast(0.01)
                 val padded = BoundingBox(
-                    (box.latNorth + latSpan * 0.25).coerceAtMost(85.0),
-                    (box.lonEast + lonSpan * 0.25).coerceAtMost(180.0),
-                    (box.latSouth - latSpan * 0.25).coerceAtLeast(-85.0),
-                    (box.lonWest - lonSpan * 0.25).coerceAtLeast(-180.0)
+                    (box.latNorth + safeLatSpan * 0.28).coerceAtMost(85.0),
+                    (box.lonEast + safeLonSpan * 0.28).coerceAtMost(180.0),
+                    (box.latSouth - safeLatSpan * 0.28).coerceAtLeast(-85.0),
+                    (box.lonWest - safeLonSpan * 0.28).coerceAtLeast(-180.0)
                 )
                 if (mapView.width > 0 && mapView.height > 0) {
-                    mapView.zoomToBoundingBox(padded, true, 120)
+                    mapView.zoomToBoundingBox(padded, true, 128)
                 } else {
                     mapView.controller.animateTo(padded.centerWithDateLine)
-                    mapView.controller.setZoom(12.0)
+                    mapView.controller.setZoom(13.2)
                 }
             }.onFailure {
                 mapView.controller.animateTo(valid.first())
-                mapView.controller.setZoom(12.5)
+                mapView.controller.setZoom(13.5)
             }
         }
     }
@@ -309,9 +329,17 @@ fun MapScreen(
     }
 
     val focusManager = LocalFocusManager.current
+    val reducedMotion = LocalKithReducedMotion.current
     var activeFilter by remember { mutableStateOf(MapFilter.ALL) }
     var searchQuery by remember { mutableStateOf("") }
-    var showLegend by remember { mutableStateOf(false) }
+    var useTopoMap by remember { mutableStateOf(false) }
+    val markerIconCache = remember {
+        object : LinkedHashMap<String, BitmapDrawable>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BitmapDrawable>?): Boolean =
+                size > 64
+        }
+    }
+    var lastMarkerSignature by remember { mutableStateOf<Int?>(null) }
     var showCheckInSheet by remember { mutableStateOf(false) }
     var showAddPlaceSheet by remember { mutableStateOf(false) }
     var draftPlaceLat by remember { mutableDoubleStateOf(me?.latitude ?: 51.5074) }
@@ -334,6 +362,9 @@ fun MapScreen(
     val sharingFriends = remember(space.members) {
         space.members.filter { it.locationSharing && !it.locationLabel.isNullOrBlank() }
     }
+    val freeSharingFriends = remember(sharingFriends) {
+        sharingFriends.filter { it.isFreeNow() }
+    }
     val homePinMembers = remember(space.members) {
         space.members.filter {
             it.shareHomeAddress &&
@@ -344,22 +375,36 @@ fun MapScreen(
     val pinnedEvents = remember(space.events) {
         space.events.filter { it.locationName.isNotBlank() && it.latitude != null && it.longitude != null }
     }
-    val filteredPlaces = remember(space.places, activeFilter) {
+    val filteredPlaces = remember(space.places, activeFilter, myCoords) {
         val cat = activeFilter.placeCategory
-        when {
+        val base = when {
             cat != null -> space.places.filter { it.categoryEnum() == cat }
             activeFilter == MapFilter.ALL -> space.places
             else -> emptyList()
         }
+        if (myCoords != null) {
+            base.sortedBy { TravelTimeHelper.distanceKm(myCoords.first, myCoords.second, it.latitude, it.longitude) }
+        } else base
     }
-    val showLiveFriends = activeFilter == MapFilter.ALL || activeFilter == MapFilter.FRIENDS
+    val showLiveFriends = activeFilter == MapFilter.ALL || activeFilter == MapFilter.FRIENDS || activeFilter == MapFilter.FREE
+    val displayedLiveFriends = remember(activeFilter, sharingFriends, freeSharingFriends, myCoords) {
+        val base = if (activeFilter == MapFilter.FREE) freeSharingFriends else sharingFriends
+        if (myCoords != null) {
+            base.sortedBy { f ->
+                val lat = f.latitude
+                val lng = f.longitude
+                if (lat != null && lng != null) TravelTimeHelper.distanceKm(myCoords.first, myCoords.second, lat, lng)
+                else Double.MAX_VALUE
+            }
+        } else base
+    }
     val showHomes = activeFilter == MapFilter.ALL || activeFilter == MapFilter.FRIENDS || activeFilter == MapFilter.HOMES
     val showEvents = activeFilter == MapFilter.ALL || activeFilter == MapFilter.PLANS
 
-    val visiblePoints = remember(showLiveFriends, showHomes, showEvents, sharingFriends, homePinMembers, filteredPlaces, pinnedEvents) {
+    val visiblePoints = remember(showLiveFriends, showHomes, showEvents, displayedLiveFriends, homePinMembers, filteredPlaces, pinnedEvents) {
         buildList {
             if (showLiveFriends) {
-                sharingFriends.forEach { f ->
+                displayedLiveFriends.forEach { f ->
                     if (f.latitude != null && f.longitude != null) add(GeoPoint(f.latitude, f.longitude))
                 }
             }
@@ -377,9 +422,10 @@ fun MapScreen(
         }
     }
 
-    val filterCounts = remember(sharingFriends, homePinMembers, space.places, pinnedEvents) {
+    val filterCounts = remember(sharingFriends, freeSharingFriends, homePinMembers, space.places, pinnedEvents) {
         mapOf(
             MapFilter.ALL to (sharingFriends.size + homePinMembers.size + space.places.size + pinnedEvents.size),
+            MapFilter.FREE to freeSharingFriends.size,
             MapFilter.FRIENDS to sharingFriends.size,
             MapFilter.HOMES to homePinMembers.size,
             MapFilter.SAVED to space.places.count { it.categoryEnum() == PlaceCategory.FAVORITE },
@@ -446,12 +492,33 @@ fun MapScreen(
     val freeRingColor = extColors.freeInk.toArgb()
     val defaultRingColor = MaterialTheme.colorScheme.primary.toArgb()
 
+    val mapBgColor = MaterialTheme.colorScheme.surfaceContainer.toArgb()
+    val mapLineColor = MaterialTheme.colorScheme.outlineVariant.toArgb()
+
     val mapView = remember {
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
-            controller.setZoom(12.5)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            setTilesScaledToDpi(true)
+            isHorizontalMapRepetitionEnabled = false
+            setBackgroundColor(mapBgColor)
+            overlayManager.tilesOverlay.loadingBackgroundColor = mapBgColor
+            overlayManager.tilesOverlay.loadingLineColor = mapLineColor
+            minZoomLevel = 3.0
+            maxZoomLevel = 19.5
+            controller.setZoom(13.8)
             controller.setCenter(initialCenter)
+        }
+    }
+
+    var didInitialAutoFit by remember(space.circle.id) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(visiblePoints.isNotEmpty(), space.circle.id) {
+        if (!didInitialAutoFit && visiblePoints.isNotEmpty()) {
+            mapView.post {
+                fitMapToPoints(mapView, visiblePoints, initialCenter)
+            }
+            didInitialAutoFit = true
         }
     }
 
@@ -478,13 +545,12 @@ fun MapScreen(
         if (granted) {
             onCheckInGps(pendingGpsNote)
             showCheckInSheet = false
+        } else {
+            KithNoticeBus.error("Location permission is needed to check in with GPS.")
         }
     }
 
-    val carouselFriends = if (showLiveFriends) sharingFriends else emptyList()
-    val carouselHomes = if (activeFilter == MapFilter.HOMES) homePinMembers else emptyList()
-    val carouselEvents = if (showEvents) pinnedEvents else emptyList()
-    val hasBottomCarousel = carouselFriends.isNotEmpty() || carouselHomes.isNotEmpty() || filteredPlaces.isNotEmpty() || carouselEvents.isNotEmpty()
+    val bottomNavPadding = LocalKithBottomNavPadding.current
 
     Column(
         modifier = Modifier
@@ -583,17 +649,73 @@ fun MapScreen(
                 .weight(1f)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                val markerSignature = remember(
+                    showLiveFriends,
+                    showHomes,
+                    showEvents,
+                    displayedLiveFriends,
+                    homePinMembers,
+                    filteredPlaces,
+                    pinnedEvents,
+                    placePinColor,
+                    eventPinColor,
+                    homePinColor,
+                    freeRingColor,
+                    defaultRingColor
+                ) {
+                    var h = 17
+                    h = 31 * h + if (showLiveFriends) 1 else 0
+                    h = 31 * h + if (showHomes) 1 else 0
+                    h = 31 * h + if (showEvents) 1 else 0
+                    h = 31 * h + placePinColor
+                    h = 31 * h + eventPinColor
+                    h = 31 * h + homePinColor
+                    h = 31 * h + freeRingColor
+                    h = 31 * h + defaultRingColor
+                    displayedLiveFriends.forEach { f ->
+                        h = 31 * h + f.userId.hashCode()
+                        h = 31 * h + f.latitude.hashCode()
+                        h = 31 * h + f.longitude.hashCode()
+                        h = 31 * h + (f.avatarPhotoB64?.hashCode() ?: 0)
+                        h = 31 * h + (f.locationNote?.hashCode() ?: 0)
+                        h = 31 * h + (f.freeStatusNote?.hashCode() ?: 0)
+                        h = 31 * h + (f.batteryPercent ?: -1)
+                        h = 31 * h + if (f.isFreeNow()) 1 else 0
+                        h = 31 * h + if (f.shareHomeAddress) 1 else 0
+                    }
+                    homePinMembers.forEach { m ->
+                        h = 31 * h + m.userId.hashCode()
+                        h = 31 * h + m.homeLat.hashCode()
+                        h = 31 * h + m.homeLng.hashCode()
+                    }
+                    filteredPlaces.forEach { p ->
+                        h = 31 * h + p.id.hashCode()
+                        h = 31 * h + p.latitude.hashCode()
+                        h = 31 * h + p.longitude.hashCode()
+                        h = 31 * h + p.category.hashCode()
+                        h = 31 * h + p.title.hashCode()
+                    }
+                    pinnedEvents.forEach { e ->
+                        h = 31 * h + e.id.hashCode()
+                        h = 31 * h + e.latitude.hashCode()
+                        h = 31 * h + e.longitude.hashCode()
+                        h = 31 * h + e.title.hashCode()
+                    }
+                    h
+                }
+
                 AndroidView(
                     factory = { mapView },
                     update = { view ->
+                        view.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                        if (lastMarkerSignature == markerSignature) return@AndroidView
+                        lastMarkerSignature = markerSignature
+
                         view.overlays.clear()
 
                         view.overlays.add(
                             MapEventsOverlay(object : MapEventsReceiver {
-                                override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                                    if (showLegend) showLegend = false
-                                    return false
-                                }
+                                override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean = false
                                 override fun longPressHelper(p: GeoPoint?): Boolean {
                                     if (p != null) {
                                         draftPlaceLat = p.latitude
@@ -605,15 +727,99 @@ fun MapScreen(
                             })
                         )
 
+                        // Pre-detect when a friend is at a saved place, plan, or home so we merge the icon
+                        // into a clean corner badge on the avatar pin instead of drawing overlapping markers.
+                        data class MergedPinBadge(
+                            val glyph: MapPinGlyph,
+                            val colorArgb: Int,
+                            val label: String
+                        )
+                        val mergedHomeUserIds = mutableSetOf<String>()
+                        val mergedPlaceIds = mutableSetOf<String>()
+                        val mergedEventIds = mutableSetOf<String>()
+                        val badgeByFriendId = mutableMapOf<String, MergedPinBadge>()
+                        val friendPositions = mutableListOf<Pair<Double, Double>>()
+
+                        if (showLiveFriends) {
+                            displayedLiveFriends.forEach { friend ->
+                                val lat = friend.latitude ?: return@forEach
+                                val lng = friend.longitude ?: return@forEach
+                                friendPositions.add(lat to lng)
+
+                                val nearbyPlace = filteredPlaces
+                                    .mapNotNull { place ->
+                                        val d = TravelTimeHelper.distanceKm(lat, lng, place.latitude, place.longitude)
+                                        if (d <= 0.15) place to d else null
+                                    }
+                                    .minByOrNull { it.second }
+                                    ?.first
+
+                                val nearbyEvent = if (showEvents) {
+                                    pinnedEvents
+                                        .mapNotNull { ev ->
+                                            val eLat = ev.latitude ?: return@mapNotNull null
+                                            val eLng = ev.longitude ?: return@mapNotNull null
+                                            val d = TravelTimeHelper.distanceKm(lat, lng, eLat, eLng)
+                                            if (d <= 0.15) ev to d else null
+                                        }
+                                        .minByOrNull { it.second }
+                                        ?.first
+                                } else null
+
+                                val atHome = friend.shareHomeAddress &&
+                                    friend.homeLat != null && friend.homeLng != null &&
+                                    TravelTimeHelper.distanceKm(lat, lng, friend.homeLat, friend.homeLng) <= 0.15
+
+                                when {
+                                    nearbyPlace != null -> {
+                                        val placeGlyph = when (nearbyPlace.categoryEnum()) {
+                                            PlaceCategory.RESTAURANT -> MapPinGlyph.FOOD
+                                            PlaceCategory.VENUE -> MapPinGlyph.VENUE
+                                            PlaceCategory.HOLIDAY -> MapPinGlyph.TRIP
+                                            PlaceCategory.WISHLIST -> MapPinGlyph.WISHLIST
+                                            PlaceCategory.FAVORITE -> MapPinGlyph.SAVED
+                                        }
+                                        mergedPlaceIds += nearbyPlace.id
+                                        badgeByFriendId[friend.userId] = MergedPinBadge(
+                                            glyph = placeGlyph,
+                                            colorArgb = placePinColor,
+                                            label = nearbyPlace.title
+                                        )
+                                    }
+                                    nearbyEvent != null -> {
+                                        mergedEventIds += nearbyEvent.id
+                                        badgeByFriendId[friend.userId] = MergedPinBadge(
+                                            glyph = MapPinGlyph.PLAN,
+                                            colorArgb = eventPinColor,
+                                            label = nearbyEvent.title
+                                        )
+                                    }
+                                    atHome -> {
+                                        mergedHomeUserIds += friend.userId
+                                        badgeByFriendId[friend.userId] = MergedPinBadge(
+                                            glyph = MapPinGlyph.HOME,
+                                            colorArgb = homePinColor,
+                                            label = "Home"
+                                        )
+                                    }
+                                }
+                                if (atHome) mergedHomeUserIds += friend.userId
+                            }
+                        }
+
                         if (showHomes) {
                             homePinMembers.forEach { member ->
+                                if (member.userId in mergedHomeUserIds) return@forEach
                                 val hLat = member.homeLat ?: return@forEach
                                 val hLng = member.homeLng ?: return@forEach
+                                val cacheKey = "p_HOME_$homePinColor"
                                 val marker = Marker(view).apply {
                                     position = GeoPoint(hLat, hLng)
                                     title = "${member.displayName}'s home"
                                     snippet = member.homeAddressLabel
-                                    icon = createPinDrawable(context, homePinColor, "H")
+                                    icon = markerIconCache.getOrPut(cacheKey) {
+                                        createVectorPinDrawable(context, homePinColor, MapPinGlyph.HOME)
+                                    }
                                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                                     setOnMarkerClickListener { _, _ ->
                                         selectedFriend = member
@@ -624,41 +830,23 @@ fun MapScreen(
                             }
                         }
 
-                        if (showLiveFriends) {
-                            sharingFriends.forEach { friend ->
-                                val lat = friend.latitude ?: return@forEach
-                                val lng = friend.longitude ?: return@forEach
-                                val isFree = friend.isFreeNow()
-                                val batteryLabel = if (friend.shareBattery && friend.batteryPercent != null) {
-                                    "${friend.batteryPercent}%"
-                                } else null
-                                val marker = Marker(view).apply {
-                                    position = GeoPoint(lat, lng)
-                                    title = friend.displayName
-                                    snippet = friend.locationLabel
-                                    icon = createFriendAvatarPin(
-                                        context = context,
-                                        photoB64 = friend.avatarPhotoB64,
-                                        fallbackInitial = friend.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "F",
-                                        ringColorArgb = if (isFree) freeRingColor else defaultRingColor,
-                                        batteryLabel = batteryLabel
-                                    )
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                                    setOnMarkerClickListener { _, _ ->
-                                        selectedFriend = friend
-                                        true
-                                    }
-                                }
-                                view.overlays.add(marker)
-                            }
-                        }
-
                         filteredPlaces.forEach { place ->
+                            if (place.id in mergedPlaceIds) return@forEach
+                            val glyph = when (place.categoryEnum()) {
+                                PlaceCategory.RESTAURANT -> MapPinGlyph.FOOD
+                                PlaceCategory.VENUE -> MapPinGlyph.VENUE
+                                PlaceCategory.HOLIDAY -> MapPinGlyph.TRIP
+                                PlaceCategory.WISHLIST -> MapPinGlyph.WISHLIST
+                                PlaceCategory.FAVORITE -> MapPinGlyph.SAVED
+                            }
+                            val cacheKey = "p_${glyph.name}_$placePinColor"
                             val marker = Marker(view).apply {
                                 position = GeoPoint(place.latitude, place.longitude)
                                 title = place.title
                                 snippet = place.categoryEnum().label
-                                icon = createPinDrawable(context, placePinColor, place.categoryEnum().label.firstOrNull()?.uppercase() ?: "S")
+                                icon = markerIconCache.getOrPut(cacheKey) {
+                                    createVectorPinDrawable(context, placePinColor, glyph)
+                                }
                                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                                 setOnMarkerClickListener { _, _ ->
                                     selectedPlace = place
@@ -670,16 +858,77 @@ fun MapScreen(
 
                         if (showEvents) {
                             pinnedEvents.forEach { ev ->
-                                val lat = ev.latitude ?: return@forEach
-                                val lng = ev.longitude ?: return@forEach
+                                if (ev.id in mergedEventIds) return@forEach
+                                val rawLat = ev.latitude ?: return@forEach
+                                val rawLng = ev.longitude ?: return@forEach
+                                val collides = friendPositions.any { (fLat, fLng) ->
+                                    kotlin.math.abs(fLat - rawLat) < 0.0005 && kotlin.math.abs(fLng - rawLng) < 0.0005
+                                }
+                                val displayLat = if (collides) rawLat + 0.0008 else rawLat
+                                val displayLng = if (collides) rawLng + 0.0011 else rawLng
+                                val cacheKey = "p_PLAN_$eventPinColor"
                                 val marker = Marker(view).apply {
-                                    position = GeoPoint(lat, lng)
+                                    position = GeoPoint(displayLat, displayLng)
                                     title = ev.title
                                     snippet = ev.locationName
-                                    icon = createPinDrawable(context, eventPinColor, "P")
+                                    icon = markerIconCache.getOrPut(cacheKey) {
+                                        createVectorPinDrawable(context, eventPinColor, MapPinGlyph.PLAN)
+                                    }
                                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                                     setOnMarkerClickListener { _, _ ->
                                         selectedEventPin = ev
+                                        true
+                                    }
+                                }
+                                view.overlays.add(marker)
+                            }
+                        }
+
+                        // Always draw live friend avatars LAST so they remain clearly visible on top of all pins
+                        if (showLiveFriends) {
+                            displayedLiveFriends.forEach { friend ->
+                                val lat = friend.latitude ?: return@forEach
+                                val lng = friend.longitude ?: return@forEach
+                                val mergedBadge = badgeByFriendId[friend.userId]
+                                val isFree = friend.isFreeNow()
+                                val batteryLabel = if (friend.shareBattery && friend.batteryPercent != null) {
+                                    "${friend.batteryPercent}%"
+                                } else null
+                                val bubbleText = when {
+                                    isFree && !friend.freeStatusNote.isNullOrBlank() -> friend.freeStatusNote!!.take(18)
+                                    isFree -> "Free now"
+                                    !friend.locationNote.isNullOrBlank() -> friend.locationNote!!.take(18)
+                                    friend.locationUpdatedAt != null -> formatRelativeTime(friend.locationUpdatedAt).take(14)
+                                    else -> null
+                                }
+                                val ringColor = if (isFree) freeRingColor else defaultRingColor
+                                val cacheKey = "f_${friend.userId}_${friend.avatarPhotoB64?.hashCode() ?: 0}_${ringColor}_${batteryLabel}_${bubbleText}_${mergedBadge?.glyph?.name}_${mergedBadge?.colorArgb}"
+                                val drawable = markerIconCache.getOrPut(cacheKey) {
+                                    createFriendAvatarPin(
+                                        context = context,
+                                        photoB64 = friend.avatarPhotoB64,
+                                        fallbackInitial = friend.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "F",
+                                        ringColorArgb = ringColor,
+                                        batteryLabel = batteryLabel,
+                                        statusBubble = bubbleText,
+                                        badgeGlyph = mergedBadge?.glyph,
+                                        badgeColorArgb = mergedBadge?.colorArgb ?: homePinColor
+                                    )
+                                }
+                                val marker = Marker(view).apply {
+                                    position = GeoPoint(lat, lng)
+                                    title = if (mergedBadge != null) "${friend.displayName} (${mergedBadge.label})" else friend.displayName
+                                    snippet = buildString {
+                                        append(friend.locationLabel.orEmpty())
+                                        if (!bubbleText.isNullOrBlank()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append(bubbleText)
+                                        }
+                                    }
+                                    icon = drawable
+                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                    setOnMarkerClickListener { _, _ ->
+                                        selectedFriend = friend
                                         true
                                     }
                                 }
@@ -738,56 +987,31 @@ fun MapScreen(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(
-                            onClick = { showLegend = !showLegend },
-                            shape = CircleShape,
-                            color = if (showLegend) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f),
-                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("map_legend_toggle")
+                    Surface(
+                        onClick = {
+                            useTopoMap = !useTopoMap
+                            mapView.setTileSource(if (useTopoMap) TileSourceFactory.OpenTopo else TileSourceFactory.MAPNIK)
+                            mapView.invalidate()
+                            KithNoticeBus.show(if (useTopoMap) "Topo map view" else "Street map view")
+                        },
+                        shape = CircleShape,
+                        color = if (useTopoMap) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("map_style_toggle")
+                    ) {
+                        Box(
+                            modifier = Modifier.size(40.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier.size(40.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Layers,
-                                    contentDescription = "Pin legend",
-                                    tint = if (showLegend) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = showLegend,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically()
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-                                shadowElevation = 3.dp
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    MapLegendRow(color = Color(freeRingColor), label = "Free now")
-                                    MapLegendRow(color = Color(defaultRingColor), label = "Saved spot / Live")
-                                    MapLegendRow(color = Color(homePinColor), label = "Home (H)")
-                                    MapLegendRow(color = Color(eventPinColor), label = "Plan (P)")
-                                    Text(
-                                        text = "Long-press map to pin",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = if (useTopoMap) Icons.Rounded.Terrain else Icons.Rounded.Map,
+                                contentDescription = if (useTopoMap) "Switch to street map" else "Switch to topo map",
+                                tint = if (useTopoMap) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
                 }
@@ -934,17 +1158,21 @@ fun MapScreen(
                     }
                 }
 
-                // Bottom floating controls: Check In / Save Spot (left) + Fit All & Recenter (right)
-                val controlsBottomPad = if (hasBottomCarousel) 12.dp else 12.dp + LocalKithBottomNavPadding.current
+                // Bottom floating controls: Check In / Save (left) + Fit All & Recenter (right)
+                val controlsBottomPad = 12.dp
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = controlsBottomPad),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Surface(
                             onClick = { if (!isBusy) showCheckInSheet = true },
                             shape = CircleShape,
@@ -956,21 +1184,23 @@ fun MapScreen(
                                 .testTag("map_check_in_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.EditLocationAlt,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "Check In",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -992,22 +1222,24 @@ fun MapScreen(
                                 .testTag("pin_place_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.AddLocationAlt,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Save Spot",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = "Save",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimary,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1069,249 +1301,7 @@ fun MapScreen(
             }
         }
 
-        // Bottom quick-jump carousel: live friends, homes, saved spots & plans
-        val bottomNavPadding = LocalKithBottomNavPadding.current
-        if (hasBottomCarousel) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 8.dp + bottomNavPadding)
-            ) {
-                items(carouselFriends, key = { "friend_${it.userId}" }) { friend ->
-                    val batteryStr = if (friend.shareBattery && friend.batteryPercent != null) {
-                        "${friend.batteryPercent}%"
-                    } else null
-                    val eta = if (friend.userId != currentUserId && myCoords != null && friend.latitude != null && friend.longitude != null) {
-                        TravelTimeHelper.formatEta(myCoords.first, myCoords.second, friend.latitude, friend.longitude, defaultTravelMode)
-                    } else null
-                    KithSurfaceCard(
-                        onClick = {
-                            val lat = friend.latitude
-                            val lng = friend.longitude
-                            if (lat != null && lng != null) {
-                                mapView.controller.animateTo(GeoPoint(lat, lng))
-                                mapView.controller.setZoom(15.0)
-                            }
-                            selectedFriend = friend
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            FriendAvatarBubble(
-                                iconKey = friend.avatarEmoji,
-                                photoB64 = friend.avatarPhotoB64,
-                                size = 38.dp,
-                                isFreeNow = friend.isFreeNow()
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = friend.displayName,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1
-                                    )
-                                    if (batteryStr != null) {
-                                        Text(
-                                            text = batteryStr,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = buildString {
-                                        append(friend.locationLabel)
-                                        append(" · ")
-                                        append(eta ?: formatRelativeTime(friend.locationUpdatedAt))
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                items(carouselHomes, key = { "home_${it.userId}" }) { homeOwner ->
-                    val eta = if (homeOwner.userId != currentUserId && myCoords != null && homeOwner.homeLat != null && homeOwner.homeLng != null) {
-                        TravelTimeHelper.formatEta(myCoords.first, myCoords.second, homeOwner.homeLat, homeOwner.homeLng, defaultTravelMode)
-                    } else null
-                    KithSurfaceCard(
-                        onClick = {
-                            val lat = homeOwner.homeLat
-                            val lng = homeOwner.homeLng
-                            if (lat != null && lng != null) {
-                                mapView.controller.animateTo(GeoPoint(lat, lng))
-                                mapView.controller.setZoom(15.5)
-                            }
-                            selectedFriend = homeOwner
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Home,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "${homeOwner.displayName}'s home",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = eta ?: homeOwner.homeAddressLabel.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                items(filteredPlaces, key = { "place_${it.id}" }) { place ->
-                    val eta = if (myCoords != null) {
-                        TravelTimeHelper.formatEta(myCoords.first, myCoords.second, place.latitude, place.longitude, defaultTravelMode)
-                    } else null
-                    KithSurfaceCard(
-                        onClick = {
-                            mapView.controller.animateTo(GeoPoint(place.latitude, place.longitude))
-                            mapView.controller.setZoom(15.0)
-                            selectedPlace = place
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (!place.photoB64.isNullOrBlank()) {
-                                Base64Photo(
-                                    base64 = place.photoB64,
-                                    contentDescription = place.title,
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                )
-                            } else {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(38.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = KithIcons.placeIcon(place.category),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = place.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = buildString {
-                                        append(place.categoryEnum().label)
-                                        append(" · ")
-                                        if (eta != null) append(eta) else append("${place.upvotedByUids.size} votes")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-
-                items(carouselEvents, key = { "event_${it.id}" }) { ev ->
-                    val eta = if (myCoords != null && ev.latitude != null && ev.longitude != null) {
-                        TravelTimeHelper.formatEta(myCoords.first, myCoords.second, ev.latitude, ev.longitude, defaultTravelMode)
-                    } else null
-                    KithSurfaceCard(
-                        onClick = {
-                            val lat = ev.latitude
-                            val lng = ev.longitude
-                            if (lat != null && lng != null) {
-                                mapView.controller.animateTo(GeoPoint(lat, lng))
-                                mapView.controller.setZoom(15.0)
-                            }
-                            selectedEventPin = ev
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = extColors.sageBg,
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CalendarMonth,
-                                        contentDescription = null,
-                                        tint = extColors.sageInk,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = ev.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = eta ?: ev.locationName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Spacer(modifier = Modifier.height(bottomNavPadding + 8.dp))
     }
 
     // Check-In Sheet (city-level "I'm here right now")
@@ -1459,7 +1449,8 @@ fun MapScreen(
         ModalBottomSheet(
             onDismissRequest = { showAddPlaceSheet = false },
             containerColor = MaterialTheme.colorScheme.background,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = com.example.ui.components.rememberKithLockedSheetState(),
+            dragHandle = { com.example.ui.components.KithSheetDragHandle(onDismiss = { showAddPlaceSheet = false }) }
         ) {
             Column(
                 modifier = Modifier
@@ -1735,7 +1726,8 @@ fun MapScreen(
         ModalBottomSheet(
             onDismissRequest = { editingPlace = null },
             containerColor = MaterialTheme.colorScheme.background,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = com.example.ui.components.rememberKithLockedSheetState(),
+            dragHandle = { com.example.ui.components.KithSheetDragHandle(onDismiss = { editingPlace = null }) }
         ) {
             Column(
                 modifier = Modifier
@@ -1848,13 +1840,16 @@ fun MapScreen(
 
         ModalBottomSheet(
             onDismissRequest = { selectedFriend = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.background
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
+                    .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -2151,32 +2146,131 @@ fun MapScreen(
     }
 }
 
-@Composable
-private fun MapLegendRow(color: Color, label: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+private enum class MapPinGlyph { HOME, FOOD, VENUE, TRIP, WISHLIST, SAVED, PLAN }
+
+private fun drawPinGlyph(canvas: Canvas, glyph: MapPinGlyph, cx: Float, cy: Float, r: Float, colorArgb: Int) {
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorArgb
+        style = Paint.Style.FILL
+    }
+    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorArgb
+        style = Paint.Style.STROKE
+        strokeWidth = r * 0.19f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    when (glyph) {
+        MapPinGlyph.HOME -> {
+            val house = Path().apply {
+                moveTo(cx, cy - r * 0.85f)
+                lineTo(cx + r * 0.90f, cy - r * 0.05f)
+                lineTo(cx + r * 0.62f, cy - r * 0.05f)
+                lineTo(cx + r * 0.62f, cy + r * 0.78f)
+                lineTo(cx + r * 0.18f, cy + r * 0.78f)
+                lineTo(cx + r * 0.18f, cy + r * 0.25f)
+                lineTo(cx - r * 0.18f, cy + r * 0.25f)
+                lineTo(cx - r * 0.18f, cy + r * 0.78f)
+                lineTo(cx - r * 0.62f, cy + r * 0.78f)
+                lineTo(cx - r * 0.62f, cy - r * 0.05f)
+                lineTo(cx - r * 0.90f, cy - r * 0.05f)
+                close()
+            }
+            canvas.drawPath(house, fill)
+        }
+        MapPinGlyph.FOOD -> {
+            // Fork (left)
+            canvas.drawLine(cx - r * 0.42f, cy - r * 0.78f, cx - r * 0.42f, cy + r * 0.78f, stroke)
+            canvas.drawLine(cx - r * 0.68f, cy - r * 0.78f, cx - r * 0.68f, cy - r * 0.22f, stroke)
+            canvas.drawLine(cx - r * 0.16f, cy - r * 0.78f, cx - r * 0.16f, cy - r * 0.22f, stroke)
+            canvas.drawLine(cx - r * 0.68f, cy - r * 0.22f, cx - r * 0.16f, cy - r * 0.22f, stroke)
+            // Knife (right)
+            canvas.drawLine(cx + r * 0.42f, cy - r * 0.72f, cx + r * 0.42f, cy + r * 0.78f, stroke)
+            val blade = Path().apply {
+                moveTo(cx + r * 0.42f, cy - r * 0.80f)
+                quadTo(cx + r * 0.85f, cy - r * 0.30f, cx + r * 0.42f, cy + r * 0.08f)
+                close()
+            }
+            canvas.drawPath(blade, fill)
+        }
+        MapPinGlyph.VENUE -> {
+            // Eighth-note music icon
+            canvas.drawCircle(cx - r * 0.35f, cy + r * 0.46f, r * 0.28f, fill)
+            canvas.drawCircle(cx + r * 0.42f, cy + r * 0.30f, r * 0.28f, fill)
+            canvas.drawLine(cx - r * 0.12f, cy + r * 0.44f, cx - r * 0.12f, cy - r * 0.56f, stroke)
+            canvas.drawLine(cx + r * 0.65f, cy + r * 0.28f, cx + r * 0.65f, cy - r * 0.72f, stroke)
+            val beam = Path().apply {
+                moveTo(cx - r * 0.18f, cy - r * 0.56f)
+                lineTo(cx + r * 0.72f, cy - r * 0.74f)
+                lineTo(cx + r * 0.72f, cy - r * 0.44f)
+                lineTo(cx - r * 0.18f, cy - r * 0.26f)
+                close()
+            }
+            canvas.drawPath(beam, fill)
+        }
+        MapPinGlyph.TRIP -> {
+            // Simple crisp airplane silhouette
+            val plane = Path().apply {
+                moveTo(cx, cy - r * 0.85f)
+                lineTo(cx + r * 0.18f, cy - r * 0.20f)
+                lineTo(cx + r * 0.85f, cy + r * 0.15f)
+                lineTo(cx + r * 0.85f, cy + r * 0.34f)
+                lineTo(cx + r * 0.16f, cy + r * 0.14f)
+                lineTo(cx + r * 0.16f, cy + r * 0.56f)
+                lineTo(cx + r * 0.44f, cy + r * 0.76f)
+                lineTo(cx + r * 0.44f, cy + r * 0.90f)
+                lineTo(cx, cy + r * 0.76f)
+                lineTo(cx - r * 0.44f, cy + r * 0.90f)
+                lineTo(cx - r * 0.44f, cy + r * 0.76f)
+                lineTo(cx - r * 0.16f, cy + r * 0.56f)
+                lineTo(cx - r * 0.16f, cy + r * 0.14f)
+                lineTo(cx - r * 0.85f, cy + r * 0.34f)
+                lineTo(cx - r * 0.85f, cy + r * 0.15f)
+                lineTo(cx - r * 0.18f, cy - r * 0.20f)
+                close()
+            }
+            canvas.drawPath(plane, fill)
+        }
+        MapPinGlyph.WISHLIST -> {
+            val heart = Path().apply {
+                moveTo(cx, cy + r * 0.74f)
+                cubicTo(cx - r * 1.15f, cy + r * 0.08f, cx - r * 0.82f, cy - r * 0.92f, cx, cy - r * 0.26f)
+                cubicTo(cx + r * 0.82f, cy - r * 0.92f, cx + r * 1.15f, cy + r * 0.08f, cx, cy + r * 0.74f)
+                close()
+            }
+            canvas.drawPath(heart, fill)
+        }
+        MapPinGlyph.SAVED -> {
+            // Five-point star
+            val star = Path()
+            for (i in 0 until 10) {
+                val angle = Math.toRadians(-90.0 + i * 36.0)
+                val rad = if (i % 2 == 0) r * 0.86f else r * 0.38f
+                val px = cx + (Math.cos(angle) * rad).toFloat()
+                val py = cy + (Math.sin(angle) * rad).toFloat()
+                if (i == 0) star.moveTo(px, py) else star.lineTo(px, py)
+            }
+            star.close()
+            canvas.drawPath(star, fill)
+        }
+        MapPinGlyph.PLAN -> {
+            // Crisp calendar icon
+            val rect = RectF(cx - r * 0.68f, cy - r * 0.50f, cx + r * 0.68f, cy + r * 0.70f)
+            canvas.drawRoundRect(rect, r * 0.18f, r * 0.18f, stroke)
+            canvas.drawLine(cx - r * 0.68f, cy - r * 0.14f, cx + r * 0.68f, cy - r * 0.14f, stroke)
+            canvas.drawLine(cx - r * 0.34f, cy - r * 0.78f, cx - r * 0.34f, cy - r * 0.42f, stroke)
+            canvas.drawLine(cx + r * 0.34f, cy - r * 0.78f, cx + r * 0.34f, cy - r * 0.42f, stroke)
+            canvas.drawCircle(cx, cy + r * 0.28f, r * 0.15f, fill)
+        }
     }
 }
 
-private fun createPinDrawable(
+private fun createVectorPinDrawable(
     context: Context,
     fillColorArgb: Int,
-    badgeLetter: String
+    glyph: MapPinGlyph
 ): BitmapDrawable {
-    val sizePx = 92
+    val sizePx = 96
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val cx = sizePx / 2f
@@ -2194,18 +2288,11 @@ private fun createPinDrawable(
         color = fillColorArgb
         style = Paint.Style.FILL
     }
-    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
-        textSize = 30f
-        textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
-    }
 
-    canvas.drawCircle(cx, cy + 4f, 33f, shadowPaint)
-    canvas.drawCircle(cx, cy, 32f, borderPaint)
-    canvas.drawCircle(cx, cy, 26f, fillPaint)
-    val yOffset = cy - (textPaint.descent() + textPaint.ascent()) / 2f
-    canvas.drawText(badgeLetter, cx, yOffset, textPaint)
+    canvas.drawCircle(cx, cy + 4f, 34f, shadowPaint)
+    canvas.drawCircle(cx, cy, 33f, borderPaint)
+    canvas.drawCircle(cx, cy, 27f, fillPaint)
+    drawPinGlyph(canvas, glyph, cx, cy, 15.5f, android.graphics.Color.WHITE)
     return BitmapDrawable(context.resources, bitmap)
 }
 
@@ -2214,16 +2301,40 @@ private fun createFriendAvatarPin(
     photoB64: String?,
     fallbackInitial: String,
     ringColorArgb: Int,
-    batteryLabel: String?
+    batteryLabel: String?,
+    statusBubble: String? = null,
+    badgeGlyph: MapPinGlyph? = null,
+    badgeColorArgb: Int = android.graphics.Color.rgb(24, 24, 27)
 ): BitmapDrawable {
-    val widthPx = 112
-    val heightPx = 128
+    val hasBubble = !statusBubble.isNullOrBlank()
+    val widthPx = if (hasBubble) 216 else 124
+    val topOffset = if (hasBubble) 44f else 0f
+    val heightPx = (128f + topOffset).toInt()
     val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val cx = widthPx / 2f
-    val cy = 48f
+    val cy = 48f + topOffset
     val outerRadius = 42f
     val innerRadius = 35f
+
+    if (hasBubble && statusBubble != null) {
+        val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ringColorArgb
+            style = Paint.Style.FILL
+        }
+        val bubbleTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = 22f
+            textAlign = Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+        val textWidth = bubbleTextPaint.measureText(statusBubble)
+        val halfW = (textWidth / 2f + 16f).coerceIn(48f, widthPx / 2f - 6f)
+        val rect = RectF(cx - halfW, 4f, cx + halfW, 38f)
+        canvas.drawRoundRect(rect, 17f, 17f, bubblePaint)
+        val textY = rect.centerY() - (bubbleTextPaint.descent() + bubbleTextPaint.ascent()) / 2f
+        canvas.drawText(statusBubble, cx, textY, bubbleTextPaint)
+    }
 
     // Subtle pointer triangle at bottom
     val pointer = Path().apply {
@@ -2278,6 +2389,19 @@ private fun createFriendAvatarPin(
         canvas.drawCircle(cx, cy, innerRadius, bgPaint)
         val yOffset = cy - (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(fallbackInitial, cx, yOffset, textPaint)
+    }
+
+    // Merged Home / Saved Place / Plan icon badge neatly tucked on the bottom-right rim
+    if (badgeGlyph != null) {
+        val bx = cx + outerRadius * 0.78f
+        val by = cy + outerRadius * 0.62f
+        val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = badgeColorArgb
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(bx, by, 15.5f, whitePaint)
+        canvas.drawCircle(bx, by, 12.5f, badgeFill)
+        drawPinGlyph(canvas, badgeGlyph, bx, by, 7.4f, android.graphics.Color.WHITE)
     }
 
     if (!batteryLabel.isNullOrBlank()) {

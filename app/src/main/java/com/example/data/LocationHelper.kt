@@ -13,6 +13,7 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
@@ -35,53 +36,74 @@ object LocationHelper {
 
     @SuppressLint("MissingPermission")
     suspend fun fetchExactLocation(context: Context): Result<ResolvedLocation> =
-        withContext(Dispatchers.IO) {
-            try {
-                val client = LocationServices.getFusedLocationProviderClient(context)
-                val cts = CancellationTokenSource()
-                val highLoc: Location? = suspendCancellableCoroutine<Location?> { cont ->
-                    cont.invokeOnCancellation { cts.cancel() }
-                    client.getCurrentLocation(
-                        Priority.PRIORITY_HIGH_ACCURACY,
-                        cts.token
-                    ).addOnSuccessListener { loc ->
-                        if (cont.isActive) cont.resume(loc)
-                    }.addOnFailureListener {
-                        if (cont.isActive) cont.resume(null)
-                    }
-                }
-                val location: Location? = highLoc ?: suspendCancellableCoroutine<Location?> { cont ->
-                    val fallbackCts = CancellationTokenSource()
-                    cont.invokeOnCancellation { fallbackCts.cancel() }
-                    client.getCurrentLocation(
-                        Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                        fallbackCts.token
-                    ).addOnSuccessListener { loc ->
-                        if (cont.isActive) cont.resume(loc)
-                    }.addOnFailureListener {
-                        if (cont.isActive) cont.resume(null)
+        resolveLocationInternal(context, preferBalancedFirst = false)
+
+    @SuppressLint("MissingPermission")
+    suspend fun fetchAppOpenLocation(context: Context): Result<ResolvedLocation> =
+        resolveLocationInternal(context, preferBalancedFirst = true)
+
+    @SuppressLint("MissingPermission")
+    private suspend fun resolveLocationInternal(
+        context: Context,
+        preferBalancedFirst: Boolean
+    ): Result<ResolvedLocation> = withContext(Dispatchers.IO) {
+        try {
+            val client = LocationServices.getFusedLocationProviderClient(context)
+            suspend fun requestCurrent(priority: Int, timeoutMs: Long): Location? =
+                withTimeoutOrNull(timeoutMs) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        val cts = CancellationTokenSource()
+                        cont.invokeOnCancellation { cts.cancel() }
+                        client.getCurrentLocation(priority, cts.token)
+                            .addOnSuccessListener { loc ->
+                                if (cont.isActive) cont.resume(loc)
+                            }
+                            .addOnFailureListener {
+                                if (cont.isActive) cont.resume(null)
+                            }
                     }
                 }
 
-                if (location == null) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Location unavailable right now. Search for an address instead.")
-                    )
+            val location: Location? = if (preferBalancedFirst) {
+                requestCurrent(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4_500L)
+                    ?: requestCurrent(Priority.PRIORITY_HIGH_ACCURACY, 4_000L)
+            } else {
+                requestCurrent(Priority.PRIORITY_HIGH_ACCURACY, 6_000L)
+                    ?: requestCurrent(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4_000L)
+            } ?: withTimeoutOrNull(2_000L) {
+                suspendCancellableCoroutine<Location?> { cont ->
+                    client.lastLocation
+                        .addOnSuccessListener { loc ->
+                            if (cont.isActive) cont.resume(loc)
+                        }
+                        .addOnFailureListener {
+                            if (cont.isActive) cont.resume(null)
+                        }
                 }
-
-                val label = reverseGeocodeLabel(context, location.latitude, location.longitude)
-                Result.success(
-                    ResolvedLocation(
-                        latitude = location.latitude,
-                        longitude = location.longitude,
-                        label = label,
-                        shortLabel = label
-                    )
-                )
-            } catch (e: Exception) {
-                Result.failure(e)
             }
+
+            if (location == null) {
+                return@withContext Result.failure(
+                    IllegalStateException("Location unavailable right now. Search for an address instead.")
+                )
+            }
+
+            val label = withTimeoutOrNull(3_000L) {
+                reverseGeocodeLabel(context, location.latitude, location.longitude)
+            } ?: String.format(Locale.US, "%.4f, %.4f", location.latitude, location.longitude)
+
+            Result.success(
+                ResolvedLocation(
+                    latitude = location.latitude,
+                    longitude = location.longitude,
+                    label = label,
+                    shortLabel = label
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
         }
+    }
 
     // Keep alias for existing callers
     suspend fun fetchCoarseLocation(context: Context): Result<ResolvedLocation> =

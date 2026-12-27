@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -51,10 +53,20 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.ui.theme.LocalKithHapticsEnabled
 import com.example.ui.theme.LocalKithReducedMotion
 
 object KithSpacing {
@@ -64,6 +76,28 @@ object KithSpacing {
     val lg = 16.dp
     val xl = 20.dp
     val xxl = 28.dp
+}
+
+class KithHaptics(
+    private val enabled: Boolean,
+    private val perform: (HapticFeedbackType) -> Unit
+) {
+    fun tap() {
+        if (enabled) perform(HapticFeedbackType.TextHandleMove)
+    }
+
+    fun confirm() {
+        if (enabled) perform(HapticFeedbackType.LongPress)
+    }
+}
+
+@Composable
+fun rememberKithHaptics(): KithHaptics {
+    val enabled = LocalKithHapticsEnabled.current
+    val feedback = LocalHapticFeedback.current
+    return remember(enabled, feedback) {
+        KithHaptics(enabled) { type -> feedback.performHapticFeedback(type) }
+    }
 }
 
 fun Modifier.kithPressScale(
@@ -76,8 +110,8 @@ fun Modifier.kithPressScale(
     val scale by animateFloatAsState(
         targetValue = if (enabled && isPressed && !reducedMotion) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            dampingRatio = 0.78f,
+            stiffness = 1800f
         ),
         label = "kith_press_scale"
     )
@@ -144,8 +178,12 @@ fun KithPrimaryButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val haptics = rememberKithHaptics()
     Button(
-        onClick = onClick,
+        onClick = {
+            haptics.tap()
+            onClick()
+        },
         enabled = enabled && !isLoading,
         shape = shape,
         interactionSource = interactionSource,
@@ -196,8 +234,12 @@ fun KithSecondaryButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val haptics = rememberKithHaptics()
     OutlinedButton(
-        onClick = onClick,
+        onClick = {
+            haptics.tap()
+            onClick()
+        },
         enabled = enabled,
         shape = shape,
         interactionSource = interactionSource,
@@ -241,17 +283,21 @@ fun KithTonalPill(
     val reducedMotion = LocalKithReducedMotion.current
     val animatedBg by animateColorAsState(
         targetValue = containerColor,
-        animationSpec = tween(if (reducedMotion) 0 else 180),
+        animationSpec = tween(if (reducedMotion) 0 else 110),
         label = "tonal_pill_bg"
     )
     val animatedFg by animateColorAsState(
         targetValue = contentColor,
-        animationSpec = tween(if (reducedMotion) 0 else 180),
+        animationSpec = tween(if (reducedMotion) 0 else 110),
         label = "tonal_pill_fg"
     )
 
+    val haptics = rememberKithHaptics()
     Surface(
-        onClick = onClick,
+        onClick = {
+            haptics.tap()
+            onClick()
+        },
         shape = CircleShape,
         color = animatedBg,
         border = BorderStroke(
@@ -302,6 +348,7 @@ fun <T> KithPillTabBar(
     scrollable: Boolean = false
 ) {
     val reducedMotion = LocalKithReducedMotion.current
+    val haptics = rememberKithHaptics()
 
     Surface(
         shape = CircleShape,
@@ -328,13 +375,13 @@ fun <T> KithPillTabBar(
                 val bg by animateColorAsState(
                     targetValue = if (isSelected) MaterialTheme.colorScheme.surfaceContainerLowest
                     else Color.Transparent,
-                    animationSpec = tween(if (reducedMotion) 0 else 180),
+                    animationSpec = tween(if (reducedMotion) 0 else 115),
                     label = "tab_bg"
                 )
                 val fg by animateColorAsState(
                     targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(if (reducedMotion) 0 else 180),
+                    animationSpec = tween(if (reducedMotion) 0 else 115),
                     label = "tab_fg"
                 )
 
@@ -343,14 +390,17 @@ fun <T> KithPillTabBar(
                     .let { base -> if (option.testTag != null) base.testTag(option.testTag) else base }
 
                 Surface(
-                    onClick = { onSelect(option.value) },
+                    onClick = {
+                        if (!isSelected) haptics.tap()
+                        onSelect(option.value)
+                    },
                     shape = CircleShape,
                     color = bg,
                     shadowElevation = if (isSelected) 1.dp else 0.dp,
                     modifier = itemModifier
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = if (scrollable) 12.dp else 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -589,3 +639,50 @@ fun KithErrorBanner(
         }
     }
 }
+
+/**
+ * Shared bottom sheet state helper using native Material 3 nested-scroll and velocity physics.
+ * Scrolls content first and dismisses smoothly when pulled past the top, flicked down,
+ * tapped outside, or closed with Back.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberKithLockedSheetState(
+    skipPartiallyExpanded: Boolean = true,
+    preventAccidentalDismiss: Boolean = false
+): SheetState {
+    return rememberModalBottomSheetState(
+        skipPartiallyExpanded = skipPartiallyExpanded,
+        confirmValueChange = { target ->
+            !preventAccidentalDismiss || target != SheetValue.Hidden
+        }
+    )
+}
+
+/**
+ * Clean, subtle drag handle pill for [androidx.compose.material3.ModalBottomSheet].
+ * Relies on Material 3's built-in finger-tracking drag physics so closing feels effortless.
+ */
+@Composable
+fun KithSheetDragHandle(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(26.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(38.dp)
+                .height(4.dp)
+                .background(
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                    shape = CircleShape
+                )
+        )
+    }
+}
+

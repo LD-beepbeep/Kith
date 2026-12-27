@@ -622,6 +622,7 @@ object KithThemeCatalog {
 }
 
 val LocalKithReducedMotion = staticCompositionLocalOf { false }
+val LocalKithHapticsEnabled = staticCompositionLocalOf { true }
 val LocalKithExtendedColors = staticCompositionLocalOf { KithThemeCatalog.lightPresets.first().extended }
 val LocalKithBottomNavPadding = staticCompositionLocalOf { 0.dp }
 
@@ -697,6 +698,7 @@ fun KithTheme(
 
     CompositionLocalProvider(
         LocalKithReducedMotion provides reducedMotion,
+        LocalKithHapticsEnabled provides settings.hapticsEnabled,
         LocalKithExtendedColors provides resolvedExtended
     ) {
         MaterialTheme(

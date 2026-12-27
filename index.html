@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#F6F3EC" />
   <title>Kith — Calm private circles for close friends &amp; family</title>
-  <meta name="description" content="Kith brings your Today Brief, group chats, polls, plans, bill splits, shared map, and memories together in calm invite-only circles. No algorithms, no ads." />
+  <meta name="description" content="Kith brings your Today Brief, group chats, polls, plans, bill splits, shared map, MusicBrainz taste, and Highlights together in calm invite-only circles. No algorithms, no ads." />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -25,7 +25,9 @@
 
       <nav class="header-nav" aria-label="Primary navigation">
         <a href="#showcase">Inside Kith</a>
-        <a href="#flow">Connected flow</a>
+        <a href="#flow">Flow</a>
+        <a href="#features">Features</a>
+        <a href="#faq">FAQ</a>
         <a href="#privacy">Privacy</a>
       </nav>
 
@@ -45,12 +47,12 @@
           <p class="hero-lead">
             Instead of scattering plans across noisy group chats, spreadsheets, and camera rolls,
             Kith keeps your closest circles calm and connected — one place for what is happening today,
-            what you are voting on, and the memories you keep.
+            what you are voting on, what is spinning, and the memories you keep.
           </p>
 
           <div class="hero-actions">
             <a class="btn btn-primary" href="#showcase">Try the interactive preview</a>
-            <a class="btn btn-secondary" href="#privacy">How privacy works</a>
+            <a class="btn btn-secondary" href="#faq">Read the FAQ</a>
           </div>
 
           <dl class="hero-facts">
@@ -60,7 +62,7 @@
             </div>
             <div>
               <dt>Built for small rooms</dt>
-              <dd>Separate circles for friends &amp; family</dd>
+              <dd>Separate circles, cross-circle alerts</dd>
             </div>
             <div>
               <dt>Connected by design</dt>
@@ -109,6 +111,11 @@
 
             <!-- Panel: Today Brief & Feed -->
             <section id="panel-feed" class="phone-panel is-active" role="tabpanel">
+              <div class="highlights-strip" aria-label="Profile highlights preview">
+                <div class="highlights-row" id="highlights-row"></div>
+                <p class="highlight-note muted small" id="highlight-note" hidden></p>
+              </div>
+
               <div class="brief-card">
                 <div class="brief-head">
                   <span class="brief-icon" aria-hidden="true">
@@ -144,6 +151,7 @@
                     <span id="demo-heart-count">3</span>
                   </button>
                   <span class="reply-count">2 replies</span>
+                  <span class="spinning-chip" id="demo-spinning-chip">Spinning: Khruangbin</span>
                 </div>
               </article>
             </section>
@@ -202,10 +210,15 @@
                 <div class="expense-row">
                   <div>
                     <strong id="expense-person">Sam paid tickets</strong>
-                    <span class="muted small">Your share: $32.00</span>
+                    <span class="muted small" id="expense-share">Your share: $32.00</span>
                   </div>
                   <button type="button" class="settle-btn" id="demo-settle-btn" aria-pressed="false">Mark settled</button>
                 </div>
+              </div>
+
+              <div class="taste-preview-card">
+                <span class="poll-kicker">Synced Music Taste</span>
+                <div class="taste-chips" id="taste-chips"></div>
               </div>
             </section>
 
@@ -240,7 +253,7 @@
 
     <section class="section" id="flow">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head reveal">
           <p class="eyebrow">Connected, not bloated</p>
           <h2>From a casual idea to a shared memory.</h2>
           <p class="muted">
@@ -248,7 +261,7 @@
           </p>
         </div>
 
-        <div class="flow-steps" role="tablist" aria-label="Connected concert flow">
+        <div class="flow-steps reveal" role="tablist" aria-label="Connected concert flow">
           <button type="button" class="flow-step is-active" role="tab" aria-selected="true" data-flow="0">
             <span class="flow-num">1</span>
             <strong>Propose</strong>
@@ -276,7 +289,7 @@
           </button>
         </div>
 
-        <div class="flow-detail-card" id="flow-detail-card">
+        <div class="flow-detail-card reveal" id="flow-detail-card">
           <span class="chip chip-sage" id="flow-badge">Step 1 · Plans</span>
           <h3 id="flow-title">Propose going to a concert</h3>
           <p id="flow-body">
@@ -286,37 +299,94 @@
       </div>
     </section>
 
-    <section class="section section-alt">
+    <section class="section section-alt" id="features">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head reveal">
           <p class="eyebrow">Built for real friendships</p>
           <h2>Quiet tools that earn their place.</h2>
         </div>
 
         <div class="feature-grid">
-          <article class="feature-card">
+          <article class="feature-card reveal">
+            <span class="feature-tag">Daily rhythm</span>
             <h3>Today Brief, not doomscroll</h3>
             <p>See what is happening today, unanswered polls, active proposals, weekend plans, and upcoming birthdays in one collapsible card — staying peaceful on quiet days.</p>
           </article>
-          <article class="feature-card">
+          <article class="feature-card reveal">
+            <span class="feature-tag">Ephemeral &amp; lasting</span>
+            <h3>24-hour Moments &amp; Profile Highlights</h3>
+            <p>Stories disappear automatically after 24 hours. Want to keep your favorites? Bundle them into named Profile Highlights that stay on your profile and can be edited anytime.</p>
+          </article>
+          <article class="feature-card reveal">
+            <span class="feature-tag">Shared soundtrack</span>
+            <h3>MusicBrainz bands &amp; spinning songs</h3>
+            <p>Search real bands via MusicBrainz, tap any chip to see origin, tags, and active years, and sync your spinning songs automatically across every circle you join.</p>
+          </article>
+          <article class="feature-card reveal">
+            <span class="feature-tag">Messaging</span>
             <h3>Honest group chats</h3>
-            <p>Reply threads, voice notes, in-chat polls, pinned messages, small files, and hold-for-info read receipts. Turn any message into a plan in one tap.</p>
+            <p>Reply threads, voice notes, in-chat polls, pinned messages, small files, and hold-for-info read receipts. Cross-circle alerts reach you even when browsing another group.</p>
           </article>
-          <article class="feature-card">
-            <h3>Effortless bill splitting</h3>
-            <p>Track who paid, split evenly, send friendly reminders, and inspect settled transaction history right inside the plan card.</p>
+          <article class="feature-card reveal">
+            <span class="feature-tag">Together</span>
+            <h3>Shared map &amp; bill splitting</h3>
+            <p>Opt-in auto-location updates on app open with clear relative timestamps, merged home and spot pins, and built-in bill splitting that rolls right into settled history.</p>
           </article>
-          <article class="feature-card">
-            <h3>Your year, together</h3>
-            <p>Export your memories as JSON anytime, and enjoy an annual December recap featuring activities, favorite photos, places visited, and most-played songs.</p>
+          <article class="feature-card reveal">
+            <span class="feature-tag">Lightweight</span>
+            <h3>480p background video compression</h3>
+            <p>Raw phone clips shrink smoothly in the background so sharing stays fast, mobile data stays low, and your free-tier storage stretches further.</p>
           </article>
         </div>
       </div>
     </section>
 
-    <section class="section" id="privacy">
+    <section class="section" id="faq">
+      <div class="container faq-layout">
+        <div class="section-head reveal">
+          <p class="eyebrow">Frequently asked</p>
+          <h2>Straight answers, zero fine print.</h2>
+          <p class="muted">
+            Everything you might wonder about invites, notifications, stories, music, and privacy inside Kith.
+          </p>
+        </div>
+
+        <div class="faq-list reveal">
+          <details class="faq-item" open>
+            <summary>How do I invite friends or family to a circle?</summary>
+            <p>Tap your circle name at the top, open Circle settings, and share the invite code or QR code. Anyone who joins only sees the people, chats, plans, and map inside that specific circle.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Do I still get notifications from my other circles?</summary>
+            <p>Yes. Kith watches all of your joined circles and also runs a lightweight hourly background check for new messages, moments, and &ldquo;Free now&rdquo; pings. Tapping an alert jumps straight into that exact circle.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How do 24-hour stories and Profile Highlights work?</summary>
+            <p>Posted stories are automatically deleted after 24 hours so your feed stays fresh. To keep special moments around longer, group them into named Profile Highlights &mdash; they are saved separately and stay editable whenever you want.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Does my music taste and location sync across circles?</summary>
+            <p>Yes. Your favorite MusicBrainz bands and spinning songs sync across every circle you belong to. You can also opt in to updating your location when opening Kith &mdash; during onboarding or in Settings &mdash; so friends see a fresh timestamp across circles.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Why are videos compressed to 480p in the background?</summary>
+            <p>Raw phone clips can easily hit 30+ MB for just 10 seconds. Background 480p compression keeps uploads quick, saves mobile data, and lets you keep browsing while your video finishes posting.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Who can see my location, home address, and battery?</summary>
+            <p>Only members of your circle, and only for the items you explicitly turn on. You can hide your live check-in, turn off auto-update on open, pause home sharing, or disable battery % anytime.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How does splitting bills and settling up work?</summary>
+            <p>Open any plan, tap Add bill, enter the total, pick who paid, and choose Going or All. Kith tracks each share, sends friendly reminders, and gathers balances in the Debts tab so you can settle up in one tap.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="privacy">
       <div class="container privacy-grid">
-        <div>
+        <div class="reveal">
           <p class="eyebrow">Privacy &amp; creator</p>
           <h2>Independently crafted, transparently run.</h2>
           <p class="muted">
@@ -329,10 +399,10 @@
           </div>
         </div>
 
-        <ul class="privacy-list">
+        <ul class="privacy-list reveal">
           <li>
             <strong>Invite-only circles &amp; private plans</strong>
-            <span>Circle access is verified in Firebase security rules; friend-targeted plans remain visible only to invited members.</span>
+            <span>Circle access is verified in Firebase security rules; friend-targeted plans and linked activity posts stay private to the people invited.</span>
           </li>
           <li>
             <strong>Device-only personal calendar</strong>
@@ -340,11 +410,11 @@
           </li>
           <li>
             <strong>Opt-in, skippable permissions</strong>
-            <span>Notifications, location, calendar, and microphone access are clearly explained during onboarding and always skippable.</span>
+            <span>Notifications, location, auto-update on open, calendar, and microphone access are clearly explained during onboarding and always skippable.</span>
           </li>
           <li>
             <strong>Real deletion &amp; lean storage</strong>
-            <span>Expired 24-hour Moments are deleted from the database rather than hidden, photos are compressed automatically, and video clips stay on the uploader's device on the free tier.</span>
+            <span>Expired 24-hour Moments are purged from the database rather than hidden, Profile Highlights keep only what you choose, and photos &amp; clips compress automatically.</span>
           </li>
         </ul>
       </div>
@@ -362,7 +432,7 @@
         </span>
         <span class="brand-name">Kith</span>
       </div>
-      <p class="muted small">Made by Lars Dehairs · Maps &copy; OpenStreetMap contributors · Music previews via Deezer API</p>
+      <p class="muted small">Made by Lars Dehairs · Maps &copy; OpenStreetMap · Band info via MusicBrainz · Previews via Deezer</p>
     </div>
   </footer>
 

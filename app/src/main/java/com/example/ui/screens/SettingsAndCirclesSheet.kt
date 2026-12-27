@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.components.KithSheetDragHandle
+import com.example.ui.components.rememberKithLockedSheetState
+
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -24,6 +27,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +66,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -74,6 +80,7 @@ import androidx.compose.material.icons.rounded.Tune
 import com.example.BuildConfig
 import com.example.data.KithDataExporter
 import com.example.data.KithDiagnostics
+import com.example.ui.components.KithFaqSheet
 import com.example.ui.components.SendFeedbackDialog
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -102,6 +109,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -154,6 +162,7 @@ fun SettingsSheet(
     onSetThemeId: (String) -> Unit,
     onSetNavBarStyle: (String) -> Unit,
     onSetShareBattery: (Boolean) -> Unit,
+    onSetAutoUpdateLocationOnOpen: (Boolean) -> Unit = {},
     onSetDefaultGhostLocation: (Boolean) -> Unit,
     onSetShowCalendarBusy: (Boolean) -> Unit,
     onSetShowPersonalCalendar: (Boolean) -> Unit,
@@ -218,6 +227,31 @@ fun SettingsSheet(
     var showInviteQr by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var diagnosticsCopied by remember { mutableStateOf(false) }
+    var showFaq by remember { mutableStateOf(false) }
+    var locationPermGranted by remember {
+        mutableStateOf(
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.ACCESS_FINE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val autoLocationPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        locationPermGranted = granted
+        if (granted) {
+            onSetAutoUpdateLocationOnOpen(true)
+        } else {
+            onShowMessage("Location permission is needed to update your map pin on app open.")
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -264,13 +298,38 @@ fun SettingsSheet(
         }
     }
 
+    val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val blockSheetDismissOnScroll = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: androidx.compose.ui.geometry.Offset,
+                available: androidx.compose.ui.geometry.Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource
+            ): androidx.compose.ui.geometry.Offset {
+                // Consume leftover vertical scroll so fast flings inside Settings never swipe-dismiss the sheet
+                return androidx.compose.ui.geometry.Offset(x = 0f, y = available.y)
+            }
+
+            override suspend fun onPostFling(
+                consumed: androidx.compose.ui.unit.Velocity,
+                available: androidx.compose.ui.unit.Velocity
+            ): androidx.compose.ui.unit.Velocity {
+                return androidx.compose.ui.unit.Velocity(x = 0f, y = available.y)
+            }
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberKithLockedSheetState(),
+        dragHandle = { KithSheetDragHandle(onDismiss = onDismiss) },
         containerColor = MaterialTheme.colorScheme.background
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
+            state = settingsListState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .nestedScroll(blockSheetDismissOnScroll),
             contentPadding = PaddingValues(
                 start = KithSpacing.xl,
                 end = KithSpacing.xl,
@@ -761,6 +820,31 @@ fun SettingsSheet(
                         )
                         SettingsDivider()
                         SettingsSwitchRow(
+                            title = "Update location when opening Kith",
+                            subtitle = when {
+                                settings.autoUpdateLocationOnOpen && !locationPermGranted ->
+                                    "Tap to grant location permission so your pin can refresh on open"
+                                settings.autoUpdateLocationOnOpen && settings.defaultGhostLocation ->
+                                    "Paused while Private check-ins is turned on"
+                                else ->
+                                    "Silently refreshes your map pin across all circles and shows how long ago it updated"
+                            },
+                            checked = settings.autoUpdateLocationOnOpen && locationPermGranted,
+                            onCheckedChange = { enabled ->
+                                if (enabled && !locationPermGranted) {
+                                    autoLocationPermLauncher.launch(
+                                        arrayOf(
+                                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                            android.Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                } else {
+                                    onSetAutoUpdateLocationOnOpen(enabled)
+                                }
+                            }
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
                             title = "Private check-ins by default",
                             subtitle = "Keep your map pin hidden until you check in",
                             checked = settings.defaultGhostLocation,
@@ -1037,54 +1121,101 @@ fun SettingsSheet(
                     reducedMotion = reducedMotion,
                     testTag = "settings_section_about"
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.GroupWork,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Kith",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "Private circles for friends & family",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = "v$appVersion",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                SettingsDivider()
                                 Text(
-                                    text = "Kith",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    text = "Made by Lars Dehairs · lars.dehairs@gmail.com",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Private circles for close friends & family",
+                                    text = "Invite-only & ad-free. Phone calendars stay on-device and expired Moments are deleted automatically.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = "v$appVersion",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf("OpenStreetMap", "Deezer", "Firebase").forEach { credit ->
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                        ) {
+                                            Text(
+                                                text = credit,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-
-                        Text(
-                            text = "Made by Lars Dehairs · lars.dehairs@gmail.com",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Invite-only & ad-free. Your phone calendar stays on-device and expired Moments are deleted.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "OpenStreetMap · Deezer · Firebase",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                        )
 
                         SettingsDivider()
 
@@ -1120,6 +1251,32 @@ fun SettingsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("export_circle_data_button")
+                        )
+
+                        KithSecondaryButton(
+                            text = "FAQ & Help",
+                            icon = Icons.Rounded.Info,
+                            onClick = { showFaq = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_faq_button")
+                        )
+
+                        KithSecondaryButton(
+                            text = "Open Kith Web",
+                            icon = Icons.Rounded.OpenInBrowser,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://ld-beepbeep.github.io/Kith-WEB/"))
+                                    )
+                                }.onFailure {
+                                    onShowMessage("Could not open browser")
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_kith_web_button")
                         )
 
                         KithSecondaryButton(
@@ -1314,6 +1471,10 @@ fun SettingsSheet(
             },
             onDismiss = { showInviteQr = false }
         )
+    }
+
+    if (showFaq) {
+        KithFaqSheet(onDismiss = { showFaq = false })
     }
 
     if (showFeedbackDialog) {
@@ -1560,7 +1721,8 @@ fun CircleSwitcherSheet(
     val ext = LocalKithExtendedColors.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberKithLockedSheetState(),
+        dragHandle = { KithSheetDragHandle(onDismiss = onDismiss) },
         containerColor = MaterialTheme.colorScheme.background
     ) {
         LazyColumn(
@@ -1629,9 +1791,15 @@ fun CircleSwitcherSheet(
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(text = circle.name, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = circle.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
                                 Surface(
                                     shape = CircleShape,
                                     color = if (circle.isFamily()) ext.amberBg else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1640,7 +1808,9 @@ fun CircleSwitcherSheet(
                                         text = if (circle.isFamily()) "Family" else "Friends",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (circle.isFamily()) ext.amberInk else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
                             }
@@ -1699,7 +1869,8 @@ fun NotificationsSheet(
     val ext = LocalKithExtendedColors.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberKithLockedSheetState(),
+        dragHandle = { KithSheetDragHandle(onDismiss = onDismiss) },
         containerColor = MaterialTheme.colorScheme.background
     ) {
         LazyColumn(

@@ -86,9 +86,15 @@ service cloud.firestore {
              (!('shareBattery' in data) || data.shareBattery is bool) &&
              (!('birthdayMonth' in data) || (data.birthdayMonth is int && data.birthdayMonth >= 1 && data.birthdayMonth <= 12)) &&
              (!('birthdayDay' in data) || (data.birthdayDay is int && data.birthdayDay >= 1 && data.birthdayDay <= 31)) &&
+             (!('socialLinks' in data) || isBoundedStringList(data.socialLinks, 20)) &&
              (!('onboardingDone' in data) || data.onboardingDone is bool) &&
              isBoundedStringList(data.musicGenres, 16) &&
              isBoundedStringList(data.topArtists, 16) &&
+             (!('nowSpinningTitle' in data) || (data.nowSpinningTitle is string && data.nowSpinningTitle.size() <= 100)) &&
+             (!('nowSpinningArtist' in data) || (data.nowSpinningArtist is string && data.nowSpinningArtist.size() <= 80)) &&
+             (!('nowSpinningUrl' in data) || (data.nowSpinningUrl is string && data.nowSpinningUrl.size() <= 300)) &&
+             (!('nowSpinningArtUrl' in data) || (data.nowSpinningArtUrl is string && data.nowSpinningArtUrl.size() <= 400)) &&
+             (!('spinningTracks' in data) || isBoundedStringList(data.spinningTracks, 12)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -155,6 +161,7 @@ service cloud.firestore {
              (!('shareHomeAddress' in data) || data.shareHomeAddress is bool) &&
              (!('birthdayMonth' in data) || (data.birthdayMonth is int && data.birthdayMonth >= 1 && data.birthdayMonth <= 12)) &&
              (!('birthdayDay' in data) || (data.birthdayDay is int && data.birthdayDay >= 1 && data.birthdayDay <= 31)) &&
+             (!('socialLinks' in data) || isBoundedStringList(data.socialLinks, 20)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -164,16 +171,32 @@ service cloud.firestore {
              data.authorId is string && isValidId(data.authorId) &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
              data.authorEmoji is string && data.authorEmoji.size() >= 1 && data.authorEmoji.size() <= 24 &&
-             data.mediaType is string && data.mediaType in ['PHOTO', 'NOTE', 'MUSIC', 'VOICE'] &&
+             data.mediaType is string && data.mediaType in ['PHOTO', 'VIDEO', 'NOTE', 'MUSIC', 'VOICE'] &&
              data.caption is string && data.caption.size() <= 300 &&
              (!('mediaPreviewB64' in data) || (data.mediaPreviewB64 is string && data.mediaPreviewB64.size() <= 280000)) &&
+             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 400)) &&
+             (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0)) &&
              (!('audioB64' in data) || (data.audioB64 is string && data.audioB64.size() <= 180000)) &&
              (!('audioDurationMs' in data) || (data.audioDurationMs is int && data.audioDurationMs >= 0)) &&
              (!('trackTitle' in data) || (data.trackTitle is string && data.trackTitle.size() <= 100)) &&
              (!('trackArtist' in data) || (data.trackArtist is string && data.trackArtist.size() <= 80)) &&
              (!('spotifyUrl' in data) || (data.spotifyUrl is string && data.spotifyUrl.size() <= 300)) &&
              (!('trackId' in data) || (data.trackId is string && data.trackId.size() <= 40)) &&
+             (!('trackArtUrl' in data) || (data.trackArtUrl is string && data.trackArtUrl.size() <= 400)) &&
+             (!('overlayText' in data) || (data.overlayText is string && data.overlayText.size() <= 160)) &&
+             (!('overlayX' in data) || (data.overlayX is number && data.overlayX >= 0 && data.overlayX <= 1)) &&
+             (!('overlayY' in data) || (data.overlayY is number && data.overlayY >= 0 && data.overlayY <= 1)) &&
+             (!('overlayScale' in data) || (data.overlayScale is number && data.overlayScale >= 0.5 && data.overlayScale <= 2.2)) &&
+             (!('musicX' in data) || (data.musicX is number && data.musicX >= 0 && data.musicX <= 1)) &&
+             (!('musicY' in data) || (data.musicY is number && data.musicY >= 0 && data.musicY <= 1)) &&
+             (!('musicScale' in data) || (data.musicScale is number && data.musicScale >= 0.5 && data.musicScale <= 2.2)) &&
              (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
+             (!('locationX' in data) || (data.locationX is number && data.locationX >= 0 && data.locationX <= 1)) &&
+             (!('locationY' in data) || (data.locationY is number && data.locationY >= 0 && data.locationY <= 1)) &&
+             (!('locationScale' in data) || (data.locationScale is number && data.locationScale >= 0.5 && data.locationScale <= 2.2)) &&
+             (!('mediaZoom' in data) || (data.mediaZoom is number && data.mediaZoom >= 1 && data.mediaZoom <= 3)) &&
+             (!('mediaPanX' in data) || (data.mediaPanX is number && data.mediaPanX >= -1 && data.mediaPanX <= 1)) &&
+             (!('mediaPanY' in data) || (data.mediaPanY is number && data.mediaPanY >= -1 && data.mediaPanY <= 1)) &&
              isBoundedStringList(data.viewedByUids, 50) &&
              isBoundedStringList(data.reactionEntries, 200) &&
              data.expiresAtEpochMs is int && data.expiresAtEpochMs > 0 &&
@@ -194,6 +217,7 @@ service cloud.firestore {
              data.mediaType is string && data.mediaType in ['PHOTO', 'VIDEO', 'MUSIC', 'NOTE'] &&
              data.caption is string && data.caption.size() <= 600 &&
              (!('mediaPreviewB64' in data) || (data.mediaPreviewB64 is string && data.mediaPreviewB64.size() <= 350000)) &&
+             (!('extraPhotoPayloads' in data) || (data.extraPhotoPayloads is list && data.extraPhotoPayloads.size() <= 6)) &&
              (!('localVideoPath' in data) || (data.localVideoPath is string && data.localVideoPath.size() <= 300)) &&
              (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 400)) &&
              (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0)) &&
@@ -204,7 +228,11 @@ service cloud.firestore {
              (!('trackId' in data) || (data.trackId is string && data.trackId.size() <= 40)) &&
              (!('trackArtUrl' in data) || (data.trackArtUrl is string && data.trackArtUrl.size() <= 400)) &&
              (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
+             (!('mediaZoom' in data) || (data.mediaZoom is number && data.mediaZoom >= 1 && data.mediaZoom <= 3)) &&
+             (!('mediaPanX' in data) || (data.mediaPanX is number && data.mediaPanX >= -1 && data.mediaPanX <= 1)) &&
+             (!('mediaPanY' in data) || (data.mediaPanY is number && data.mediaPanY >= -1 && data.mediaPanY <= 1)) &&
              isBoundedStringList(data.likedByUids, 50) &&
+             (!('viewedByUids' in data) || isBoundedStringList(data.viewedByUids, 50)) &&
              (!('reactionEntries' in data) || isBoundedStringList(data.reactionEntries, 200)) &&
              data.commentCount is int && data.commentCount >= 0 && data.commentCount <= 5000 &&
              (!('expiresAtEpochMs' in data) || (data.expiresAtEpochMs is int && data.expiresAtEpochMs >= 0)) &&
@@ -255,6 +283,7 @@ service cloud.firestore {
              (!('readReceiptEntries' in data) || isBoundedStringList(data.readReceiptEntries, 60)) &&
              (!('typingEntries' in data) || isBoundedStringList(data.typingEntries, 60)) &&
              isNonEmptyStringList(data.memberUids, 50) &&
+             (!('includeAllMembers' in data) || data.includeAllMembers is bool) &&
              data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
              data.lastSenderName is string && data.lastSenderName.size() <= 50 &&
              (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt)) &&
@@ -418,6 +447,38 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidHighlight(data) {
+      return data.circleId is string && isValidId(data.circleId) &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 36 &&
+             (!('coverPhotoB64' in data) || (data.coverPhotoB64 is string && data.coverPhotoB64.size() <= 240000)) &&
+             data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 30 &&
+             isBoundedStringList(data.momentIds, 30) &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHighlightItem(data) {
+      return data.highlightId is string && isValidId(data.highlightId) &&
+             data.circleId is string && isValidId(data.circleId) &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             data.mediaType is string && data.mediaType in ['PHOTO', 'VIDEO', 'NOTE', 'MUSIC', 'VOICE'] &&
+             data.caption is string && data.caption.size() <= 300 &&
+             (!('mediaPreviewB64' in data) || (data.mediaPreviewB64 is string && data.mediaPreviewB64.size() <= 280000)) &&
+             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 400)) &&
+             (!('trackTitle' in data) || (data.trackTitle is string && data.trackTitle.size() <= 100)) &&
+             (!('trackArtist' in data) || (data.trackArtist is string && data.trackArtist.size() <= 80)) &&
+             (!('spotifyUrl' in data) || (data.spotifyUrl is string && data.spotifyUrl.size() <= 300)) &&
+             (!('trackArtUrl' in data) || (data.trackArtUrl is string && data.trackArtUrl.size() <= 400)) &&
+             (!('overlayText' in data) || (data.overlayText is string && data.overlayText.size() <= 160)) &&
+             (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
+             data.savedAtEpochMs is int && data.savedAtEpochMs > 0 &&
+             isNonEmptyStringList(data.memberUids, 50) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- Collection Rules ---
 
     function isValidPushDevice(data) {
@@ -537,7 +598,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          (
                            (existing().authorId == request.auth.uid &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'viewedByUids', 'reactionEntries', 'memberUids', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'videoUrl', 'viewedByUids', 'reactionEntries', 'memberUids', 'updatedAt'])) ||
                            ((request.auth.uid in existing().memberUids || isCircleMember(circleId)) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['viewedByUids', 'reactionEntries', 'memberUids', 'updatedAt']))
                          );
@@ -565,9 +626,9 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          (
                            ((existing().authorId == request.auth.uid || isCircleAdmin(circleId)) &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'mediaPreviewB64', 'videoUrl', 'uploadStatus', 'linkedEventId', 'trackTitle', 'trackArtist', 'spotifyUrl', 'trackId', 'trackArtUrl', 'threadId', 'threadTitle', 'likedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'mediaPreviewB64', 'extraPhotoPayloads', 'videoUrl', 'uploadStatus', 'linkedEventId', 'trackTitle', 'trackArtist', 'spotifyUrl', 'trackId', 'trackArtUrl', 'threadId', 'threadTitle', 'mediaZoom', 'mediaPanX', 'mediaPanY', 'likedByUids', 'viewedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'updatedAt'])) ||
                            ((request.auth.uid in existing().memberUids || isCircleMember(circleId)) &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'updatedAt']))
+                            incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'viewedByUids', 'reactionEntries', 'commentCount', 'memberUids', 'updatedAt']))
                          );
         allow delete: if isSignedIn() && isValidId(circleId) && isValidId(postId) &&
                          (existing().authorId == request.auth.uid ||
@@ -636,8 +697,17 @@ service cloud.firestore {
                          isValidThread(incoming()) &&
                          incoming().circleId == existing().circleId &&
                          incoming().createdAt == existing().createdAt &&
-                         request.auth.uid in existing().memberUids &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'emoji', 'coverPhotoB64', 'pinnedMessageIds', 'readReceiptEntries', 'typingEntries', 'memberUids', 'lastMessageText', 'lastSenderName', 'lastMessageAt', 'updatedAt']);
+                         (
+                           (request.auth.uid in existing().memberUids &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'emoji', 'coverPhotoB64', 'pinnedMessageIds', 'readReceiptEntries', 'typingEntries', 'memberUids', 'includeAllMembers', 'lastMessageText', 'lastSenderName', 'lastMessageAt', 'updatedAt'])) ||
+                           (isCircleMember(circleId) &&
+                            'includeAllMembers' in existing() &&
+                            existing().includeAllMembers == true &&
+                            !(request.auth.uid in existing().memberUids) &&
+                            request.auth.uid in incoming().memberUids &&
+                            incoming().memberUids.hasAll(existing().memberUids) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
         allow delete: if isSignedIn() && isValidId(circleId) && isValidId(threadId) &&
                          (request.auth.uid in existing().memberUids &&
                           existing().threadType == 'GROUP' &&
@@ -839,6 +909,53 @@ service cloud.firestore {
                           existing().recipientId == request.auth.uid ||
                           isCircleAdmin(circleId) ||
                           (isCircleMember(circleId) && existing().createdAt.toMillis() <= request.time.toMillis() - 2592000000));
+      }
+
+      // 2l. Profile story highlights (persist selected moments beyond 24h expiry)
+      match /highlights/{highlightId} {
+        allow get: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) &&
+                      (resource == null || request.auth.uid in existing().memberUids || isCircleMember(circleId));
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isCircleMember(circleId));
+        allow create: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) &&
+                         isValidHighlight(incoming()) &&
+                         incoming().circleId == circleId &&
+                         incoming().ownerId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         isCircleMember(circleId);
+        allow update: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) &&
+                         isValidHighlight(incoming()) &&
+                         incoming().circleId == existing().circleId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (existing().ownerId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'coverPhotoB64', 'itemCount', 'momentIds', 'memberUids', 'updatedAt'])) ||
+                           (isCircleMember(circleId) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) &&
+                         (existing().ownerId == request.auth.uid || isCircleAdmin(circleId));
+
+        match /items/{itemId} {
+          allow get: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) && isValidId(itemId) &&
+                        (resource == null || request.auth.uid in existing().memberUids || isCircleMember(circleId));
+          allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isCircleMember(circleId));
+          allow create: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) && isValidId(itemId) &&
+                           isValidHighlightItem(incoming()) &&
+                           incoming().highlightId == highlightId &&
+                           incoming().circleId == circleId &&
+                           incoming().ownerId == request.auth.uid &&
+                           request.auth.uid in incoming().memberUids &&
+                           isCircleMember(circleId);
+          allow update: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) && isValidId(itemId) &&
+                           isValidHighlightItem(incoming()) &&
+                           existing().ownerId == request.auth.uid &&
+                           incoming().ownerId == existing().ownerId &&
+                           incoming().highlightId == existing().highlightId &&
+                           incoming().createdAt == existing().createdAt;
+          allow delete: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) && isValidId(itemId) &&
+                           (existing().ownerId == request.auth.uid || isCircleAdmin(circleId));
+        }
       }
     }
 

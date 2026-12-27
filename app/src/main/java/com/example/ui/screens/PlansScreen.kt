@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.ui.draw.clipToBounds
+
 import android.Manifest
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
@@ -61,6 +66,7 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.HowToVote
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PinDrop
@@ -332,31 +338,41 @@ fun PlansScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            KithPillTabBar(
-                options = PlansSection.entries.map { sec ->
-                    val label = when {
-                        isFamily && sec == PlansSection.CALENDAR -> "Family"
-                        sec == PlansSection.BUCKET -> "Trips & list"
-                        else -> sec.label
-                    }
-                    KithTabOption(sec, label)
-                },
-                selected = section,
-                onSelect = { section = it },
-                scrollable = true,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                KithPillTabBar(
+                    options = PlansSection.entries.map { sec ->
+                        val label = when {
+                            isFamily && sec == PlansSection.CALENDAR -> "Family"
+                            sec == PlansSection.BUCKET -> "Lists"
+                            else -> sec.label
+                        }
+                        KithTabOption(sec, label)
+                    },
+                    selected = section,
+                    onSelect = { section = it },
+                    scrollable = true,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+            HorizontalDivider(
+                thickness = 0.6.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
             )
 
             AnimatedContent(
                 targetState = section,
                 transitionSpec = {
-                    val dur = if (reducedMotion) 0 else 160
+                    val dur = if (reducedMotion) 0 else 130
                     fadeIn(tween(dur)) togetherWith fadeOut(tween(dur))
                 },
                 label = "plans_section_transition",
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
             ) { activeSection ->
                 when (activeSection) {
                     PlansSection.CALENDAR -> {
@@ -465,7 +481,11 @@ fun PlansScreen(
                             onSendDebtReminder = onSendDebtReminder,
                             onSendExpenseReminder = onSendExpenseReminder,
                             onOpenDebtsHistory = { section = PlansSection.DEBTS },
-                            onOpenCameraRoll = { cameraRollEvent = it }
+                            onOpenCameraRoll = { cameraRollEvent = it },
+                            onQuickAddShoppingItem = { itemText ->
+                                onCreateBucketItem(itemText, "Family shopping list", "groceries", null, null)
+                            },
+                            onOpenShoppingList = { section = PlansSection.BUCKET }
                         )
                     }
 
@@ -521,7 +541,11 @@ fun PlansScreen(
                                 memoriesBucketTarget = item
                                 onOpenBucketPhotos(item)
                             },
-                            onOpenCreateBucketItem = { showCreateBucketItem = true }
+                            onOpenCreateBucketItem = { showCreateBucketItem = true },
+                            onQuickAddShoppingItem = { itemText ->
+                                onCreateBucketItem(itemText, "Shopping list", "groceries", null, null)
+                            },
+                            isFamily = isFamily
                         )
                     }
                 }
@@ -702,8 +726,9 @@ fun PlansScreen(
 
     cameraRollEvent?.let { ev ->
         val latest = space.events.firstOrNull { it.id == ev.id } ?: ev
-        val rollPhotos = remember(space.collectionPhotos, latest.id) {
-            space.collectionPhotos.filter { it.linkedEventId == latest.id }
+        val rollPhotos = remember(space.collectionPhotos, latest.id, currentUserId) {
+            if (!latest.canView(currentUserId)) emptyList()
+            else space.collectionPhotos.filter { it.linkedEventId == latest.id }
         }
         val membersById = remember(space.members) { space.members.associateBy { it.userId } }
         EventCameraRollSheet(
@@ -794,7 +819,9 @@ private fun CalendarSectionContent(
     onSendDebtReminder: (DebtBalance) -> Unit,
     onSendExpenseReminder: (CircleEvent, String, String, Long, String) -> Unit,
     onOpenDebtsHistory: () -> Unit = {},
-    onOpenCameraRoll: (CircleEvent) -> Unit = {}
+    onOpenCameraRoll: (CircleEvent) -> Unit = {},
+    onQuickAddShoppingItem: (String) -> Unit = {},
+    onOpenShoppingList: () -> Unit = {}
 ) {
     val extColors = LocalKithExtendedColors.current
     val membersById = remember(space.members) { space.members.associateBy { it.userId } }
@@ -1679,7 +1706,9 @@ private fun CalendarSectionContent(
                         onSendExpenseReminder = { recUid, recName, cents, title ->
                             onSendExpenseReminder(event, recUid, recName, cents, title)
                         },
-                        cameraRollCount = space.collectionPhotos.count { it.linkedEventId == event.id },
+                        cameraRollCount = if (event.canView(currentUserId)) {
+                            space.collectionPhotos.count { it.linkedEventId == event.id }
+                        } else 0,
                         onOpenCameraRoll = { onOpenCameraRoll(event) }
                     )
                 }
@@ -1696,7 +1725,7 @@ private fun LegendDot(color: Color, label: String) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun EventCard(
     event: CircleEvent,
@@ -1749,9 +1778,9 @@ private fun EventCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -2125,81 +2154,272 @@ private fun EventCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                KithTonalPill(
-                    text = "List (${event.checklistItems.size})",
-                    icon = Icons.Rounded.Checklist,
-                    onClick = onOpenChecklist
-                )
-                if (status == EventStatus.CONFIRMED || event.wrappedUp) {
-                    KithTonalPill(
-                        text = "Roll ($cameraRollCount/12)",
-                        icon = Icons.Rounded.PhotoCamera,
-                        onClick = onOpenCameraRoll,
-                        modifier = Modifier.testTag("event_camera_roll_button_${event.id}")
-                    )
-                } else {
-                    KithTonalPill(
-                        text = "Share",
-                        icon = Icons.AutoMirrored.Rounded.Send,
-                        onClick = onShareToChat
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                KithTonalPill(
-                    text = if (showMoreTools) "Less" else "More",
-                    icon = if (showMoreTools) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    selected = showMoreTools,
-                    onClick = { showMoreTools = !showMoreTools }
-                )
-            }
-
-            AnimatedVisibility(visible = showMoreTools) {
-                FlowRow(
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    KithTonalPill(
+                        text = "List (${event.checklistItems.size})",
+                        icon = Icons.Rounded.Checklist,
+                        onClick = onOpenChecklist
+                    )
                     if (status == EventStatus.CONFIRMED || event.wrappedUp) {
                         KithTonalPill(
-                            text = "Share to chat",
+                            text = "Album ($cameraRollCount/12)",
+                            icon = Icons.Rounded.PhotoCamera,
+                            onClick = onOpenCameraRoll,
+                            modifier = Modifier.testTag("event_camera_roll_button_${event.id}")
+                        )
+                    } else {
+                        KithTonalPill(
+                            text = "Share",
                             icon = Icons.AutoMirrored.Rounded.Send,
                             onClick = onShareToChat
                         )
                     }
-                    if (!event.wrappedUp) {
-                        KithTonalPill(
-                            text = "Add to calendar",
-                            icon = Icons.Rounded.EventAvailable,
-                            onClick = { DeviceContextHelper.addEventToDeviceCalendar(context, event) }
-                        )
-                        KithTonalPill(
-                            text = "Wrap up memory",
-                            icon = Icons.Rounded.AutoAwesome,
-                            onClick = onWrapUpMemory
-                        )
-                    }
-                    KithTonalPill(
-                        text = "Save template",
-                        icon = Icons.Rounded.BookmarkAdd,
-                        onClick = onSaveAsTemplate
-                    )
-                    KithTonalPill(
-                        text = "Duplicate",
-                        icon = Icons.Rounded.ContentCopy,
-                        onClick = onDuplicate
-                    )
-                    KithTonalPill(
-                        text = "Sync pin",
-                        icon = Icons.Rounded.PinDrop,
-                        onClick = onSyncMyPinHere
-                    )
-                    KithTonalPill(
-                        text = "Map",
-                        icon = Icons.Rounded.Map,
-                        onClick = onOpenOnCircleMap
+                }
+                IconButton(
+                    onClick = { showMoreTools = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("plan_more_actions_${event.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "More plan actions",
+                        tint = if (showMoreTools) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+
+            if (showMoreTools) {
+                val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
+                    skipPartiallyExpanded = true
+                )
+                androidx.compose.material3.ModalBottomSheet(
+                    onDismissRequest = { showMoreTools = false },
+                    sheetState = sheetState,
+                    dragHandle = {
+                        com.example.ui.components.KithSheetDragHandle(
+                            onDismiss = { showMoreTools = false }
+                        )
+                    },
+                    containerColor = MaterialTheme.colorScheme.background
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = event.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Plan actions",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { showMoreTools = false },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close plan actions")
+                            }
+                        }
+
+                        data class PlanActionItem(
+                            val icon: androidx.compose.ui.graphics.vector.ImageVector,
+                            val title: String,
+                            val subtitle: String,
+                            val onClick: () -> Unit
+                        )
+                        val items = buildList {
+                            if (status == EventStatus.CONFIRMED || event.wrappedUp) {
+                                add(
+                                    PlanActionItem(
+                                        icon = Icons.Rounded.PhotoCamera,
+                                        title = "Event Album ($cameraRollCount/12)",
+                                        subtitle = "Shared photos for this hangout"
+                                    ) {
+                                        showMoreTools = false
+                                        onOpenCameraRoll()
+                                    }
+                                )
+                                add(
+                                    PlanActionItem(
+                                        icon = Icons.AutoMirrored.Rounded.Send,
+                                        title = "Share to chat",
+                                        subtitle = "Drop this plan card in a chat"
+                                    ) {
+                                        showMoreTools = false
+                                        onShareToChat()
+                                    }
+                                )
+                            }
+                            if (!event.wrappedUp) {
+                                add(
+                                    PlanActionItem(
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        title = "Finish & wrap up",
+                                        subtitle = "Save highlights as a keepsake memory"
+                                    ) {
+                                        showMoreTools = false
+                                        onWrapUpMemory()
+                                    }
+                                )
+                                add(
+                                    PlanActionItem(
+                                        icon = Icons.Rounded.EventAvailable,
+                                        title = "Add to phone calendar",
+                                        subtitle = "Save date & time on this device"
+                                    ) {
+                                        showMoreTools = false
+                                        DeviceContextHelper.addEventToDeviceCalendar(context, event)
+                                    }
+                                )
+                            }
+                            add(
+                                PlanActionItem(
+                                    icon = Icons.Rounded.Map,
+                                    title = "View on circle map",
+                                    subtitle = "Jump to the pin & directions"
+                                ) {
+                                    showMoreTools = false
+                                    onOpenOnCircleMap()
+                                }
+                            )
+                            add(
+                                PlanActionItem(
+                                    icon = Icons.Rounded.PinDrop,
+                                    title = "Update pin to my GPS",
+                                    subtitle = "Move the pin to where you are now"
+                                ) {
+                                    showMoreTools = false
+                                    onSyncMyPinHere()
+                                }
+                            )
+                            add(
+                                PlanActionItem(
+                                    icon = Icons.Rounded.BookmarkAdd,
+                                    title = "Save as template",
+                                    subtitle = "Reuse this checklist next time"
+                                ) {
+                                    showMoreTools = false
+                                    onSaveAsTemplate()
+                                }
+                            )
+                            add(
+                                PlanActionItem(
+                                    icon = Icons.Rounded.ContentCopy,
+                                    title = "Duplicate plan",
+                                    subtitle = "Copy this plan to schedule it again"
+                                ) {
+                                    showMoreTools = false
+                                    onDuplicate()
+                                }
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                items.forEachIndexed { idx, item ->
+                                    PlanActionRow(
+                                        icon = item.icon,
+                                        title = item.title,
+                                        subtitle = item.subtitle,
+                                        onClick = item.onClick
+                                    )
+                                    if (idx < items.lastIndex) {
+                                        HorizontalDivider(
+                                            thickness = 0.6.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.padding(start = 60.dp, end = 14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun PlanActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+            modifier = Modifier.size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
@@ -2342,7 +2562,8 @@ private fun CreateEventSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = com.example.ui.components.rememberKithLockedSheetState(),
+        dragHandle = { com.example.ui.components.KithSheetDragHandle(onDismiss = onDismiss) }
     ) {
         Column(
             modifier = Modifier
@@ -2827,11 +3048,11 @@ private fun CreateEventSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 KithSecondaryButton(
-                    text = "Save template",
+                    text = "Template",
                     icon = Icons.Rounded.BookmarkAdd,
                     enabled = title.trim().length >= 2 || checklistRaw.isNotBlank(),
                     onClick = { showSaveTemplateDialog = true },
-                    modifier = Modifier.weight(0.45f)
+                    modifier = Modifier.weight(0.46f)
                 )
                 KithPrimaryButton(
                     text = if (isPollMode) "Launch poll" else "Add plan",
@@ -2932,7 +3153,8 @@ private fun EditEventSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = com.example.ui.components.rememberKithLockedSheetState(),
+        dragHandle = { com.example.ui.components.KithSheetDragHandle(onDismiss = onDismiss) }
     ) {
         Column(
             modifier = Modifier

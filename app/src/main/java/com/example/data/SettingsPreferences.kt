@@ -16,6 +16,7 @@ private val Context.kithSettingsDataStore: DataStore<Preferences> by preferences
 data class KithUserSettings(
     val onboardingCompleted: Boolean = false,
     val shareBattery: Boolean = false,
+    val autoUpdateLocationOnOpen: Boolean = false,
     val defaultGhostLocation: Boolean = false,
     val showCalendarBusy: Boolean = false,
     val showPersonalCalendar: Boolean = true,
@@ -26,7 +27,7 @@ data class KithUserSettings(
     val notifyPolls: Boolean = true,
     val notifyEventsCountdowns: Boolean = true,
     val notifyBucketList: Boolean = true,
-    val mediaDataSaver: Boolean = false,
+    val mediaDataSaver: Boolean = true,
     val lastSeenFeedEpochMs: Long = 0L,
     val customInterests: List<String> = emptyList(),
     val customGenres: List<String> = emptyList(),
@@ -49,6 +50,7 @@ class SettingsPreferences(private val context: Context) {
     private object Keys {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val SHARE_BATTERY = booleanPreferencesKey("share_battery")
+        val AUTO_UPDATE_LOCATION_ON_OPEN = booleanPreferencesKey("auto_update_location_on_open")
         val DEFAULT_GHOST_LOCATION = booleanPreferencesKey("default_ghost_location")
         val SHOW_CALENDAR_BUSY = booleanPreferencesKey("show_calendar_busy")
         val SHOW_PERSONAL_CALENDAR = booleanPreferencesKey("show_personal_calendar")
@@ -82,6 +84,7 @@ class SettingsPreferences(private val context: Context) {
         KithUserSettings(
             onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
             shareBattery = prefs[Keys.SHARE_BATTERY] ?: false,
+            autoUpdateLocationOnOpen = prefs[Keys.AUTO_UPDATE_LOCATION_ON_OPEN] ?: false,
             defaultGhostLocation = prefs[Keys.DEFAULT_GHOST_LOCATION] ?: false,
             showCalendarBusy = prefs[Keys.SHOW_CALENDAR_BUSY] ?: false,
             showPersonalCalendar = prefs[Keys.SHOW_PERSONAL_CALENDAR] ?: true,
@@ -92,7 +95,7 @@ class SettingsPreferences(private val context: Context) {
             notifyPolls = prefs[Keys.NOTIFY_POLLS] ?: true,
             notifyEventsCountdowns = prefs[Keys.NOTIFY_EVENTS_COUNTDOWNS] ?: true,
             notifyBucketList = prefs[Keys.NOTIFY_BUCKET_LIST] ?: true,
-            mediaDataSaver = prefs[Keys.MEDIA_DATA_SAVER] ?: false,
+            mediaDataSaver = prefs[Keys.MEDIA_DATA_SAVER] ?: true,
             lastSeenFeedEpochMs = prefs[Keys.LAST_SEEN_FEED_MS] ?: 0L,
             customInterests = decodeList(prefs[Keys.CUSTOM_INTERESTS]),
             customGenres = decodeList(prefs[Keys.CUSTOM_GENRES]),
@@ -118,6 +121,10 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun setShareBattery(enabled: Boolean) {
         context.kithSettingsDataStore.edit { it[Keys.SHARE_BATTERY] = enabled }
+    }
+
+    suspend fun setAutoUpdateLocationOnOpen(enabled: Boolean) {
+        context.kithSettingsDataStore.edit { it[Keys.AUTO_UPDATE_LOCATION_ON_OPEN] = enabled }
     }
 
     suspend fun setDefaultGhostLocation(enabled: Boolean) {

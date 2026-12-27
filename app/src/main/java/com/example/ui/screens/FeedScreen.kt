@@ -1,16 +1,35 @@
 package com.example.ui.screens
 
+import com.example.ui.components.KithSheetDragHandle
+import com.example.ui.components.rememberKithLockedSheetState
+
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import com.example.data.DraftsPreferences
+import com.example.data.PostDraft
+import com.example.ui.components.MentionAutocompleteRow
+import com.example.ui.components.MentionClickableText
+import java.io.File
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import android.widget.VideoView
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +52,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,8 +64,11 @@ import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
@@ -56,10 +81,12 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -125,6 +152,7 @@ import com.example.ui.components.KithSecondaryButton
 import com.example.ui.components.KithSurfaceCard
 import com.example.ui.components.KithTabOption
 import com.example.ui.components.KithTextField
+import com.example.ui.components.KithNoticeBus
 import com.example.ui.components.KithTonalPill
 import com.example.ui.components.LocationSearchField
 import com.example.ui.components.CropAspectPreset
@@ -140,6 +168,7 @@ import com.example.data.model.CircleEvent
 import com.example.data.model.EventStatus
 import com.example.ui.components.AnnualRecapBanner
 import com.example.ui.components.AnnualRecapSheet
+import com.example.ui.components.BackgroundMusicStrip
 import com.example.ui.components.SpotifyTrackCard
 import com.example.ui.components.TodayBriefCard
 import com.example.ui.components.UnifiedReactRespondSheet
@@ -197,7 +226,8 @@ fun FeedScreen(
         overridePhotoBase64: String?,
         linkedEventId: String?,
         linkedEventTitle: String?,
-        expiresAtEpochMs: Long
+        expiresAtEpochMs: Long,
+        extraPhotoUris: List<Uri>
     ) -> Unit,
     onEditPost: (postId: String, caption: String, locationLabel: String?) -> Unit,
     onDeletePost: (postId: String) -> Unit,
@@ -210,11 +240,48 @@ fun FeedScreen(
         trackTitle: String?,
         trackArtist: String?,
         spotifyUrl: String?,
-        locationLabel: String?
+        locationLabel: String?,
+        trackArtUrl: String?,
+        overlayText: String?,
+        overlayX: Float,
+        overlayY: Float,
+        musicX: Float,
+        musicY: Float,
+        locationX: Float,
+        locationY: Float,
+        mediaZoom: Float,
+        mediaPanX: Float,
+        mediaPanY: Float,
+        overlayScale: Float,
+        musicScale: Float,
+        locationScale: Float
     ) -> Unit,
+    onPublishVideoMoment: (
+        videoUri: Uri,
+        caption: String,
+        trackTitle: String?,
+        trackArtist: String?,
+        spotifyUrl: String?,
+        locationLabel: String?,
+        trackArtUrl: String?,
+        overlayText: String?,
+        overlayX: Float,
+        overlayY: Float,
+        musicX: Float,
+        musicY: Float,
+        locationX: Float,
+        locationY: Float,
+        mediaZoom: Float,
+        mediaPanX: Float,
+        mediaPanY: Float,
+        overlayScale: Float,
+        musicScale: Float,
+        locationScale: Float
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onEditMoment: (momentId: String, caption: String) -> Unit,
     onDeleteMoment: (momentId: String) -> Unit,
     onMarkMomentViewed: (MomentItem) -> Unit,
+    onMarkPostViewed: (FeedPost) -> Unit = {},
     onToggleMomentReaction: (MomentItem, String) -> Unit,
     onToggleReaction: (FeedPost, String) -> Unit,
     onTogglePinPost: (FeedPost) -> Unit,
@@ -239,9 +306,10 @@ fun FeedScreen(
     pendingLocalVideos: List<PendingLocalVideo> = emptyList(),
     postLimit: Long = 25L,
     onLoadMorePosts: () -> Unit = {},
-    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?, expiresAtEpochMs: Long) -> Unit = { _, _, _, _, _, _ -> },
+    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?, expiresAtEpochMs: Long, mediaZoom: Float, mediaPanX: Float, mediaPanY: Float) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onRetryPendingVideo: (localId: String) -> Unit = {},
     onDiscardPendingVideo: (localId: String) -> Unit = {},
+    onAddMomentToHighlight: ((MomentItem) -> Unit)? = null,
     onStartDm: (CircleMember) -> Unit
 ) {
     var showComposer by remember { mutableStateOf(false) }
@@ -254,7 +322,8 @@ fun FeedScreen(
     var shareTargetPost by remember { mutableStateOf<FeedPost?>(null) }
     var playingVideoPost by remember { mutableStateOf<FeedPost?>(null) }
     var playingPendingVideo by remember { mutableStateOf<PendingLocalVideo?>(null) }
-    var zoomingPhotoPost by remember { mutableStateOf<FeedPost?>(null) }
+    var zoomingPhotoPost by remember { mutableStateOf<Pair<FeedPost, String>?>(null) }
+    var activitySheetTarget by remember { mutableStateOf<Pair<FeedPost, PostActivityTab>?>(null) }
     val showRecapBanner = remember(showDecemberRecap) {
         showDecemberRecap && AnnualRecapHelper.shouldShowDecemberBanner()
     }
@@ -270,9 +339,18 @@ fun FeedScreen(
         (me?.pinnedPostIds ?: space.userAccount.pinnedPostIds).toSet()
     }
 
-    val filteredPosts = remember(space.posts) {
+    val eventsById = remember(space.events) { space.events.associateBy { it.id } }
+    val filteredPosts = remember(space.posts, eventsById, currentUserId) {
         val now = System.currentTimeMillis()
-        space.posts.filter { it.isVisible(now) }
+        space.posts.filter { post ->
+            if (!post.isVisible(now)) return@filter false
+            val linkedId = post.linkedEventId?.takeIf { it.isNotBlank() }
+            if (linkedId != null && post.authorId != currentUserId) {
+                val linkedEv = eventsById[linkedId]
+                if (linkedEv != null && !linkedEv.canView(currentUserId)) return@filter false
+            }
+            true
+        }
     }
     val visiblePendingVideos = remember(pendingLocalVideos, space.circle.id) {
         pendingLocalVideos.filter { it.circleId.isBlank() || it.circleId == space.circle.id }
@@ -320,9 +398,9 @@ fun FeedScreen(
             members = space.members
         )
     }
-    val linkableEvents = remember(space.events) {
+    val linkableEvents = remember(space.events, currentUserId) {
         space.events
-            .filter { it.statusEnum() == EventStatus.CONFIRMED || it.wrappedUp }
+            .filter { (it.statusEnum() == EventStatus.CONFIRMED || it.wrappedUp) && it.canView(currentUserId) }
             .sortedByDescending { it.eventDateEpochMs }
             .take(8)
     }
@@ -565,22 +643,31 @@ fun FeedScreen(
                         }
                     }
                     item(key = post.id, contentType = "feed_post") {
-                        Box(modifier = Modifier.animateItem()) {
+                        LaunchedEffect(post.id) {
+                            if (post.authorId != currentUserId && currentUserId !in post.viewedByUids) {
+                                kotlinx.coroutines.delay(450L)
+                                onMarkPostViewed(post)
+                            }
+                        }
+                        Box {
                             FeedPostCard(
                                 post = post,
                                 author = membersById[post.authorId],
+                                members = space.members,
                                 currentUserId = currentUserId,
                                 onTapAuthor = {
                                     membersById[post.authorId]?.let(onOpenFriendProfile)
                                 },
+                                onTapMember = onOpenFriendProfile,
                                 onToggleReaction = { key -> onToggleReaction(post, key) },
                                 onOpenComments = {
                                     activeCommentsPost = post
                                     onOpenComments(post)
                                 },
+                                onOpenActivity = { tab -> activitySheetTarget = post to tab },
                                 onOpenUnifiedMenu = { actionMenuPost = post },
                                 onPlayVideo = { playingVideoPost = post },
-                                onZoomPhoto = { zoomingPhotoPost = post }
+                                onZoomPhoto = { payload -> zoomingPhotoPost = post to payload }
                             )
                         }
                     }
@@ -642,17 +729,19 @@ fun FeedScreen(
             isBusy = isBusy,
             defaultPhotoFilter = defaultPhotoFilter,
             linkableEvents = linkableEvents,
+            members = space.members,
+            currentUserId = currentUserId,
             onPickPhoto = onPickPhoto,
             onPickVideo = onPickVideo,
-            onQueueLocalVideo = { uri, cap, loc, evId, evTitle, expMs ->
-                onQueueLocalVideo(uri, cap, loc, evId, evTitle, expMs)
+            onQueueLocalVideo = { uri, cap, loc, evId, evTitle, expMs, zoom, panX, panY ->
+                onQueueLocalVideo(uri, cap, loc, evId, evTitle, expMs, zoom, panX, panY)
                 showComposer = false
             },
             onClearMedia = onClearMedia,
             onResolveSpotify = onResolveSpotify,
             onClearSpotify = onClearSpotify,
-            onPublish = { thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs ->
-                onPublishPost(thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs)
+            onPublish = { thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs, extras ->
+                onPublishPost(thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs, extras)
                 showComposer = false
             },
             onDismiss = {
@@ -670,11 +759,15 @@ fun FeedScreen(
             isResolvingSpotify = isResolvingSpotify,
             isRecordingVoice = isRecordingVoice,
             isBusy = isBusy,
+            members = space.members,
+            currentUserId = currentUserId,
+            defaultPhotoFilter = defaultPhotoFilter,
             onPickPhoto = onPickPhoto,
             onStartVoiceRecord = onStartVoiceRecord,
             onStopVoiceRecord = onStopVoiceRecord,
             onResolveSpotify = onResolveSpotify,
             onPublishMoment = onPublishMoment,
+            onPublishVideoMoment = onPublishVideoMoment,
             onDismiss = {
                 onClearMedia()
                 onClearSpotify()
@@ -686,16 +779,26 @@ fun FeedScreen(
     activeMoment?.let { m ->
         val freshMoment = space.moments.firstOrNull { it.id == m.id } ?: m
         val author = membersById[freshMoment.authorId]
+        val nowMs = System.currentTimeMillis()
+        val userStories = remember(space.moments, freshMoment.authorId, nowMs) {
+            space.moments
+                .filter { it.authorId == freshMoment.authorId && it.isActive(nowMs) }
+                .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                .ifEmpty { listOf(freshMoment) }
+        }
         MomentViewerDialog(
             moment = freshMoment,
+            stories = userStories,
             author = author,
             currentUserId = currentUserId,
             canManage = freshMoment.authorId == currentUserId || isAdmin,
             playingClipId = playingClipId,
             onTogglePlayAudio = onTogglePlayAudio,
-            onToggleReaction = { key -> onToggleMomentReaction(freshMoment, key) },
-            onEditCaption = { cap -> onEditMoment(freshMoment.id, cap) },
-            onDelete = { onDeleteMoment(freshMoment.id) },
+            onMarkViewed = onMarkMomentViewed,
+            onToggleReaction = { target, key -> onToggleMomentReaction(target, key) },
+            onEditCaption = { target, cap -> onEditMoment(target.id, cap) },
+            onDelete = { target -> onDeleteMoment(target.id) },
+            onAddToHighlight = onAddMomentToHighlight,
             onTapAuthor = {
                 activeMoment = null
                 author?.let(onOpenFriendProfile)
@@ -845,6 +948,9 @@ fun FeedScreen(
             videoPath = post.localVideoPath,
             videoUrl = post.videoUrl,
             title = post.caption.ifBlank { "${post.authorName}'s Video" },
+            initialZoom = post.mediaZoom,
+            initialPanX = post.mediaPanX,
+            initialPanY = post.mediaPanY,
             onDismiss = { playingVideoPost = null }
         )
     }
@@ -854,18 +960,33 @@ fun FeedScreen(
             videoPath = null,
             videoUri = pending.sourceUri,
             title = pending.caption.ifBlank { "Your video" },
+            initialZoom = pending.mediaZoom,
+            initialPanX = pending.mediaPanX,
+            initialPanY = pending.mediaPanY,
             onDismiss = { playingPendingVideo = null }
         )
     }
 
-    zoomingPhotoPost?.let { post ->
-        post.mediaPreviewB64?.takeIf { it.isNotBlank() }?.let { payload ->
-            ZoomablePhotoDialog(
-                photoPayload = payload,
-                title = post.caption.ifBlank { "${post.authorName}'s Photo" },
-                onDismiss = { zoomingPhotoPost = null }
-            )
-        }
+    activitySheetTarget?.let { (targetPost, initialTab) ->
+        val freshPost = space.posts.firstOrNull { it.id == targetPost.id } ?: targetPost
+        PostActivitySheet(
+            post = freshPost,
+            membersById = membersById,
+            initialTab = initialTab,
+            onTapMember = { member ->
+                activitySheetTarget = null
+                onOpenFriendProfile(member)
+            },
+            onDismiss = { activitySheetTarget = null }
+        )
+    }
+
+    zoomingPhotoPost?.let { (post, payload) ->
+        ZoomablePhotoDialog(
+            photoPayload = payload,
+            title = post.caption.ifBlank { "${post.authorName}'s Photo" },
+            onDismiss = { zoomingPhotoPost = null }
+        )
     }
 }
 
@@ -1031,18 +1152,23 @@ internal fun FreePingSheet(
     }
 }
 
+private enum class PostActivityTab { LIKES, VIEWS }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FeedPostCard(
     post: FeedPost,
     author: CircleMember?,
+    members: List<CircleMember> = emptyList(),
     currentUserId: String,
     onTapAuthor: () -> Unit,
+    onTapMember: (CircleMember) -> Unit = {},
     onToggleReaction: (String) -> Unit,
     onOpenComments: () -> Unit,
+    onOpenActivity: (PostActivityTab) -> Unit = {},
     onOpenUnifiedMenu: () -> Unit,
     onPlayVideo: () -> Unit,
-    onZoomPhoto: () -> Unit = {}
+    onZoomPhoto: (String) -> Unit = {}
 ) {
     val reactionsMap = remember(post.reactionEntries, post.likedByUids) {
         val base = post.reactionsByKey().toMutableMap()
@@ -1165,7 +1291,11 @@ private fun FeedPostCard(
 
             when (post.mediaTypeEnum()) {
                 PostMediaType.PHOTO -> {
-                    post.mediaPreviewB64?.let { b64 ->
+                    val photos = remember(post.mediaPreviewB64, post.extraPhotoPayloads) {
+                        post.allPhotoPayloads()
+                    }
+                    if (photos.size == 1) {
+                        val b64 = photos.first()
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1182,7 +1312,7 @@ private fun FeedPostCard(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
                                     shape = RoundedCornerShape(18.dp)
                                 )
-                                .clickable(onClick = onZoomPhoto)
+                                .clickable { onZoomPhoto(b64) }
                                 .testTag("feed_photo_item_${post.id}")
                         ) {
                             Base64Photo(
@@ -1204,6 +1334,82 @@ private fun FeedPostCard(
                                         contentDescription = "Zoom photo",
                                         tint = Color.White,
                                         modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (photos.size > 1) {
+                        val pagerState = rememberPagerState(pageCount = { photos.size })
+                        val carouselHaptics = com.example.ui.components.rememberKithHaptics()
+                        var lastSettledPage by remember(post.id) { mutableIntStateOf(0) }
+                        LaunchedEffect(pagerState.settledPage) {
+                            if (pagerState.settledPage != lastSettledPage) {
+                                lastSettledPage = pagerState.settledPage
+                                carouselHaptics.tap()
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp)
+                                .graphicsLayer {
+                                    alpha = mediaEnterAlpha
+                                    scaleX = mediaEnterScale
+                                    scaleY = mediaEnterScale
+                                    translationY = mediaEnterOffset
+                                }
+                                .clip(RoundedCornerShape(18.dp))
+                                .border(
+                                    width = 0.6.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(18.dp)
+                                )
+                                .testTag("feed_photo_carousel_${post.id}")
+                        ) {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxSize()
+                            ) { page ->
+                                val payload = photos[page]
+                                Base64Photo(
+                                    base64 = payload,
+                                    contentDescription = "${post.caption.ifBlank { "Friend photo" }} ${page + 1} of ${photos.size}",
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable { onZoomPhoto(payload) }
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.56f),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = "${pagerState.currentPage + 1}/${photos.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 10.dp)
+                                    .background(Color.Black.copy(alpha = 0.34f), CircleShape)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                repeat(photos.size) { idx ->
+                                    val selected = pagerState.currentPage == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (selected) 7.dp else 5.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.45f))
                                     )
                                 }
                             }
@@ -1231,11 +1437,21 @@ private fun FeedPostCard(
                             .clickable(onClick = onPlayVideo)
                             .testTag("feed_video_item_${post.id}")
                     ) {
+                        val thumbZoom = post.mediaZoom.coerceIn(1f, 3f)
+                        val thumbPanX = post.mediaPanX.coerceIn(-1f, 1f)
+                        val thumbPanY = post.mediaPanY.coerceIn(-1f, 1f)
                         if (!post.mediaPreviewB64.isNullOrBlank()) {
                             Base64Photo(
                                 base64 = post.mediaPreviewB64,
                                 contentDescription = "Video thumbnail",
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = thumbZoom
+                                        scaleY = thumbZoom
+                                        translationX = thumbPanX * size.width * 0.5f
+                                        translationY = thumbPanY * size.height * 0.5f
+                                    }
                             )
                         } else {
                             Box(
@@ -1283,18 +1499,30 @@ private fun FeedPostCard(
             }
 
             if (!post.trackTitle.isNullOrBlank()) {
-                SpotifyTrackCard(
-                    title = post.trackTitle,
-                    artist = post.trackArtist.orEmpty(),
-                    spotifyUrl = post.spotifyUrl,
-                    artUrl = post.trackArtUrl,
-                    trackId = post.trackId
-                )
+                if (post.mediaTypeEnum() == PostMediaType.MUSIC) {
+                    SpotifyTrackCard(
+                        title = post.trackTitle,
+                        artist = post.trackArtist.orEmpty(),
+                        spotifyUrl = post.spotifyUrl,
+                        artUrl = post.trackArtUrl,
+                        trackId = post.trackId
+                    )
+                } else {
+                    BackgroundMusicStrip(
+                        title = post.trackTitle,
+                        artist = post.trackArtist.orEmpty(),
+                        spotifyUrl = post.spotifyUrl,
+                        artUrl = post.trackArtUrl,
+                        trackId = post.trackId
+                    )
+                }
             }
 
             if (post.caption.isNotBlank()) {
-                Text(
+                MentionClickableText(
                     text = post.caption,
+                    members = members,
+                    onTapMember = onTapMember,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -1348,19 +1576,20 @@ private fun FeedPostCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 1. Quick Heart toggle (disabled on user's own posts)
+                    // 1. Heart button: toggles like on friends' posts, opens Likes sheet on your own posts
                     val isOwnPost = post.authorId == currentUserId
                     Surface(
                         onClick = {
-                            if (!isOwnPost) {
+                            if (isOwnPost) {
+                                onOpenActivity(PostActivityTab.LIKES)
+                            } else {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onToggleReaction("heart")
                             }
                         },
-                        enabled = !isOwnPost,
                         shape = CircleShape,
                         color = if (isHearted) MaterialTheme.colorScheme.errorContainer
-                        else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isOwnPost) 0.55f else 1f),
+                        else MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("post_heart_button")
@@ -1371,15 +1600,18 @@ private fun FeedPostCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = if (isHearted) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                imageVector = if (isHearted || (isOwnPost && heartUids.isNotEmpty())) {
+                                    Icons.Rounded.Favorite
+                                } else {
+                                    Icons.Rounded.FavoriteBorder
+                                },
                                 contentDescription = when {
-                                    isOwnPost -> "Your post likes"
+                                    isOwnPost -> "See who liked your post"
                                     isHearted -> "Unlike post"
                                     else -> "Like post"
                                 },
                                 tint = when {
-                                    isHearted -> MaterialTheme.colorScheme.error
-                                    isOwnPost -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    isHearted || (isOwnPost && heartUids.isNotEmpty()) -> MaterialTheme.colorScheme.error
                                     else -> MaterialTheme.colorScheme.onSurface
                                 },
                                 modifier = Modifier
@@ -1395,7 +1627,6 @@ private fun FeedPostCard(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = when {
                                     isHearted -> MaterialTheme.colorScheme.onErrorContainer
-                                    isOwnPost -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                     else -> MaterialTheme.colorScheme.onSurface
                                 },
                                 maxLines = 1,
@@ -1433,6 +1664,38 @@ private fun FeedPostCard(
                             )
                         }
                     }
+
+                    // 3. Views counter on own posts (tappable to open who viewed & liked)
+                    if (isOwnPost) {
+                        Surface(
+                            onClick = { onOpenActivity(PostActivityTab.VIEWS) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("post_views_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Visibility,
+                                    contentDescription = "See who viewed your post",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "${post.viewedByUids.size}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // 3. More actions (extra reactions, share to chat, pin, edit, delete)
@@ -1464,9 +1727,11 @@ private fun PostComposerSheet(
     isBusy: Boolean,
     defaultPhotoFilter: String,
     linkableEvents: List<CircleEvent> = emptyList(),
+    members: List<CircleMember> = emptyList(),
+    currentUserId: String = "",
     onPickPhoto: (Uri) -> Unit,
     onPickVideo: (Uri) -> Unit,
-    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?, expiresAtEpochMs: Long) -> Unit = { _, _, _, _, _, _ -> },
+    onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?, expiresAtEpochMs: Long, mediaZoom: Float, mediaPanX: Float, mediaPanY: Float) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onClearMedia: () -> Unit,
     onResolveSpotify: (String) -> Unit,
     onClearSpotify: () -> Unit,
@@ -1482,11 +1747,13 @@ private fun PostComposerSheet(
         overridePhotoBase64: String?,
         linkedEventId: String?,
         linkedEventTitle: String?,
-        expiresAtEpochMs: Long
+        expiresAtEpochMs: Long,
+        extraPhotoUris: List<Uri>
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val initialDraft = remember { DraftsPreferences.loadPostDraft(context) }
     var mediaType by remember { mutableStateOf(PostMediaType.PHOTO) }
     var caption by remember { mutableStateOf("") }
     var locationLabel by remember { mutableStateOf("") }
@@ -1498,9 +1765,22 @@ private fun PostComposerSheet(
     var selectedLinkedEvent by remember { mutableStateOf<CircleEvent?>(null) }
     var selectedExpiryDays by remember { mutableStateOf<Int?>(null) }
     var selectedLocalVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var videoZoom by remember { mutableFloatStateOf(1f) }
+    var videoPanX by remember { mutableFloatStateOf(0f) }
+    var videoPanY by remember { mutableFloatStateOf(0f) }
     var videoDurationMs by remember { mutableStateOf(0L) }
     var videoDurationError by remember { mutableStateOf<String?>(null) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var cropQueue by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var cropBatchTotal by remember { mutableStateOf(0) }
+    var cropBatchDone by remember { mutableStateOf(0) }
+    var cropReeditIndex by remember { mutableStateOf<Int?>(null) }
+    var selectedExtraIdx by remember { mutableStateOf<Int?>(null) }
+    var pendingCameraPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraIsVideo by remember { mutableStateOf(false) }
+    var hasResumeDraft by remember { mutableStateOf(initialDraft != null) }
+    var extraPhotoUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var photoEdits by remember(defaultPhotoFilter) {
         mutableStateOf(PhotoEditParams(preset = PhotoFilterPreset.fromKey(defaultPhotoFilter)))
     }
@@ -1529,27 +1809,109 @@ private fun PostComposerSheet(
         }
     }
 
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) pendingCropUri = uri
+    val startCropBatch: (List<Uri>, Boolean) -> Unit = { uris, replaceAll ->
+        val limited = if (replaceAll) uris.take(6) else uris.take((5 - extraPhotoUris.size).coerceAtLeast(0))
+        if (limited.isNotEmpty()) {
+            if (replaceAll) {
+                onClearMedia()
+                extraPhotoUris = emptyList()
+                selectedExtraIdx = null
+            }
+            cropReeditIndex = null
+            cropBatchTotal = limited.size
+            cropBatchDone = 0
+            pendingCropUri = limited.first()
+            cropQueue = limited.drop(1)
+        }
+    }
+
+    val advanceCropQueue: () -> Unit = {
+        val next = cropQueue.firstOrNull()
+        if (next != null) {
+            pendingCropUri = next
+            cropQueue = cropQueue.drop(1)
+        } else {
+            pendingCropUri = null
+            cropBatchTotal = 0
+            cropBatchDone = 0
+            cropReeditIndex = null
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(6)
+    ) { uris ->
+        if (uris.isNotEmpty()) startCropBatch(uris, true)
+    }
+    val addMorePhotosPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(5)
+    ) { uris ->
+        if (uris.isNotEmpty()) startCropBatch(uris, compressedMedia == null)
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             selectedLocalVideoUri = uri
         }
     }
+    val cameraPhotoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok && pendingCameraPhotoUri != null) {
+            startCropBatch(listOf(pendingCameraPhotoUri!!), compressedMedia == null)
+        }
+        pendingCameraPhotoUri = null
+    }
+    val cameraVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { ok ->
+        if (ok && pendingCameraVideoUri != null) {
+            selectedLocalVideoUri = pendingCameraVideoUri
+        }
+        pendingCameraVideoUri = null
+    }
+    val launchPostCamera: (Boolean) -> Unit = { isVideo ->
+        val uri = createPostCameraUri(context, if (isVideo) "mp4" else "jpg")
+        if (uri != null) {
+            if (isVideo) {
+                pendingCameraVideoUri = uri
+                cameraVideoLauncher.launch(uri)
+            } else {
+                pendingCameraPhotoUri = uri
+                cameraPhotoLauncher.launch(uri)
+            }
+        } else {
+            KithNoticeBus.error("Could not open camera storage.")
+        }
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchPostCamera(pendingCameraIsVideo)
+        else KithNoticeBus.error("Camera permission is needed to capture media.")
+    }
 
     pendingCropUri?.let { uriToCrop ->
+        val cropTitle = when {
+            cropReeditIndex != null -> "Recrop photo ${cropReeditIndex!! + 2}"
+            cropBatchTotal > 1 -> "Crop photo ${cropBatchDone + 1} of $cropBatchTotal"
+            else -> "Crop feed photo"
+        }
         PhotoCropDialog(
             sourceUri = uriToCrop,
-            title = "Crop feed photo",
+            title = cropTitle,
             isCircularMask = false,
             allowAspectChange = true,
             initialAspect = CropAspectPreset.LANDSCAPE,
             maxOutputDim = 1080,
-            onDismiss = { pendingCropUri = null },
+            onDismiss = {
+                cropBatchDone += 1
+                advanceCropQueue()
+            },
             onCropped = { result ->
-                pendingCropUri = null
-                onPickPhoto(result.cacheUri)
+                val reedit = cropReeditIndex
+                if (reedit != null && reedit in extraPhotoUris.indices) {
+                    extraPhotoUris = extraPhotoUris.toMutableList().also { it[reedit] = result.cacheUri }
+                } else if (compressedMedia == null && cropBatchDone == 0 && extraPhotoUris.isEmpty()) {
+                    onPickPhoto(result.cacheUri)
+                } else if (extraPhotoUris.size < 5) {
+                    extraPhotoUris = extraPhotoUris + result.cacheUri
+                }
+                cropBatchDone += 1
+                advanceCropQueue()
             }
         )
     }
@@ -1557,7 +1919,8 @@ private fun PostComposerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberKithLockedSheetState(),
+        dragHandle = { KithSheetDragHandle(onDismiss = onDismiss) }
     ) {
         Column(
             modifier = Modifier
@@ -1567,7 +1930,64 @@ private fun PostComposerSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Share with friends", style = MaterialTheme.typography.headlineSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Share with friends", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = {
+                        DraftsPreferences.savePostDraft(
+                            context,
+                            PostDraft(
+                                mediaType = mediaType.name,
+                                caption = caption,
+                                locationLabel = locationLabel
+                            )
+                        )
+                        KithNoticeBus.success("Post draft saved")
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("save_post_draft_button")
+                ) {
+                    Icon(Icons.Rounded.BookmarkBorder, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Save draft")
+                }
+            }
+
+            if (hasResumeDraft && initialDraft != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Saved draft available",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            mediaType = runCatching { PostMediaType.valueOf(initialDraft.mediaType) }
+                                .getOrDefault(PostMediaType.PHOTO)
+                            caption = initialDraft.caption
+                            locationLabel = initialDraft.locationLabel
+                            hasResumeDraft = false
+                        }) { Text("Resume") }
+                        TextButton(onClick = {
+                            DraftsPreferences.clearPostDraft(context)
+                            hasResumeDraft = false
+                        }) { Text("Discard") }
+                    }
+                }
+            }
 
             KithPillTabBar(
                 options = listOf(
@@ -1589,40 +2009,181 @@ private fun PostComposerSheet(
 
             when (mediaType) {
                 PostMediaType.PHOTO -> {
-                    KithSecondaryButton(
-                        text = when {
-                            isCompressingMedia -> "Preparing photo..."
-                            compressedMedia != null -> "Change photo"
-                            else -> "Choose photo"
-                        },
-                        icon = Icons.Rounded.PhotoCamera,
-                        onClick = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        KithSecondaryButton(
+                            text = "Camera",
+                            icon = Icons.Rounded.PhotoCamera,
+                            onClick = {
+                                pendingCameraIsVideo = false
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) launchPostCamera(false)
+                                else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("post_camera_button")
+                        )
+                        KithSecondaryButton(
+                            text = when {
+                                isCompressingMedia -> "Preparing..."
+                                compressedMedia != null -> "Change"
+                                else -> "Gallery"
+                            },
+                            icon = Icons.Rounded.PhotoLibrary,
+                            onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     compressedMedia?.previewBase64?.let { b64 ->
                         PhotoFilterEditor(
                             base64 = b64,
                             edits = photoEdits,
                             onEditsChange = { photoEdits = it }
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${1 + extraPhotoUris.size}/6 photos",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (extraPhotoUris.size < 5) {
+                                TextButton(
+                                    onClick = {
+                                        addMorePhotosPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("post_add_more_photos_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add photos")
+                                }
+                            }
+                        }
+                        if (extraPhotoUris.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    itemsIndexed(extraPhotoUris, key = { idx, uri -> "${idx}_$uri" }) { idx, uri ->
+                                        val isSelected = selectedExtraIdx == idx
+                                        Box(
+                                            modifier = Modifier
+                                                .size(66.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .border(
+                                                    width = if (isSelected) 2.dp else 0.8.dp,
+                                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                                    shape = RoundedCornerShape(14.dp)
+                                                )
+                                                .clickable { selectedExtraIdx = if (isSelected) null else idx }
+                                        ) {
+                                            coil.compose.AsyncImage(
+                                                model = uri,
+                                                contentDescription = "Photo ${idx + 2}",
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.Black.copy(alpha = 0.62f),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${idx + 2}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                selectedExtraIdx?.takeIf { it in extraPhotoUris.indices }?.let { idx ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Photo ${idx + 2}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        KithTonalPill(
+                                            text = "Crop again",
+                                            icon = Icons.Rounded.Crop,
+                                            selected = false,
+                                            onClick = {
+                                                cropReeditIndex = idx
+                                                cropBatchTotal = 1
+                                                cropBatchDone = 0
+                                                cropQueue = emptyList()
+                                                pendingCropUri = extraPhotoUris[idx]
+                                            }
+                                        )
+                                        KithTonalPill(
+                                            text = "Remove",
+                                            icon = Icons.Rounded.DeleteOutline,
+                                            selected = false,
+                                            onClick = {
+                                                extraPhotoUris = extraPhotoUris.filterIndexed { i, _ -> i != idx }
+                                                selectedExtraIdx = null
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
                 PostMediaType.VIDEO -> {
-                    KithSecondaryButton(
-                        text = when {
-                            selectedLocalVideoUri != null -> "Change video"
-                            compressedMedia != null -> "Change video"
-                            else -> "Choose video"
-                        },
-                        icon = Icons.Rounded.Videocam,
-                        onClick = {
-                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        KithSecondaryButton(
+                            text = "Record",
+                            icon = Icons.Rounded.Videocam,
+                            onClick = {
+                                pendingCameraIsVideo = true
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) launchPostCamera(true)
+                                else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("post_record_video_button")
+                        )
+                        KithSecondaryButton(
+                            text = if (selectedLocalVideoUri != null || compressedMedia != null) "Change" else "Gallery",
+                            icon = Icons.Rounded.VideoLibrary,
+                            onClick = {
+                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     if (videoDurationError != null) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -1637,18 +2198,99 @@ private fun PostComposerSheet(
                             )
                         }
                     } else if (selectedLocalVideoUri != null) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            val durNote = if (videoDurationMs > 0L) " (${formatDurationMs(videoDurationMs)})" else ""
-                            Text(
-                                text = "Video ready to post$durNote. It will show up right away for you while finishing in the background.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                        val localUri = selectedLocalVideoUri!!
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(220.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xFF171618))
+                                    .pointerInput(localUri) {
+                                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                                            val nextZoom = (videoZoom * gestureZoom).coerceIn(1f, 3f)
+                                            videoZoom = nextZoom
+                                            if (nextZoom <= 1.02f) {
+                                                videoPanX = 0f
+                                                videoPanY = 0f
+                                            } else {
+                                                val maxPan = ((nextZoom - 1f) / nextZoom).coerceIn(0f, 1f)
+                                                videoPanX = (videoPanX + (pan.x / (size.width * 0.5f))).coerceIn(-maxPan, maxPan)
+                                                videoPanY = (videoPanY + (pan.y / (size.height * 0.5f))).coerceIn(-maxPan, maxPan)
+                                            }
+                                        }
+                                    }
+                            ) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        VideoView(ctx).apply {
+                                            setOnPreparedListener { mp ->
+                                                mp.isLooping = true
+                                                start()
+                                            }
+                                        }
+                                    },
+                                    update = { vv ->
+                                        val key = localUri.toString()
+                                        if (vv.tag != key) {
+                                            vv.tag = key
+                                            vv.setVideoURI(localUri)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = videoZoom
+                                            scaleY = videoZoom
+                                            translationX = videoPanX * size.width * 0.5f
+                                            translationY = videoPanY * size.height * 0.5f
+                                        }
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = if (videoDurationMs > 0L) "Pinch to crop · ${formatDurationMs(videoDurationMs)}" else "Pinch to crop/zoom",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(1f to "1×", 1.25f to "1.25×", 1.5f to "1.5×", 2f to "2×").forEach { (presetZoom, label) ->
+                                    item(key = "post_zoom_$label") {
+                                        KithTonalPill(
+                                            text = label,
+                                            selected = kotlin.math.abs(videoZoom - presetZoom) < 0.08f,
+                                            onClick = {
+                                                videoZoom = presetZoom
+                                                if (presetZoom <= 1.01f) {
+                                                    videoPanX = 0f
+                                                    videoPanY = 0f
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                                if (videoZoom > 1.02f || videoPanX != 0f || videoPanY != 0f) {
+                                    item(key = "post_zoom_reset") {
+                                        KithTonalPill(
+                                            text = "Reset",
+                                            selected = false,
+                                            onClick = {
+                                                videoZoom = 1f
+                                                videoPanX = 0f
+                                                videoPanY = 0f
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     } else {
                         Text(
@@ -1658,7 +2300,7 @@ private fun PostComposerSheet(
                         )
                     }
                     // Progress shown calmly in the feed card & notification shade once posted
-                    compressedMedia?.previewBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+                    compressedMedia?.previewBase64?.takeIf { it.isNotBlank() && selectedLocalVideoUri == null }?.let { b64 ->
                         Base64Photo(
                             base64 = b64,
                             contentDescription = "Video preview",
@@ -1698,10 +2340,16 @@ private fun PostComposerSheet(
             KithTextField(
                 value = caption,
                 onValueChange = { caption = it },
-                label = "Caption",
+                label = "Caption (use @ to mention friends)",
                 singleLine = false,
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth()
+            )
+            MentionAutocompleteRow(
+                text = caption,
+                members = members,
+                currentUserId = currentUserId,
+                onInsertMention = { caption = it }
             )
 
             // Expandable Advanced Settings for optional extras
@@ -1807,7 +2455,47 @@ private fun PostComposerSheet(
                                     }
                                 }
                             }
-                            if (mediaType == PostMediaType.MUSIC) {
+                            if (mediaType != PostMediaType.MUSIC) {
+                                Text(
+                                    text = "Background music (optional)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                com.example.ui.components.DeezerMusicSearchPicker(
+                                    selectedTrackTitle = trackTitle,
+                                    label = "Search song or artist",
+                                    onTrackSelected = { track ->
+                                        trackTitle = track.title
+                                        trackArtist = track.artist
+                                        trackArtUrl = track.coverUrl
+                                        spotifyUrl = track.externalUrl
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (trackTitle.isNotBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            SpotifyTrackCard(
+                                                title = trackTitle,
+                                                artist = trackArtist,
+                                                spotifyUrl = spotifyUrl.ifBlank { null },
+                                                artUrl = trackArtUrl
+                                            )
+                                        }
+                                        TextButton(onClick = {
+                                            trackTitle = ""
+                                            trackArtist = ""
+                                            trackArtUrl = null
+                                            spotifyUrl = ""
+                                        }) {
+                                            Text("Clear")
+                                        }
+                                    }
+                                }
+                            } else {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1853,7 +2541,10 @@ private fun PostComposerSheet(
                             locationLabel.ifBlank { null },
                             selectedLinkedEvent?.id,
                             selectedLinkedEvent?.title,
-                            expiresAtMs
+                            expiresAtMs,
+                            videoZoom,
+                            videoPanX,
+                            videoPanY
                         )
                     } else {
                         val editedPhotoB64 = if (mediaType == PostMediaType.PHOTO && compressedMedia?.previewBase64 != null && photoEdits.isEdited) {
@@ -1871,15 +2562,23 @@ private fun PostComposerSheet(
                             editedPhotoB64,
                             selectedLinkedEvent?.id,
                             selectedLinkedEvent?.title,
-                            expiresAtMs
+                            expiresAtMs,
+                            if (mediaType == PostMediaType.PHOTO) extraPhotoUris else emptyList()
                         )
                     }
+                    DraftsPreferences.clearPostDraft(context)
                 },
                 modifier = Modifier.fillMaxWidth()
             )
         }
     }
 }
+
+private fun createPostCameraUri(context: Context, ext: String): Uri? = runCatching {
+    val dir = File(context.cacheDir, "shared_files").apply { mkdirs() }
+    val file = File(dir, "kith_post_${System.currentTimeMillis()}.$ext")
+    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}.getOrNull()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1940,7 +2639,8 @@ private fun CommentsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberKithLockedSheetState(),
+        dragHandle = { KithSheetDragHandle(onDismiss = onDismiss) }
     ) {
         Column(
             modifier = Modifier
@@ -2244,7 +2944,15 @@ private fun PendingLocalVideoCard(
                     Base64Photo(
                         base64 = item.instantPosterB64,
                         contentDescription = "Your video preview",
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val z = item.mediaZoom.coerceIn(1f, 3f)
+                                scaleX = z
+                                scaleY = z
+                                translationX = item.mediaPanX.coerceIn(-1f, 1f) * size.width * 0.5f
+                                translationY = item.mediaPanY.coerceIn(-1f, 1f) * size.height * 0.5f
+                            }
                     )
                 } else {
                     Box(
@@ -2331,4 +3039,121 @@ private fun PendingLocalVideoCard(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PostActivitySheet(
+    post: FeedPost,
+    membersById: Map<String, CircleMember>,
+    initialTab: PostActivityTab,
+    onTapMember: (CircleMember) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var activeTab by remember(post.id, initialTab) { mutableStateOf(initialTab) }
+    val likedUids = remember(post.reactionEntries, post.likedByUids) {
+        (post.reactionsByKey()["heart"].orEmpty() + post.likedByUids).distinct()
+    }
+    val viewedUids = remember(post.viewedByUids) { post.viewedByUids.distinct() }
+    val shownUids = if (activeTab == PostActivityTab.LIKES) likedUids else viewedUids
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        sheetState = rememberKithLockedSheetState(),
+        dragHandle = { KithSheetDragHandle(onDismiss = onDismiss) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Post activity",
+                style = MaterialTheme.typography.headlineSmall
+            )
+            KithPillTabBar(
+                options = listOf(
+                    KithTabOption(PostActivityTab.LIKES, "Likes (${likedUids.size})", Icons.Rounded.Favorite),
+                    KithTabOption(PostActivityTab.VIEWS, "Views (${viewedUids.size})", Icons.Rounded.Visibility)
+                ),
+                selected = activeTab,
+                onSelect = { activeTab = it }
+            )
+            if (shownUids.isEmpty()) {
+                Text(
+                    text = if (activeTab == PostActivityTab.LIKES) "No likes yet." else "No views yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(300.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    shownUids.forEach { uid ->
+                        val member = membersById[uid]
+                        KithSurfaceCard(
+                            onClick = if (member != null) { { onTapMember(member) } } else null,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            contentPadding = PaddingValues(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                FriendAvatarBubble(
+                                    iconKey = member?.avatarEmoji ?: "sparkle",
+                                    photoB64 = member?.avatarPhotoB64,
+                                    size = 38.dp,
+                                    isFreeNow = member?.isFreeNow() == true
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = member?.displayName ?: "Circle member",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val handle = member?.handle.orEmpty()
+                                    if (handle.isNotBlank()) {
+                                        Text(
+                                            text = "@${handle.removePrefix("@")}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (activeTab == PostActivityTab.LIKES) {
+                                    Icon(
+                                        Icons.Rounded.Favorite,
+                                        contentDescription = "Liked",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Rounded.Visibility,
+                                        contentDescription = "Viewed",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

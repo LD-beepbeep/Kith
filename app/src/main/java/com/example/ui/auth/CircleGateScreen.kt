@@ -232,10 +232,11 @@ fun CircleGateScreen(
                                     .testTag("invite_code_input")
                             )
                             AnimatedVisibility(visible = scannedQrBanner != null) {
+                                val extGate = com.example.ui.theme.LocalKithExtendedColors.current
                                 Surface(
                                     shape = MaterialTheme.shapes.medium,
-                                    color = androidx.compose.ui.graphics.Color(0xFFDCFCE7),
-                                    border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFF22C55E).copy(alpha = 0.45f)),
+                                    color = extGate.sageBg,
+                                    border = BorderStroke(1.dp, extGate.sageInk.copy(alpha = 0.35f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("qr_scanned_success_banner")
@@ -248,13 +249,13 @@ fun CircleGateScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Check,
                                             contentDescription = null,
-                                            tint = androidx.compose.ui.graphics.Color(0xFF15803D),
+                                            tint = extGate.sageInk,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
                                             text = scannedQrBanner.orEmpty(),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = androidx.compose.ui.graphics.Color(0xFF14532D)
+                                            color = extGate.sageInk
                                         )
                                     }
                                 }

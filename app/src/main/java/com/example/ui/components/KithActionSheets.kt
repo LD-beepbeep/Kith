@@ -18,15 +18,22 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -82,6 +89,7 @@ data class FloatingNavItem<T>(
     val badgeCount: Int = 0
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> FloatingDarkNavBar(
     items: List<FloatingNavItem<T>>,
@@ -101,7 +109,10 @@ fun <T> FloatingDarkNavBar(
         modifier = modifier
             .fillMaxWidth()
             .background(Color.Transparent)
-            .navigationBarsPadding()
+            .windowInsetsPadding(
+                WindowInsets.navigationBarsIgnoringVisibility
+                    .union(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom))
+            )
             .padding(horizontal = 20.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -126,12 +137,12 @@ fun <T> FloatingDarkNavBar(
                     val isSelected = item.value == selected
                     val bg by animateColorAsState(
                         targetValue = if (isSelected) ext.navBarActiveBg else Color.Transparent,
-                        animationSpec = tween(if (reducedMotion) 0 else 180),
+                        animationSpec = tween(if (reducedMotion) 0 else 115),
                         label = "nav_pill_bg"
                     )
                     val tint by animateColorAsState(
                         targetValue = if (isSelected) ext.navBarActiveContent else ext.navBarInactiveContent,
-                        animationSpec = tween(if (reducedMotion) 0 else 180),
+                        animationSpec = tween(if (reducedMotion) 0 else 115),
                         label = "nav_pill_tint"
                     )
                     val interactionSource = remember { MutableInteractionSource() }
@@ -167,8 +178,8 @@ fun <T> FloatingDarkNavBar(
                             )
                             AnimatedVisibility(
                                 visible = isSelected,
-                                enter = if (reducedMotion) fadeIn(tween(0)) else expandHorizontally(tween(200)) + fadeIn(tween(180)),
-                                exit = if (reducedMotion) fadeOut(tween(0)) else shrinkHorizontally(tween(160)) + fadeOut(tween(120))
+                                enter = if (reducedMotion) fadeIn(tween(0)) else expandHorizontally(tween(140)) + fadeIn(tween(120)),
+                                exit = if (reducedMotion) fadeOut(tween(0)) else shrinkHorizontally(tween(110)) + fadeOut(tween(80))
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Spacer(modifier = Modifier.width(6.dp))

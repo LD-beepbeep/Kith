@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.runtime.remember
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -130,10 +132,12 @@ fun TodayBriefCard(
             }
 
             if (snapshot.isQuietDay) {
-                val nextLabel = snapshot.nextConfirmedEvent?.let { ev ->
-                    val timeFmt = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(ev.eventDateEpochMs))
-                    "All quiet today · Next up: ${ev.title} ($timeFmt)"
-                } ?: "All quiet today — share a moment or propose something."
+                val nextLabel = remember(snapshot.nextConfirmedEvent) {
+                    snapshot.nextConfirmedEvent?.let { ev ->
+                        val timeFmt = briefShortDateTl.get()?.format(Date(ev.eventDateEpochMs)).orEmpty()
+                        "All quiet today · Next up: ${ev.title} ($timeFmt)"
+                    } ?: "All quiet today — share a moment or propose something."
+                }
                 Text(
                     text = nextLabel,
                     style = MaterialTheme.typography.bodySmall,
@@ -161,7 +165,9 @@ fun TodayBriefCard(
                         )
                         if (snapshot.happeningToday.isNotEmpty()) {
                             val first = snapshot.happeningToday.first()
-                            val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(first.eventDateEpochMs))
+                            val time = remember(first.eventDateEpochMs) {
+                                briefTimeTl.get()?.format(Date(first.eventDateEpochMs)).orEmpty()
+                            }
                             val extra = if (snapshot.happeningToday.size > 1) " (+${snapshot.happeningToday.size - 1})" else ""
                             BriefRow(
                                 icon = Icons.Rounded.CalendarToday,
@@ -193,7 +199,9 @@ fun TodayBriefCard(
                         }
                         if (snapshot.upcomingWeekend.isNotEmpty()) {
                             val first = snapshot.upcomingWeekend.first()
-                            val dayFmt = SimpleDateFormat("EEE h:mm a", Locale.getDefault()).format(Date(first.eventDateEpochMs))
+                            val dayFmt = remember(first.eventDateEpochMs) {
+                                briefDayTimeTl.get()?.format(Date(first.eventDateEpochMs)).orEmpty()
+                            }
                             BriefRow(
                                 icon = Icons.Rounded.Weekend,
                                 label = "This weekend: ${first.title} ($dayFmt)",
@@ -278,6 +286,17 @@ private fun BriefRow(
     }
 }
 
+private val briefShortDateTl = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
+}
+private val briefTimeTl = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("h:mm a", Locale.getDefault())
+}
+private val briefDayTimeTl = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("EEE h:mm a", Locale.getDefault())
+}
+
 @Composable
-private fun rememberDateHeader(): String =
-    SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())
+private fun rememberDateHeader(): String = remember {
+    briefShortDateTl.get()?.format(Date()).orEmpty()
+}

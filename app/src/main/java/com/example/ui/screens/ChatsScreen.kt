@@ -117,6 +117,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -201,8 +202,8 @@ fun ChatsScreen(
     onSelectThread: (ChatThread) -> Unit,
     onCloseThread: () -> Unit,
     onStartDm: (CircleMember) -> Unit,
-    onCreateGroupChat: (title: String, desc: String, iconKey: String, coverB64: String?, memberUids: List<String>) -> Unit,
-    onUpdateGroup: (threadId: String, title: String, desc: String, iconKey: String, coverB64: String?, memberUids: List<String>) -> Unit,
+    onCreateGroupChat: (title: String, desc: String, iconKey: String, coverB64: String?, memberUids: List<String>, includeAllMembers: Boolean) -> Unit,
+    onUpdateGroup: (threadId: String, title: String, desc: String, iconKey: String, coverB64: String?, memberUids: List<String>, includeAllMembers: Boolean) -> Unit,
     onDeleteGroup: (threadId: String) -> Unit,
     onPrepareCoverPhoto: (Uri, (String) -> Unit) -> Unit,
     onStartVoiceRecord: () -> Unit,
@@ -255,8 +256,8 @@ fun ChatsScreen(
             isBusy = isBusy,
             onBack = onCloseThread,
             onPrepareCoverPhoto = onPrepareCoverPhoto,
-            onUpdateGroup = { title, desc, icon, cover, uids ->
-                onUpdateGroup(activeThread.id, title, desc, icon, cover, uids)
+            onUpdateGroup = { title, desc, icon, cover, uids, includeAll ->
+                onUpdateGroup(activeThread.id, title, desc, icon, cover, uids, includeAll)
             },
             onDeleteGroup = { onDeleteGroup(activeThread.id) },
             onStartVoiceRecord = onStartVoiceRecord,
@@ -407,10 +408,23 @@ fun ChatsScreen(
                         space.bucketList.count { it.threadId == thread.id }
                 }
 
+                val lastMsgMs = (thread.lastMessageAt ?: thread.updatedAt)?.toDate()?.time ?: 0L
+                val myReadMs = thread.readTimestampByUid()[currentUserId] ?: 0L
+                val myName = space.currentMember?.displayName.orEmpty()
+                val isUnread = lastMsgMs > 0L &&
+                    lastMsgMs > myReadMs &&
+                    thread.lastMessageText.isNotBlank() &&
+                    !thread.lastMessageText.equals("Group space created", ignoreCase = true) &&
+                    (myName.isBlank() || !thread.lastSenderName.equals(myName, ignoreCase = true))
+
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(
+                        if (isUnread) 1.2.dp else 0.8.dp,
+                        if (isUnread) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .animateItem()
@@ -452,16 +466,31 @@ fun ChatsScreen(
                                 Text(
                                     text = title,
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = formatRelativeTime(thread.lastMessageAt ?: thread.updatedAt ?: thread.createdAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = formatRelativeTime(thread.lastMessageAt ?: thread.updatedAt ?: thread.createdAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    if (isUnread) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .testTag("unread_chat_dot_${thread.id}")
+                                        )
+                                    }
+                                }
                             }
                             Text(
                                 text = thread.lastMessageText.ifBlank {
@@ -472,13 +501,28 @@ fun ChatsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (peer?.isFreeNow() == true || linkedCount > 0) {
+                            if (peer?.isFreeNow() == true || linkedCount > 0 || thread.includeAllMembers) {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (peer?.isFreeNow() == true) {
                                         FreeStatusPill(label = "Free now")
+                                    }
+                                    if (thread.includeAllMembers) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "Everyone",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                     if (linkedCount > 0) {
                                         val extColors = LocalKithExtendedColors.current
@@ -490,6 +534,8 @@ fun ChatsScreen(
                                                 text = "$linkedCount linked",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = extColors.sageInk,
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
                                         }
@@ -564,6 +610,7 @@ fun ChatsScreen(
         var desc by remember { mutableStateOf("") }
         var iconKey by remember { mutableStateOf("hangout") }
         var coverB64 by remember { mutableStateOf<String?>(null) }
+        var includeAllMembers by remember { mutableStateOf(false) }
         var selectedUids by remember { mutableStateOf(otherMembers.map { it.userId }.toSet()) }
         var pendingGroupCropUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -591,126 +638,292 @@ fun ChatsScreen(
         ModalBottomSheet(
             onDismissRequest = { showNewGroupSheet = false },
             containerColor = MaterialTheme.colorScheme.background,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = com.example.ui.components.rememberKithLockedSheetState(),
+            dragHandle = { com.example.ui.components.KithSheetDragHandle(onDismiss = { showNewGroupSheet = false }) }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Text("New group space", style = MaterialTheme.typography.headlineSmall)
-                KithSurfaceCard(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentPadding = PaddingValues(12.dp),
+                // Header
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("New group", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = "A shared space for chat, plans, spots & polls",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Visual cover + emblem preview banner
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        FriendAvatarBubble(
-                            iconKey = iconKey,
-                            photoB64 = coverB64,
-                            size = 52.dp,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentTint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = title.ifBlank { "Group name preview" },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (title.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${selectedUids.size + 1} members · Plans, spots & polls stay linked",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                KithTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = "Group name",
-                    placeholder = "Weekend trip, Supper crew",
-                    modifier = Modifier.fillMaxWidth()
-                )
-                KithTextField(
-                    value = desc,
-                    onValueChange = { desc = it },
-                    label = "Description (optional)",
-                    modifier = Modifier.fillMaxWidth()
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(KithIcons.groupOptions, key = { it.key }) { opt ->
-                        KithTonalPill(
-                            text = opt.label,
-                            selected = iconKey == opt.key,
-                            icon = opt.icon,
-                            onClick = { iconKey = opt.key }
-                        )
-                    }
-                }
-                KithSecondaryButton(
-                    text = if (coverB64 == null) "Add cover photo" else "Change cover photo",
-                    icon = Icons.Rounded.AddPhotoAlternate,
-                    onClick = {
-                        coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (otherMembers.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Members (${selectedUids.size + 1})", style = MaterialTheme.typography.labelLarge)
-                        TextButton(
-                            onClick = {
-                                selectedUids = if (selectedUids.size == otherMembers.size) emptySet()
-                                else otherMembers.map { it.userId }.toSet()
-                            }
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(104.dp)
+                                .clickable {
+                                    coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f)
+                                        )
+                                    )
+                                )
                         ) {
-                            Text(if (selectedUids.size == otherMembers.size) "Clear all" else "Select all")
+                            val currentCover = coverB64
+                            if (!currentCover.isNullOrBlank()) {
+                                Base64Photo(
+                                    base64 = currentCover,
+                                    contentDescription = "Group cover preview",
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.2f))
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AddPhotoAlternate,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (coverB64 == null) "Add cover" else "Change cover",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    border = BorderStroke(1.5.dp, Color.White),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = KithIcons.resolveIcon(iconKey),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = title.ifBlank { "Untitled group" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (!coverB64.isNullOrBlank()) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (includeAllMembers) "Everyone in ${space.circle.name}"
+                                        else "${selectedUids.size + 1} member${if (selectedUids.size == 0) "" else "s"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (!coverB64.isNullOrBlank()) Color.White.copy(alpha = 0.88f)
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                }
+
+                // Grouped Details Card
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        otherMembers.forEach { friend ->
-                            val selected = friend.userId in selectedUids
-                            KithTonalPill(
-                                text = friend.displayName,
-                                selected = selected,
-                                onClick = {
-                                    selectedUids = if (selected) selectedUids - friend.userId else selectedUids + friend.userId
+                        KithTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            label = "Group name",
+                            placeholder = "Weekend trip, Supper crew",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KithTextField(
+                            value = desc,
+                            onValueChange = { desc = it },
+                            label = "Description (optional)",
+                            placeholder = "What is this group for?",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "Style",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            KithIcons.groupOptions.forEach { opt ->
+                                KithTonalPill(
+                                    text = opt.label,
+                                    selected = iconKey == opt.key,
+                                    icon = opt.icon,
+                                    onClick = { iconKey = opt.key }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Grouped Members Card
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Include all circle members", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Auto-adds newcomers and shares linked plans",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            androidx.compose.material3.Switch(
+                                checked = includeAllMembers,
+                                onCheckedChange = { checked ->
+                                    includeAllMembers = checked
+                                    if (checked) selectedUids = otherMembers.map { it.userId }.toSet()
                                 }
                             )
                         }
+                        if (otherMembers.isNotEmpty() && !includeAllMembers) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Pick members (${selectedUids.size + 1})",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                TextButton(
+                                    onClick = {
+                                        selectedUids = if (selectedUids.size == otherMembers.size) emptySet()
+                                        else otherMembers.map { it.userId }.toSet()
+                                    }
+                                ) {
+                                    Text(if (selectedUids.size == otherMembers.size) "Clear all" else "Select all")
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                otherMembers.forEach { friend ->
+                                    val selected = friend.userId in selectedUids
+                                    Surface(
+                                        onClick = {
+                                            selectedUids = if (selected) selectedUids - friend.userId else selectedUids + friend.userId
+                                        },
+                                        shape = CircleShape,
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(
+                                            if (selected) 1.dp else 0.7.dp,
+                                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                            else MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        ) {
+                                            FriendAvatarBubble(
+                                                iconKey = friend.avatarEmoji,
+                                                photoB64 = friend.avatarPhotoB64,
+                                                size = 24.dp,
+                                                isFreeNow = friend.isFreeNow()
+                                            )
+                                            Text(
+                                                text = friend.displayName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+
                 KithPrimaryButton(
                     text = "Create group",
                     isLoading = isBusy,
                     enabled = title.isNotBlank() && !isBusy,
                     onClick = {
+                        val finalUids = if (includeAllMembers) {
+                            (otherMembers.map { it.userId } + currentUserId).distinct()
+                        } else {
+                            (selectedUids + currentUserId).toList()
+                        }
                         onCreateGroupChat(
                             title.trim(),
                             desc.trim(),
                             iconKey,
                             coverB64,
-                            (selectedUids + currentUserId).toList()
+                            finalUids,
+                            includeAllMembers
                         )
                         showNewGroupSheet = false
                     },
@@ -743,8 +956,8 @@ fun ChatsScreen(
             isBusy = isBusy,
             openToSettings = openToSettings,
             onPrepareCoverPhoto = onPrepareCoverPhoto,
-            onUpdateGroup = { title, desc, icon, cover, uids ->
-                onUpdateGroup(group.id, title, desc, icon, cover, uids)
+            onUpdateGroup = { title, desc, icon, cover, uids, includeAll ->
+                onUpdateGroup(group.id, title, desc, icon, cover, uids, includeAll)
             },
             onDeleteGroup = { onDeleteGroup(group.id) },
             onOpenFriendProfile = onOpenFriendProfile,
@@ -771,7 +984,7 @@ private fun ChatRoomView(
     isBusy: Boolean,
     onBack: () -> Unit,
     onPrepareCoverPhoto: (Uri, (String) -> Unit) -> Unit,
-    onUpdateGroup: (String, String, String, String?, List<String>) -> Unit,
+    onUpdateGroup: (String, String, String, String?, List<String>, Boolean) -> Unit,
     onDeleteGroup: () -> Unit,
     onStartVoiceRecord: () -> Unit,
     onStopVoiceRecord: ((RecordedVoiceClip) -> Unit) -> Unit,
@@ -2003,7 +2216,8 @@ private fun ChatRoomView(
         ModalBottomSheet(
             onDismissRequest = { showMusicPicker = false },
             containerColor = MaterialTheme.colorScheme.background,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = com.example.ui.components.rememberKithLockedSheetState(),
+            dragHandle = { com.example.ui.components.KithSheetDragHandle(onDismiss = { showMusicPicker = false }) }
         ) {
             Column(
                 modifier = Modifier
@@ -2229,7 +2443,8 @@ private fun ChatRoomView(
         ModalBottomSheet(
             onDismissRequest = { showSharedMediaSheet = false },
             containerColor = MaterialTheme.colorScheme.background,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = com.example.ui.components.rememberKithLockedSheetState(),
+            dragHandle = { com.example.ui.components.KithSheetDragHandle(onDismiss = { showSharedMediaSheet = false }) }
         ) {
             Column(
                 modifier = Modifier
@@ -2894,9 +3109,11 @@ private fun MessageBubbleRow(
                         )
                     }
 
-                    val stamp = message.createdAt?.toDate()?.let {
-                        SimpleDateFormat("h:mm a", Locale.getDefault()).format(it)
-                    }.orEmpty()
+                    val stamp = remember(message.createdAt) {
+                        message.createdAt?.toDate()?.let {
+                            chatTimeFormatTl.get()?.format(it)
+                        }.orEmpty()
+                    }
                     Row(
                         modifier = Modifier.align(Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2972,6 +3189,13 @@ private fun MessageBubbleRow(
     }
 }
 
+private val chatTimeFormatTl = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("h:mm a", Locale.getDefault())
+}
+private val chatDayFormatTl = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("MMM d", Locale.getDefault())
+}
+
 private fun formatDayDivider(epochMs: Long): String {
     if (epochMs <= 0L) return ""
     val nowCal = Calendar.getInstance()
@@ -2981,6 +3205,6 @@ private fun formatDayDivider(epochMs: Long): String {
             nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> "Today"
         nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
             nowCal.get(Calendar.DAY_OF_YEAR) - msgCal.get(Calendar.DAY_OF_YEAR) == 1 -> "Yesterday"
-        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(epochMs))
+        else -> chatDayFormatTl.get()?.format(Date(epochMs)) ?: ""
     }
 }
