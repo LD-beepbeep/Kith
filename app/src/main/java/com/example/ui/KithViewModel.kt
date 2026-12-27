@@ -124,6 +124,17 @@ sealed interface GateState {
     data class Error(val message: String) : GateState
 }
 
+sealed interface LocationSyncStatus {
+    data object Idle : LocationSyncStatus
+    data object Updating : LocationSyncStatus
+    data class Updated(val label: String, val atMs: Long) : LocationSyncStatus
+    data class Error(
+        val reason: String,
+        val isGpsOff: Boolean = false,
+        val needsPermission: Boolean = false
+    ) : LocationSyncStatus
+}
+
 class KithViewModel(
     private val repository: KithRepository,
     private val planningRepository: KithPlanningRepository,
@@ -180,12 +191,16 @@ class KithViewModel(
         }
     }
 
+    private val _locationSyncStatus = MutableStateFlow<LocationSyncStatus>(LocationSyncStatus.Idle)
+    val locationSyncStatus: StateFlow<LocationSyncStatus> = _locationSyncStatus.asStateFlow()
+
     fun saveHighlight(
         space: CircleSpaceData,
         existing: com.example.data.model.StoryHighlight?,
         name: String,
         keptExistingItemIds: List<String>,
         addedMoments: List<MomentItem>,
+        customCoverPhotoB64: String? = null,
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -196,7 +211,8 @@ class KithViewModel(
                 existingHighlight = existing,
                 name = name,
                 keptExistingItemIds = keptExistingItemIds,
-                addedMoments = addedMoments
+                addedMoments = addedMoments,
+                customCoverPhotoB64 = customCoverPhotoB64
             ).onSuccess {
                 _actionMessage.value = if (existing == null) "Highlight created" else "Highlight updated"
                 onDone()
@@ -405,6 +421,7 @@ class KithViewModel(
     private var lastBatterySyncedCircleId: String? = null
     private var lastBatterySyncAtMs: Long = 0L
     private var lastLocationSyncAtMs: Long = 0L
+    private val locationSyncInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lastBatterySyncedPercent: Int? = null
     private val archivedCircleIds = mutableSetOf<String>()
     private var lastWidgetSnapshot: KithWidgetSnapshot? = null
@@ -582,7 +599,7 @@ class KithViewModel(
                             refreshBatteryIfOptedIn(cid, true, force = true)
                         }
                         if (cfg.autoUpdateLocationOnOpen && !cfg.defaultGhostLocation) {
-                            refreshLocationIfOptedIn(cid, appContext, force = false)
+                            refreshLocationIfOptedIn(cid, appContext, force = true)
                         }
                         if (cfg.showCalendarBusy) {
                             refreshCalendarBusyBlocks()
@@ -859,34 +876,96 @@ class KithViewModel(
         circleId: String? = activeCircleIdFlow.value,
         context: Context,
         force: Boolean = false,
-        ignoreSettingsFlag: Boolean = false
+        ignoreSettingsFlag: Boolean = false,
+        ignoreGhostFlag: Boolean = false,
+        bypassCooldown: Boolean = false,
+        showFeedbackToast: Boolean = false
     ) {
         val cfg = settings.value
-        if ((!ignoreSettingsFlag && !cfg.autoUpdateLocationOnOpen) || cfg.defaultGhostLocation) return
+        if (!ignoreSettingsFlag && !cfg.autoUpdateLocationOnOpen) return
+        if (!ignoreGhostFlag && cfg.defaultGhostLocation) {
+            _locationSyncStatus.value = LocationSyncStatus.Error("Paused while Private check-ins is on")
+            if (showFeedbackToast) _actionMessage.value = "Turn off Private check-ins to update your pin."
+            return
+        }
         val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
-            context,
+            appContext,
             android.Manifest.permission.ACCESS_FINE_LOCATION
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
-            context,
+            appContext,
             android.Manifest.permission.ACCESS_COARSE_LOCATION
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!hasFine && !hasCoarse) return
+        if (!hasFine && !hasCoarse) {
+            _locationSyncStatus.value = LocationSyncStatus.Error(
+                reason = "Location permission needed",
+                needsPermission = true
+            )
+            if (showFeedbackToast) _actionMessage.value = "Grant location permission to update your pin."
+            return
+        }
+        if (!LocationHelper.isDeviceLocationEnabled(appContext)) {
+            _locationSyncStatus.value = LocationSyncStatus.Error(
+                reason = "Device GPS/Location is turned off",
+                isGpsOff = true
+            )
+            if (showFeedbackToast) _actionMessage.value = "Turn on Location (GPS) in device settings."
+            return
+        }
 
         val now = System.currentTimeMillis()
-        if (!force && (now - lastLocationSyncAtMs) < 60_000L) return
+        val cooldownMs = if (force) 15_000L else 60_000L
+        if (!bypassCooldown && lastLocationSyncAtMs > 0L && (now - lastLocationSyncAtMs) < cooldownMs) return
+        if (!locationSyncInFlight.compareAndSet(false, true)) return
+
+        _locationSyncStatus.value = LocationSyncStatus.Updating
         viewModelScope.launch {
-            LocationHelper.fetchAppOpenLocation(context).onSuccess { resolved ->
-                repository.updateLocationAcrossAllCircles(
-                    circleId = circleId,
-                    locationLabel = resolved.label,
-                    latitude = resolved.latitude,
-                    longitude = resolved.longitude
-                ).onSuccess {
-                    lastLocationSyncAtMs = System.currentTimeMillis()
+            try {
+                LocationHelper.fetchAppOpenLocation(appContext).onSuccess { resolved ->
+                    repository.updateLocationAcrossAllCircles(
+                        circleId = circleId,
+                        locationLabel = resolved.label,
+                        latitude = resolved.latitude,
+                        longitude = resolved.longitude
+                    ).onSuccess {
+                        val syncedAt = System.currentTimeMillis()
+                        lastLocationSyncAtMs = syncedAt
+                        _locationSyncStatus.value = LocationSyncStatus.Updated(resolved.label, syncedAt)
+                        if (showFeedbackToast) {
+                            _actionMessage.value = "Location updated: ${resolved.label}"
+                        }
+                        com.example.data.KithDiagnostics.recordEvent(
+                            "LocationSync",
+                            "Updated pin: ${resolved.label}"
+                        )
+                    }.onFailure { err ->
+                        val msg = err.localizedMessage?.take(90) ?: "Could not save location to circle"
+                        _locationSyncStatus.value = LocationSyncStatus.Error(msg)
+                        if (showFeedbackToast) _actionMessage.value = msg
+                        com.example.data.KithDiagnostics.recordError(
+                            "LocationSync",
+                            "Failed writing location across circles",
+                            err
+                        )
+                    }
+                }.onFailure { err ->
+                    val gpsOff = err.message?.contains("turned off", ignoreCase = true) == true
+                    val perm = err is SecurityException
+                    val msg = err.localizedMessage?.take(90) ?: "Location unavailable right now"
+                    _locationSyncStatus.value = LocationSyncStatus.Error(
+                        reason = msg,
+                        isGpsOff = gpsOff,
+                        needsPermission = perm
+                    )
+                    if (showFeedbackToast) _actionMessage.value = msg
+                    com.example.data.KithDiagnostics.recordError(
+                        "LocationSync",
+                        "App-open location fetch failed",
+                        err
+                    )
                 }
-            }.onFailure { err ->
-                com.example.data.KithDiagnostics.recordError("LocationSync", "App-open location fetch failed", err)
+            } finally {
+                locationSyncInFlight.set(false)
             }
         }
     }
@@ -1028,7 +1107,9 @@ class KithViewModel(
                 circleId = circleId,
                 context = appContext,
                 force = true,
-                ignoreSettingsFlag = true
+                ignoreSettingsFlag = true,
+                ignoreGhostFlag = true,
+                bypassCooldown = true
             )
         }
     }

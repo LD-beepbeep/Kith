@@ -133,6 +133,64 @@ private val SUGGESTED_INTERESTS = listOf(
     "Vinyl", "Road Trips", "Cinema", "Reading", "Cycling"
 )
 
+@Composable
+private fun ProfileSectionWindow(
+    title: String,
+    countBadge: String? = null,
+    actionText: String? = null,
+    onActionClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (!countBadge.isNullOrBlank()) {
+                        Text(
+                            text = countBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (!actionText.isNullOrBlank() && onActionClick != null) {
+                    TextButton(
+                        onClick = onActionClick,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = actionText,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+            content()
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FriendProfileSheet(
@@ -206,7 +264,9 @@ fun FriendProfileSheet(
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
         LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("friend_profile_sheet_list"),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -248,11 +308,27 @@ fun FriendProfileSheet(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = member.handle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            val friendHandleText = member.handle.trim()
+                            val friendContext = LocalContext.current
+                            val friendHaptics = com.example.ui.components.rememberKithHaptics()
+                            if (friendHandleText.isNotBlank()) {
+                                val normalizedHandle = if (friendHandleText.startsWith("@")) friendHandleText else "@$friendHandleText"
+                                Text(
+                                    text = normalizedHandle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            val cm = friendContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Kith handle", normalizedHandle))
+                                            friendHaptics.tap()
+                                            KithNoticeBus.success("Copied $normalizedHandle")
+                                        }
+                                        .padding(vertical = 2.dp)
+                                        .testTag("friend_handle_copy")
+                                )
+                            }
                             if (member.bio.isNotBlank()) {
                                 ExpandableBioText(bio = member.bio, collapsedMaxLines = 2)
                             }
@@ -295,20 +371,27 @@ fun FriendProfileSheet(
 
             if (friendHighlights.isNotEmpty()) {
                 item(key = "friend_highlights") {
-                    ProfileHighlightsRow(
-                        highlights = friendHighlights,
-                        canCreate = false,
-                        onOpenHighlight = { hl ->
-                            viewingHighlight = hl
-                            isLoadingHighlight = true
-                            viewingHighlightItems = emptyList()
-                            onLoadHighlightItems(hl.id) { loaded ->
-                                viewingHighlightItems = loaded
-                                isLoadingHighlight = false
-                            }
-                        },
-                        onCreateHighlight = {}
-                    )
+                    ProfileSectionWindow(
+                        title = "Highlights",
+                        countBadge = friendHighlights.size.toString(),
+                        modifier = Modifier.testTag("friend_highlights_window")
+                    ) {
+                        ProfileHighlightsRow(
+                            highlights = friendHighlights,
+                            canCreate = false,
+                            showHeader = false,
+                            onOpenHighlight = { hl ->
+                                viewingHighlight = hl
+                                isLoadingHighlight = true
+                                viewingHighlightItems = emptyList()
+                                onLoadHighlightItems(hl.id) { loaded ->
+                                    viewingHighlightItems = loaded
+                                    isLoadingHighlight = false
+                                }
+                            },
+                            onCreateHighlight = {}
+                        )
+                    }
                 }
             }
 
@@ -504,47 +587,64 @@ fun FriendProfileSheet(
             }
 
             if (pinnedPosts.isNotEmpty()) {
-                item(key = "friend_pinned_hdr") {
-                    KithSectionHeader(title = "Pinned Posts", countBadge = pinnedPosts.size.toString())
-                }
-                items(pinnedPosts, key = { "fp_${it.id}" }) { post ->
-                    KithSurfaceCard(
-                        onClick = { onOpenPost(post) },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        contentPadding = PaddingValues(12.dp),
-                        modifier = Modifier.testTag("friend_pinned_post_${post.id}")
+                item(key = "friend_pinned_window") {
+                    ProfileSectionWindow(
+                        title = "Pinned Posts",
+                        countBadge = pinnedPosts.size.toString(),
+                        modifier = Modifier.testTag("friend_pinned_window")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (!post.mediaPreviewB64.isNullOrBlank()) {
-                                Base64Photo(
-                                    base64 = post.mediaPreviewB64,
-                                    contentDescription = post.caption,
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.PushPin,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                        pinnedPosts.forEachIndexed { idx, post ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onOpenPost(post) }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("friend_pinned_post_${post.id}")
+                            ) {
+                                if (!post.mediaPreviewB64.isNullOrBlank()) {
+                                    Base64Photo(
+                                        base64 = post.mediaPreviewB64,
+                                        contentDescription = post.caption,
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        modifier = Modifier.size(46.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PushPin,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = post.caption.ifBlank { post.trackTitle ?: post.mediaTypeEnum().label },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${post.mediaTypeEnum().label} · ${formatRelativeTime(post.createdAt)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = post.caption.ifBlank { post.trackTitle ?: post.mediaTypeEnum().label },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${post.mediaTypeEnum().label} · ${formatRelativeTime(post.createdAt)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (idx < pinnedPosts.lastIndex) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                                 )
                             }
                         }
@@ -615,8 +715,11 @@ fun FriendProfileSheet(
 
             if (memberPhotos.isNotEmpty()) {
                 item(key = "friend_photos") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        KithSectionHeader(title = "Photos", countBadge = memberPhotos.size.toString())
+                    ProfileSectionWindow(
+                        title = "Photo Albums",
+                        countBadge = memberPhotos.size.toString(),
+                        modifier = Modifier.testTag("friend_photos_window")
+                    ) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(memberPhotos, key = { it.id }) { p ->
                                 Base64Photo(
@@ -684,7 +787,7 @@ fun ProfileSheet(
     onOpenSettings: () -> Unit = {},
     highlights: List<StoryHighlight> = emptyList(),
     onLoadHighlightItems: (String, (List<StoryHighlightItem>) -> Unit) -> Unit = { _, cb -> cb(emptyList()) },
-    onSaveHighlight: (existing: StoryHighlight?, name: String, keptIds: List<String>, addedMoments: List<MomentItem>, onDone: () -> Unit) -> Unit = { _, _, _, _, done -> done() },
+    onSaveHighlight: (existing: StoryHighlight?, name: String, keptIds: List<String>, addedMoments: List<MomentItem>, customCoverPhotoB64: String?, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
     onDeleteHighlight: (highlightId: String, onDone: () -> Unit) -> Unit = { _, done -> done() },
     onDismiss: () -> Unit,
     autoSaveProfile: Boolean = true
@@ -949,8 +1052,12 @@ fun ProfileSheet(
                         trackTitle = p.trackTitle,
                         trackArtist = p.trackArtist,
                         spotifyUrl = p.spotifyUrl,
+                        trackId = p.trackId,
                         trackArtUrl = p.trackArtUrl,
                         locationLabel = p.locationLabel,
+                        mediaZoom = p.mediaZoom,
+                        mediaPanX = p.mediaPanX,
+                        mediaPanY = p.mediaPanY,
                         createdAt = p.createdAt
                     )
                 }
@@ -961,8 +1068,8 @@ fun ProfileSheet(
             availableMoments = allMyMoments,
             existingItems = editingHighlightItems,
             isBusy = isBusy,
-            onSave = { name, keptIds, addedMoments ->
-                onSaveHighlight(editingHighlight, name, keptIds, addedMoments) {
+            onSave = { name, keptIds, addedMoments, customCoverB64 ->
+                onSaveHighlight(editingHighlight, name, keptIds, addedMoments, customCoverB64) {
                     showHighlightEditor = false
                     editingHighlight = null
                     editingHighlightItems = emptyList()
@@ -993,7 +1100,9 @@ fun ProfileSheet(
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
         LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("profile_sheet_list"),
             contentPadding = PaddingValues(
                 start = KithSpacing.xl,
                 end = KithSpacing.xl,
@@ -1039,12 +1148,26 @@ fun ProfileSheet(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val ownHandleRaw = handle.ifBlank { "@you" }
+                            val ownNormalized = if (ownHandleRaw.startsWith("@")) ownHandleRaw else "@$ownHandleRaw"
+                            val ownCtx = LocalContext.current
+                            val ownHaptics = com.example.ui.components.rememberKithHaptics()
                             Text(
-                                text = "${handle.ifBlank { "@you" }} · ${space.circle.name}",
+                                text = "$ownNormalized · ${space.circle.name}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        val cm = ownCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Kith handle", ownNormalized))
+                                        ownHaptics.tap()
+                                        KithNoticeBus.success("Copied $ownNormalized")
+                                    }
+                                    .padding(vertical = 2.dp)
+                                    .testTag("profile_handle_copy")
                             )
                             if (bio.isNotBlank()) {
                                 ExpandableBioText(bio = bio, collapsedMaxLines = 2)
@@ -1152,24 +1275,31 @@ fun ProfileSheet(
 
             if (subTab == 0) {
                 item(key = "profile_highlights") {
-                    ProfileHighlightsRow(
-                        highlights = myHighlights,
-                        canCreate = true,
-                        onOpenHighlight = { hl ->
-                            viewingHighlight = hl
-                            isLoadingHighlight = true
-                            viewingHighlightItems = emptyList()
-                            onLoadHighlightItems(hl.id) { loaded ->
-                                viewingHighlightItems = loaded
-                                isLoadingHighlight = false
+                    ProfileSectionWindow(
+                        title = "Highlights",
+                        countBadge = myHighlights.takeIf { it.isNotEmpty() }?.size?.toString(),
+                        modifier = Modifier.testTag("profile_highlights_window")
+                    ) {
+                        ProfileHighlightsRow(
+                            highlights = myHighlights,
+                            canCreate = true,
+                            showHeader = false,
+                            onOpenHighlight = { hl ->
+                                viewingHighlight = hl
+                                isLoadingHighlight = true
+                                viewingHighlightItems = emptyList()
+                                onLoadHighlightItems(hl.id) { loaded ->
+                                    viewingHighlightItems = loaded
+                                    isLoadingHighlight = false
+                                }
+                            },
+                            onCreateHighlight = {
+                                editingHighlight = null
+                                editingHighlightItems = emptyList()
+                                showHighlightEditor = true
                             }
-                        },
-                        onCreateHighlight = {
-                            editingHighlight = null
-                            editingHighlightItems = emptyList()
-                            showHighlightEditor = true
-                        }
-                    )
+                        )
+                    }
                 }
 
                 val myGenres = selectedGenres.toList().ifEmpty {
@@ -1357,66 +1487,75 @@ fun ProfileSheet(
                     }
                 }
 
-                item(key = "profile_pinned_hdr") {
-                    KithSectionHeader(
+                item(key = "profile_pinned_window") {
+                    ProfileSectionWindow(
                         title = "Pinned Posts",
-                        countBadge = if (pinnedPosts.isNotEmpty()) pinnedPosts.size.toString() else null
-                    )
-                }
-                if (pinnedPosts.isEmpty()) {
-                    item(key = "profile_pinned_empty") {
-                        KithSurfaceCard(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            contentPadding = PaddingValues(14.dp)
-                        ) {
+                        countBadge = if (pinnedPosts.isNotEmpty()) pinnedPosts.size.toString() else null,
+                        modifier = Modifier.testTag("profile_pinned_window")
+                    ) {
+                        if (pinnedPosts.isEmpty()) {
                             Text(
                                 text = "Pin favorite posts from the Feed to keep them on your profile.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                    }
-                } else {
-                    items(pinnedPosts, key = { "pin_${it.id}" }) { post ->
-                        KithSurfaceCard(
-                            onClick = { onOpenPost(post) },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            contentPadding = PaddingValues(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
-                            modifier = Modifier.testTag("profile_pinned_post_${post.id}")
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!post.mediaPreviewB64.isNullOrBlank()) {
-                                    Base64Photo(
-                                        base64 = post.mediaPreviewB64,
-                                        contentDescription = post.caption,
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PushPin,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                        } else {
+                            pinnedPosts.forEachIndexed { idx, post ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onOpenPost(post) }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("profile_pinned_post_${post.id}")
+                                ) {
+                                    if (!post.mediaPreviewB64.isNullOrBlank()) {
+                                        Base64Photo(
+                                            base64 = post.mediaPreviewB64,
+                                            contentDescription = post.caption,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                    } else {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            modifier = Modifier.size(44.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PushPin,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = post.caption.ifBlank { post.trackTitle ?: post.mediaTypeEnum().label },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${post.mediaTypeEnum().label} · ${formatRelativeTime(post.createdAt)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { onTogglePinPost(post.id) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Unpin post")
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = post.caption.ifBlank { post.trackTitle ?: post.mediaTypeEnum().label },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                if (idx < pinnedPosts.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                                     )
-                                    Text(
-                                        text = "${post.mediaTypeEnum().label} · ${formatRelativeTime(post.createdAt)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(onClick = { onTogglePinPost(post.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Unpin post")
                                 }
                             }
                         }
@@ -1486,15 +1625,14 @@ fun ProfileSheet(
                     }
                 }
 
-                item(key = "profile_albums_hdr") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                        KithSectionHeader(
-                            title = "Photo Albums",
-                            countBadge = if (myCollectionPhotos.isNotEmpty()) myCollectionPhotos.size.toString() else null,
-                            actionText = if (showAlbumComposer) "Cancel" else "Add photo",
-                            onActionClick = { showAlbumComposer = !showAlbumComposer }
-                        )
+                item(key = "profile_albums_window") {
+                    ProfileSectionWindow(
+                        title = "Photo Albums",
+                        countBadge = if (myCollectionPhotos.isNotEmpty()) myCollectionPhotos.size.toString() else null,
+                        actionText = if (showAlbumComposer) "Cancel" else "Add photo",
+                        onActionClick = { showAlbumComposer = !showAlbumComposer },
+                        modifier = Modifier.testTag("profile_albums_window")
+                    ) {
                         if (showAlbumComposer) {
                             KithSurfaceCard(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -1532,76 +1670,77 @@ fun ProfileSheet(
                                 }
                             }
                         }
-                    }
-                }
 
-                if (myCollectionPhotos.isEmpty()) {
-                    item(key = "profile_albums_empty") {
-                        KithEmptyState(
-                            icon = Icons.Rounded.Collections,
-                            title = "Start a personal album",
-                            subtitle = "Keep trips, film rolls, and favorite snapshots for friends.",
-                            actionLabel = if (!showAlbumComposer) "Add first photo" else null,
-                            onAction = if (!showAlbumComposer) { { showAlbumComposer = true } } else null
-                        )
-                    }
-                } else {
-                    groupedAlbums.forEach { (album, photos) ->
-                        item(key = "album_title_$album") {
-                            Text(album, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                        val rows = photos.chunked(2)
-                        items(rows.size, key = { idx -> "album_row_${album}_$idx" }) { idx ->
-                            val pair = rows[idx]
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                pair.forEach { photo ->
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Box {
-                                            Column {
-                                                Base64Photo(
-                                                    base64 = photo.photoB64,
-                                                    contentDescription = photo.caption.ifBlank { album },
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(140.dp)
-                                                )
-                                                if (photo.caption.isNotBlank()) {
-                                                    Text(
-                                                        text = photo.caption,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.padding(10.dp)
-                                                    )
-                                                }
-                                            }
-                                            IconButton(
-                                                onClick = { onDeleteCollectionPhoto(photo.id) },
-                                                modifier = Modifier.align(Alignment.TopEnd)
-                                            ) {
+                        if (myCollectionPhotos.isEmpty()) {
+                            KithEmptyState(
+                                icon = Icons.Rounded.Collections,
+                                title = "Start a personal album",
+                                subtitle = "Keep trips, film rolls, and favorite snapshots for friends.",
+                                actionLabel = if (!showAlbumComposer) "Add first photo" else null,
+                                onAction = if (!showAlbumComposer) { { showAlbumComposer = true } } else null
+                            )
+                        } else {
+                            groupedAlbums.forEach { (album, photos) ->
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = album,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    photos.chunked(2).forEach { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            pair.forEach { photo ->
                                                 Surface(
-                                                    shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.9f)
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier.weight(1f)
                                                 ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.DeleteOutline,
-                                                        contentDescription = "Remove photo",
-                                                        modifier = Modifier.padding(6.dp).size(16.dp)
-                                                    )
+                                                    Box {
+                                                        Column {
+                                                            Base64Photo(
+                                                                base64 = photo.photoB64,
+                                                                contentDescription = photo.caption.ifBlank { album },
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(132.dp)
+                                                            )
+                                                            if (photo.caption.isNotBlank()) {
+                                                                Text(
+                                                                    text = photo.caption,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.padding(10.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        IconButton(
+                                                            onClick = { onDeleteCollectionPhoto(photo.id) },
+                                                            modifier = Modifier.align(Alignment.TopEnd)
+                                                        ) {
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.9f)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                                    contentDescription = "Remove photo",
+                                                                    modifier = Modifier.padding(6.dp).size(16.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
+                                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }
                                 }
-                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }

@@ -1384,18 +1384,28 @@ class KithRepository(
                 "locationUpdatedAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            var succeededCount = 0
             var primaryError: Exception? = null
+            var lastError: Exception? = null
             allCircleIds.forEach { cid ->
                 runCatching {
                     db.collection("circles").document(cid).collection("members").document(uid)
                         .update(updates).await()
+                }.onSuccess {
+                    succeededCount++
                 }.onFailure { err ->
                     KithDiagnostics.recordError("LocationSync", "Failed updating circle $cid", err)
-                    if (cid == circleId && err is Exception) primaryError = err
+                    if (err is Exception) {
+                        lastError = err
+                        if (cid == circleId) primaryError = err
+                    }
                 }
             }
-            if (primaryError != null) Result.failure(primaryError!!)
-            else Result.success(Unit)
+            when {
+                primaryError != null -> Result.failure(primaryError!!)
+                succeededCount == 0 && lastError != null -> Result.failure(lastError!!)
+                else -> Result.success(Unit)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2411,7 +2421,8 @@ class KithRepository(
         existingHighlight: StoryHighlight?,
         name: String,
         keptExistingItemIds: List<String>,
-        addedMoments: List<MomentItem>
+        addedMoments: List<MomentItem>,
+        customCoverPhotoB64: String? = null
     ): Result<String> {
         var path = "circles/$circleId/highlights"
         return try {
@@ -2444,12 +2455,28 @@ class KithRepository(
                     put("caption", m.caption.take(300))
                     m.mediaPreviewB64?.takeIf { it.isNotBlank() }?.let { put("mediaPreviewB64", it.take(280_000)) }
                     m.videoUrl?.takeIf { it.isNotBlank() }?.let { put("videoUrl", it.take(400)) }
+                    m.videoDurationMs?.takeIf { it >= 0L }?.let { put("videoDurationMs", it) }
+                    m.audioB64?.takeIf { it.isNotBlank() }?.let { put("audioB64", it.take(180_000)) }
+                    m.audioDurationMs?.takeIf { it >= 0L }?.let { put("audioDurationMs", it) }
                     m.trackTitle?.takeIf { it.isNotBlank() }?.let { put("trackTitle", it.take(100)) }
                     m.trackArtist?.takeIf { it.isNotBlank() }?.let { put("trackArtist", it.take(80)) }
                     m.spotifyUrl?.takeIf { it.isNotBlank() }?.let { put("spotifyUrl", it.take(300)) }
+                    m.trackId?.takeIf { it.isNotBlank() }?.let { put("trackId", it.take(40)) }
                     m.trackArtUrl?.takeIf { it.isNotBlank() }?.let { put("trackArtUrl", it.take(400)) }
                     m.overlayText?.takeIf { it.isNotBlank() }?.let { put("overlayText", it.take(160)) }
+                    put("overlayX", m.overlayX.coerceIn(0f, 1f).toDouble())
+                    put("overlayY", m.overlayY.coerceIn(0f, 1f).toDouble())
+                    put("overlayScale", m.overlayScale.coerceIn(0.5f, 2.2f).toDouble())
+                    put("musicX", m.musicX.coerceIn(0f, 1f).toDouble())
+                    put("musicY", m.musicY.coerceIn(0f, 1f).toDouble())
+                    put("musicScale", m.musicScale.coerceIn(0.5f, 2.2f).toDouble())
                     m.locationLabel?.takeIf { it.isNotBlank() }?.let { put("locationLabel", it.take(80)) }
+                    put("locationX", m.locationX.coerceIn(0f, 1f).toDouble())
+                    put("locationY", m.locationY.coerceIn(0f, 1f).toDouble())
+                    put("locationScale", m.locationScale.coerceIn(0.5f, 2.2f).toDouble())
+                    put("mediaZoom", m.mediaZoom.coerceIn(1f, 3f).toDouble())
+                    put("mediaPanX", m.mediaPanX.coerceIn(-1f, 1f).toDouble())
+                    put("mediaPanY", m.mediaPanY.coerceIn(-1f, 1f).toDouble())
                     put("savedAtEpochMs", (m.createdAt?.toDate()?.time ?: (nowMs + idx)).coerceAtLeast(1L))
                     put("memberUids", normalizedMembers)
                     put("createdAt", FieldValue.serverTimestamp())
@@ -2462,8 +2489,9 @@ class KithRepository(
             }
 
             val allMomentIds = (keptExistingItemIds + addedMoments.map { it.id }).distinct().take(30)
-            val coverB64 = addedMoments.firstOrNull { !it.mediaPreviewB64.isNullOrBlank() }?.mediaPreviewB64
-                ?: existingHighlight?.coverPhotoB64
+            val coverB64 = customCoverPhotoB64?.takeIf { it.isNotBlank() }
+                ?: existingHighlight?.coverPhotoB64?.takeIf { it.isNotBlank() }
+                ?: addedMoments.firstOrNull { !it.mediaPreviewB64.isNullOrBlank() }?.mediaPreviewB64
             if (existingHighlight == null) {
                 val payload = buildMap<String, Any> {
                     put("circleId", circleId)

@@ -551,6 +551,7 @@ private fun KithMainShell(
     val postLimit by viewModel.postLimit.collectAsStateWithLifecycle()
     val pendingLocalVideos by viewModel.pendingLocalVideos.collectAsStateWithLifecycle()
     val highlights by viewModel.highlights.collectAsStateWithLifecycle()
+    val locationSyncStatus by viewModel.locationSyncStatus.collectAsStateWithLifecycle()
 
     LaunchedEffect(settings.showPersonalCalendar) {
         if (settings.showPersonalCalendar) {
@@ -1495,8 +1496,8 @@ private fun KithMainShell(
             onLoadHighlightItems = { hlId, cb ->
                 viewModel.loadHighlightItems(space.circle.id, hlId, cb)
             },
-            onSaveHighlight = { existing, name, keptIds, addedMoments, onDone ->
-                viewModel.saveHighlight(space, existing, name, keptIds, addedMoments, onDone)
+            onSaveHighlight = { existing, name, keptIds, addedMoments, customCoverB64, onDone ->
+                viewModel.saveHighlight(space, existing, name, keptIds, addedMoments, customCoverB64, onDone)
             },
             onDeleteHighlight = { hlId, onDone ->
                 viewModel.deleteHighlight(space.circle.id, hlId, onDone)
@@ -1661,6 +1662,18 @@ private fun KithMainShell(
             onSetNavBarStyle = { viewModel.setNavBarStyle(it) },
             onSetShareBattery = { viewModel.setShareBattery(space.circle.id, it) },
             onSetAutoUpdateLocationOnOpen = { viewModel.setAutoUpdateLocationOnOpen(space.circle.id, it) },
+            locationSyncStatus = locationSyncStatus,
+            onRefreshLocationNow = {
+                viewModel.refreshLocationIfOptedIn(
+                    circleId = space.circle.id,
+                    context = context,
+                    force = true,
+                    ignoreSettingsFlag = true,
+                    ignoreGhostFlag = true,
+                    bypassCooldown = true,
+                    showFeedbackToast = true
+                )
+            },
             onSetDefaultGhostLocation = { viewModel.setDefaultGhostLocation(it) },
             onSetShowCalendarBusy = { viewModel.setShowCalendarBusy(it) },
             onSetShowPersonalCalendar = { viewModel.setShowPersonalCalendar(it) },

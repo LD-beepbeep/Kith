@@ -42,54 +42,208 @@ object LocationHelper {
     suspend fun fetchAppOpenLocation(context: Context): Result<ResolvedLocation> =
         resolveLocationInternal(context, preferBalancedFirst = true)
 
+    fun isValidCoordinate(latitude: Double, longitude: Double): Boolean =
+        !latitude.isNaN() && !longitude.isNaN() &&
+            !latitude.isInfinite() && !longitude.isInfinite() &&
+            latitude in -90.0..90.0 && longitude in -180.0..180.0 &&
+            !(latitude == 0.0 && longitude == 0.0)
+
+    internal data class LocationSample(
+        val latitude: Double,
+        val longitude: Double,
+        val timeMs: Long,
+        val accuracyMeters: Float
+    )
+
+    internal fun pickBestLocationSample(
+        candidates: List<LocationSample>,
+        nowMs: Long = System.currentTimeMillis(),
+        maxFreshAgeMs: Long = 6L * 60 * 60_000L
+    ): LocationSample? {
+        val valid = candidates.filter { isValidCoordinate(it.latitude, it.longitude) }
+        if (valid.isEmpty()) return null
+        val fresh = valid.filter { it.timeMs <= 0L || (nowMs - it.timeMs) <= maxFreshAgeMs }
+        val pool = fresh.ifEmpty { valid }
+        return pool.sortedWith(
+            compareByDescending<LocationSample> { it.timeMs }
+                .thenBy { if (it.accuracyMeters > 0f) it.accuracyMeters else Float.MAX_VALUE }
+        ).firstOrNull()
+    }
+
+    private const val APP_OPEN_CACHE_MAX_AGE_MS = 15L * 60_000L
+
+    fun isDeviceLocationEnabled(context: Context): Boolean = runCatching {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            ?: return@runCatching false
+        androidx.core.location.LocationManagerCompat.isLocationEnabled(lm)
+    }.getOrDefault(false)
+
+    fun openDeviceLocationSettings(context: Context) {
+        val intent = Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    internal fun isRecentSample(
+        timeMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = APP_OPEN_CACHE_MAX_AGE_MS
+    ): Boolean = timeMs > 0L && (nowMs - timeMs) in 0L..maxAgeMs
+
     @SuppressLint("MissingPermission")
     private suspend fun resolveLocationInternal(
         context: Context,
         preferBalancedFirst: Boolean
     ): Result<ResolvedLocation> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext ?: context
+        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+            appCtx,
+            android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+            appCtx,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            return@withContext Result.failure(
+                SecurityException("Location permission not granted.")
+            )
+        }
+        if (!isDeviceLocationEnabled(appCtx)) {
+            return@withContext Result.failure(
+                IllegalStateException("Location (GPS) is turned off on your device.")
+            )
+        }
+
         try {
-            val client = LocationServices.getFusedLocationProviderClient(context)
+            val client = LocationServices.getFusedLocationProviderClient(appCtx)
             suspend fun requestCurrent(priority: Int, timeoutMs: Long): Location? =
                 withTimeoutOrNull(timeoutMs) {
                     suspendCancellableCoroutine<Location?> { cont ->
                         val cts = CancellationTokenSource()
                         cont.invokeOnCancellation { cts.cancel() }
-                        client.getCurrentLocation(priority, cts.token)
-                            .addOnSuccessListener { loc ->
-                                if (cont.isActive) cont.resume(loc)
-                            }
-                            .addOnFailureListener {
-                                if (cont.isActive) cont.resume(null)
-                            }
+                        runCatching {
+                            client.getCurrentLocation(priority, cts.token)
+                                .addOnSuccessListener { loc ->
+                                    if (cont.isActive) cont.resume(loc)
+                                }
+                                .addOnFailureListener {
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                        }.onFailure {
+                            if (cont.isActive) cont.resume(null)
+                        }
                     }
                 }
 
-            val location: Location? = if (preferBalancedFirst) {
-                requestCurrent(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4_500L)
-                    ?: requestCurrent(Priority.PRIORITY_HIGH_ACCURACY, 4_000L)
-            } else {
-                requestCurrent(Priority.PRIORITY_HIGH_ACCURACY, 6_000L)
-                    ?: requestCurrent(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4_000L)
-            } ?: withTimeoutOrNull(2_000L) {
-                suspendCancellableCoroutine<Location?> { cont ->
-                    client.lastLocation
-                        .addOnSuccessListener { loc ->
-                            if (cont.isActive) cont.resume(loc)
-                        }
-                        .addOnFailureListener {
+            suspend fun requestFusedLast(): Location? =
+                withTimeoutOrNull(1_500L) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        runCatching {
+                            client.lastLocation
+                                .addOnSuccessListener { loc ->
+                                    if (cont.isActive) cont.resume(loc)
+                                }
+                                .addOnFailureListener {
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                        }.onFailure {
                             if (cont.isActive) cont.resume(null)
                         }
+                    }
+                }
+
+            fun pickLocationManagerFallback(): Location? = runCatching {
+                val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+                    ?: return@runCatching null
+                val providers = buildList {
+                    if (hasFine) add(android.location.LocationManager.GPS_PROVIDER)
+                    add(android.location.LocationManager.NETWORK_PROVIDER)
+                    add(android.location.LocationManager.PASSIVE_PROVIDER)
+                }
+                val found = providers.mapNotNull { provider ->
+                    runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+                }
+                val best = pickBestLocationSample(
+                    found.map { LocationSample(it.latitude, it.longitude, it.time, it.accuracy) }
+                ) ?: return@runCatching null
+                found.firstOrNull {
+                    it.latitude == best.latitude && it.longitude == best.longitude && it.time == best.timeMs
+                }
+            }.getOrNull()
+
+            suspend fun requestLocationManagerCurrent(): Location? {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+                return withTimeoutOrNull(3_500L) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        runCatching {
+                            val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+                            if (lm == null) {
+                                if (cont.isActive) cont.resume(null)
+                                return@runCatching
+                            }
+                            val provider = when {
+                                lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) ->
+                                    android.location.LocationManager.NETWORK_PROVIDER
+                                hasFine && lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ->
+                                    android.location.LocationManager.GPS_PROVIDER
+                                else -> null
+                            }
+                            if (provider == null) {
+                                if (cont.isActive) cont.resume(null)
+                                return@runCatching
+                            }
+                            val signal = android.os.CancellationSignal()
+                            cont.invokeOnCancellation { signal.cancel() }
+                            lm.getCurrentLocation(
+                                provider,
+                                signal,
+                                appCtx.mainExecutor
+                            ) { loc ->
+                                if (cont.isActive) cont.resume(loc)
+                            }
+                        }.onFailure {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
                 }
             }
 
-            if (location == null) {
-                return@withContext Result.failure(
-                    IllegalStateException("Location unavailable right now. Search for an address instead.")
+            // On app-open sync, return a recent cached fix instantly (<200ms) like battery syncing
+            val cachedFast: Location? = if (preferBalancedFirst) {
+                val fused = requestFusedLast()?.takeIf {
+                    isValidCoordinate(it.latitude, it.longitude) && isRecentSample(it.time)
+                }
+                fused ?: pickLocationManagerFallback()?.takeIf {
+                    isValidCoordinate(it.latitude, it.longitude) && isRecentSample(it.time)
+                }
+            } else null
+
+            val rawLocation: Location? = cachedFast ?: when {
+                !hasFine -> {
+                    requestCurrent(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4_500L)
+                        ?: requestCurrent(Priority.PRIORITY_LOW_POWER, 3_000L)
+                }
+                preferBalancedFirst -> {
+                    requestCurrent(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4_500L)
+                        ?: requestCurrent(Priority.PRIORITY_HIGH_ACCURACY, 4_000L)
+                }
+                else -> {
+                    requestCurrent(Priority.PRIORITY_HIGH_ACCURACY, 6_000L)
+                        ?: requestCurrent(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4_000L)
+                }
+            } ?: requestFusedLast()
+                ?: requestLocationManagerCurrent()
+                ?: pickLocationManagerFallback()
+
+            val location = rawLocation?.takeIf { isValidCoordinate(it.latitude, it.longitude) }
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Location unavailable right now. Make sure GPS has a signal or try again outdoors.")
                 )
-            }
 
             val label = withTimeoutOrNull(3_000L) {
-                reverseGeocodeLabel(context, location.latitude, location.longitude)
+                reverseGeocodeLabel(appCtx, location.latitude, location.longitude)
             } ?: String.format(Locale.US, "%.4f, %.4f", location.latitude, location.longitude)
 
             Result.success(
@@ -255,21 +409,28 @@ object LocationHelper {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 suspendCancellableCoroutine { cont ->
-                    geocoder.getFromLocation(latitude, longitude, 1) { addresses ->
-                        val addr = addresses.firstOrNull()
-                        val street = listOfNotNull(addr?.thoroughfare, addr?.subThoroughfare).joinToString(" ").trim()
-                        val text = listOfNotNull(
-                            street.takeIf { it.isNotBlank() } ?: addr?.subLocality,
-                            addr?.locality ?: addr?.adminArea
-                        ).distinct().joinToString(", ")
-                        if (cont.isActive) {
-                            cont.resume(
-                                text.ifBlank {
-                                    String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
-                                }
-                            )
+                    val fallback = String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
+                    geocoder.getFromLocation(
+                        latitude,
+                        longitude,
+                        1,
+                        object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<android.location.Address>) {
+                                val addr = addresses.firstOrNull()
+                                val street = listOfNotNull(addr?.thoroughfare, addr?.subThoroughfare)
+                                    .joinToString(" ").trim()
+                                val text = listOfNotNull(
+                                    street.takeIf { it.isNotBlank() } ?: addr?.subLocality,
+                                    addr?.locality ?: addr?.adminArea
+                                ).distinct().joinToString(", ")
+                                if (cont.isActive) cont.resume(text.ifBlank { fallback })
+                            }
+
+                            override fun onError(errorMessage: String?) {
+                                if (cont.isActive) cont.resume(fallback)
+                            }
                         }
-                    }
+                    )
                 }
             } else {
                 val addr = geocoder.getFromLocation(latitude, longitude, 1)?.firstOrNull()

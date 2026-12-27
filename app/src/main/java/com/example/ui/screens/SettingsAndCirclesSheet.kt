@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.HowToVote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.OpenInBrowser
@@ -74,6 +75,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
@@ -192,7 +194,9 @@ fun SettingsSheet(
     onSetShowDecemberRecap: (Boolean) -> Unit = {},
     onOpenAnnualRecap: () -> Unit = {},
     onRestartOnboarding: () -> Unit = {},
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    locationSyncStatus: com.example.ui.LocationSyncStatus = com.example.ui.LocationSyncStatus.Idle,
+    onRefreshLocationNow: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val ext = LocalKithExtendedColors.current
@@ -239,6 +243,24 @@ fun SettingsSheet(
                     android.Manifest.permission.ACCESS_COARSE_LOCATION
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         )
+    }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                locationPermGranted =
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        context,
+                        android.Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                        androidx.core.content.ContextCompat.checkSelfPermission(
+                            context,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val autoLocationPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
@@ -819,15 +841,34 @@ fun SettingsSheet(
                             onCheckedChange = onSetShareBattery
                         )
                         SettingsDivider()
+                        val lastLocLabel = me?.locationLabel?.takeIf { it.isNotBlank() && me.locationSharing }
+                        val lastLocFresh = if (lastLocLabel != null && me.locationUpdatedAt != null) {
+                            "Last synced: $lastLocLabel · ${com.example.ui.components.formatRelativeTime(me.locationUpdatedAt)}"
+                        } else null
+                        val gpsEnabled = remember(locationPermGranted, locationSyncStatus) {
+                            com.example.data.LocationHelper.isDeviceLocationEnabled(context)
+                        }
                         SettingsSwitchRow(
                             title = "Update location when opening Kith",
-                            subtitle = when {
-                                settings.autoUpdateLocationOnOpen && !locationPermGranted ->
-                                    "Tap to grant location permission so your pin can refresh on open"
-                                settings.autoUpdateLocationOnOpen && settings.defaultGhostLocation ->
-                                    "Paused while Private check-ins is turned on"
-                                else ->
-                                    "Silently refreshes your map pin across all circles and shows how long ago it updated"
+                            subtitle = when (locationSyncStatus) {
+                                is com.example.ui.LocationSyncStatus.Updating ->
+                                    "Updating your pin across all circles…"
+                                is com.example.ui.LocationSyncStatus.Updated ->
+                                    "Synced ${locationSyncStatus.label} · ${com.example.ui.components.formatRelativeTime(com.google.firebase.Timestamp(java.util.Date(locationSyncStatus.atMs)))}"
+                                is com.example.ui.LocationSyncStatus.Error ->
+                                    locationSyncStatus.reason
+                                com.example.ui.LocationSyncStatus.Idle -> when {
+                                    settings.autoUpdateLocationOnOpen && !locationPermGranted ->
+                                        "Tap to grant location permission so your pin can refresh on open"
+                                    settings.autoUpdateLocationOnOpen && !gpsEnabled ->
+                                        "Device GPS/Location is turned off"
+                                    settings.autoUpdateLocationOnOpen && settings.defaultGhostLocation ->
+                                        "Paused while Private check-ins is turned on"
+                                    settings.autoUpdateLocationOnOpen && lastLocFresh != null ->
+                                        lastLocFresh
+                                    else ->
+                                        "Silently refreshes your map pin across all circles and shows how long ago it updated"
+                                }
                             },
                             checked = settings.autoUpdateLocationOnOpen && locationPermGranted,
                             onCheckedChange = { enabled ->
@@ -843,6 +884,42 @@ fun SettingsSheet(
                                 }
                             }
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            KithSecondaryButton(
+                                text = if (locationSyncStatus is com.example.ui.LocationSyncStatus.Updating) "Updating…" else "Update location now",
+                                icon = Icons.Rounded.MyLocation,
+                                enabled = locationSyncStatus !is com.example.ui.LocationSyncStatus.Updating,
+                                onClick = {
+                                    if (!locationPermGranted) {
+                                        autoLocationPermLauncher.launch(
+                                            arrayOf(
+                                                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                                android.Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    } else {
+                                        onRefreshLocationNow()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_refresh_location_now")
+                            )
+                            val showGpsSettings = !gpsEnabled || (locationSyncStatus is com.example.ui.LocationSyncStatus.Error && locationSyncStatus.isGpsOff)
+                            if (showGpsSettings) {
+                                KithSecondaryButton(
+                                    text = "GPS settings",
+                                    icon = Icons.Rounded.Settings,
+                                    onClick = { com.example.data.LocationHelper.openDeviceLocationSettings(context) },
+                                    modifier = Modifier.testTag("settings_open_location_settings")
+                                )
+                            }
+                        }
                         SettingsDivider()
                         SettingsSwitchRow(
                             title = "Private check-ins by default",

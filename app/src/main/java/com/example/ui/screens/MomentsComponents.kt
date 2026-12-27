@@ -929,7 +929,7 @@ fun MomentViewerDialog(
 }
 
 @Composable
-private fun StoryTextStickerPill(
+internal fun StoryTextStickerPill(
     text: String,
     modifier: Modifier = Modifier
 ) {
@@ -951,7 +951,7 @@ private fun StoryTextStickerPill(
 }
 
 @Composable
-private fun StoryLocationStickerPill(
+internal fun StoryLocationStickerPill(
     label: String,
     modifier: Modifier = Modifier
 ) {
@@ -985,7 +985,7 @@ private fun StoryLocationStickerPill(
 }
 
 @Composable
-private fun StoryMusicStickerPill(
+internal fun StoryMusicStickerPill(
     title: String,
     artist: String,
     artUrl: String?,

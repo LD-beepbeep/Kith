@@ -1,12 +1,19 @@
 package com.example.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -38,6 +47,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -46,9 +56,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,20 +72,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.MusicPreviewPlayer
 import com.example.data.model.MomentItem
 import com.example.data.model.StoryHighlight
 import com.example.data.model.StoryHighlightItem
+import com.example.ui.screens.StoryLocationStickerPill
+import com.example.ui.screens.StoryMusicStickerPill
+import com.example.ui.screens.StoryTextStickerPill
+import kotlin.math.roundToInt
 
 @Composable
 fun ProfileHighlightsRow(
@@ -80,7 +102,8 @@ fun ProfileHighlightsRow(
     canCreate: Boolean,
     onOpenHighlight: (StoryHighlight) -> Unit,
     onCreateHighlight: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showHeader: Boolean = true
 ) {
     val haptics = rememberKithHaptics()
     if (highlights.isEmpty() && !canCreate) return
@@ -88,10 +111,12 @@ fun ProfileHighlightsRow(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        KithSectionHeader(
-            title = "Highlights",
-            countBadge = highlights.takeIf { it.isNotEmpty() }?.size?.toString()
-        )
+        if (showHeader) {
+            KithSectionHeader(
+                title = "Highlights",
+                countBadge = highlights.takeIf { it.isNotEmpty() }?.size?.toString()
+            )
+        }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = 2.dp)
@@ -206,11 +231,20 @@ fun HighlightEditorSheet(
     availableMoments: List<MomentItem>,
     existingItems: List<StoryHighlightItem>,
     isBusy: Boolean,
-    onSave: (name: String, keptExistingItemIds: List<String>, addedMoments: List<MomentItem>) -> Unit,
+    onSave: (
+        name: String,
+        keptExistingItemIds: List<String>,
+        addedMoments: List<MomentItem>,
+        customCoverPhotoB64: String?
+    ) -> Unit,
     onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val haptics = rememberKithHaptics()
     var name by remember(existingHighlight?.id) { mutableStateOf(existingHighlight?.name.orEmpty()) }
+    var selectedCoverB64 by remember(existingHighlight?.id) { mutableStateOf(existingHighlight?.coverPhotoB64) }
+    var pendingCoverCropUri by remember { mutableStateOf<Uri?>(null) }
+
     val selectedExistingIds = remember(existingHighlight?.id, existingItems) {
         mutableStateListOf<String>().apply { addAll(existingItems.map { it.id }) }
     }
@@ -221,6 +255,46 @@ fun HighlightEditorSheet(
     val candidateMoments = remember(availableMoments, alreadySavedIds) {
         availableMoments.filter { it.id !in alreadySavedIds }
     }
+
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) pendingCoverCropUri = uri
+    }
+
+    pendingCoverCropUri?.let { uriToCrop ->
+        PhotoCropDialog(
+            sourceUri = uriToCrop,
+            title = "Crop highlight cover",
+            isCircularMask = true,
+            allowAspectChange = false,
+            maxOutputDim = 512,
+            onDismiss = { pendingCoverCropUri = null },
+            onCropped = { result ->
+                pendingCoverCropUri = null
+                selectedCoverB64 = result.jpegBase64
+                haptics.confirm()
+            }
+        )
+    }
+
+    val selectableCoverPhotos = remember(
+        existingItems,
+        selectedExistingIds.toList(),
+        candidateMoments,
+        selectedNewMomentIds.toList(),
+        selectedCoverB64
+    ) {
+        val fromExisting = existingItems
+            .filter { it.id in selectedExistingIds && !it.mediaPreviewB64.isNullOrBlank() }
+            .map { it.mediaPreviewB64!! }
+        val fromAdded = candidateMoments
+            .filter { it.id in selectedNewMomentIds && !it.mediaPreviewB64.isNullOrBlank() }
+            .map { it.mediaPreviewB64!! }
+        (listOfNotNull(selectedCoverB64?.takeIf { it.isNotBlank() }) + fromExisting + fromAdded).distinct()
+    }
+    val effectiveCover = selectedCoverB64?.takeIf { it.isNotBlank() }
+        ?: selectableCoverPhotos.firstOrNull()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -257,6 +331,130 @@ fun HighlightEditorSheet(
                 }
             }
 
+            // Cover preview + upload / pick from selected stories
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f), CircleShape)
+                                .padding(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                                .clickable {
+                                    haptics.tap()
+                                    coverPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                                .testTag("highlight_cover_preview"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!effectiveCover.isNullOrBlank()) {
+                                Base64Photo(
+                                    base64 = effectiveCover,
+                                    contentDescription = "Highlight cover",
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Cover image",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Upload a photo or tap any story thumbnail below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            KithSecondaryButton(
+                                text = "Upload cover",
+                                icon = Icons.Rounded.AddPhotoAlternate,
+                                onClick = {
+                                    haptics.tap()
+                                    coverPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.testTag("highlight_upload_cover_button")
+                            )
+                        }
+                    }
+
+                    if (selectableCoverPhotos.size > 1) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(selectableCoverPhotos.take(12), key = { "cov_${it.hashCode()}" }) { b64 ->
+                                val isChosen = b64 == effectiveCover
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = if (isChosen) 2.5.dp else 1.dp,
+                                            color = if (isChosen) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant,
+                                            shape = CircleShape
+                                        )
+                                        .padding(2.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptics.tap()
+                                            selectedCoverB64 = b64
+                                        }
+                                        .testTag("highlight_cover_option_${b64.hashCode()}")
+                                ) {
+                                    Base64Photo(
+                                        base64 = b64,
+                                        contentDescription = "Choose cover",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (isChosen) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Check,
+                                                contentDescription = "Selected cover",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             KithTextField(
                 value = name,
                 onValueChange = { if (it.length <= 36) name = it },
@@ -281,6 +479,7 @@ fun HighlightEditorSheet(
                             fallbackText = item.caption.ifBlank { item.overlayText ?: item.trackTitle ?: item.mediaTypeEnum().label },
                             selected = checked,
                             onClick = {
+                                haptics.tap()
                                 if (checked) selectedExistingIds.remove(item.id)
                                 else selectedExistingIds.add(item.id)
                             }
@@ -312,9 +511,13 @@ fun HighlightEditorSheet(
                             fallbackText = m.caption.ifBlank { m.overlayText ?: m.trackTitle ?: m.mediaTypeEnum().label },
                             selected = checked,
                             onClick = {
+                                haptics.tap()
                                 if (checked) selectedNewMomentIds.remove(m.id)
                                 else if (selectedExistingIds.size + selectedNewMomentIds.size < 30) {
                                     selectedNewMomentIds.add(m.id)
+                                    if (selectedCoverB64.isNullOrBlank() && !m.mediaPreviewB64.isNullOrBlank()) {
+                                        selectedCoverB64 = m.mediaPreviewB64
+                                    }
                                 } else {
                                     KithNoticeBus.error("Maximum 30 stories per highlight.")
                                 }
@@ -335,7 +538,7 @@ fun HighlightEditorSheet(
                 enabled = !isBusy && name.trim().isNotEmpty() && totalSelected > 0,
                 onClick = {
                     val added = candidateMoments.filter { it.id in selectedNewMomentIds }
-                    onSave(name.trim(), selectedExistingIds.toList(), added)
+                    onSave(name.trim(), selectedExistingIds.toList(), added, effectiveCover)
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -421,12 +624,37 @@ fun HighlightViewerDialog(
     onDismiss: () -> Unit
 ) {
     val haptics = rememberKithHaptics()
+    val previewState by MusicPreviewPlayer.state.collectAsStateWithLifecycle()
     var index by remember(highlight.id, items.size) { mutableIntStateOf(0) }
     var dragAccumX by remember(highlight.id) { mutableFloatStateOf(0f) }
+    var dragAccumY by remember(highlight.id) { mutableFloatStateOf(0f) }
+    var hideChrome by remember { mutableStateOf(false) }
     val current = items.getOrNull(index)
+    val trackKey = remember(current?.id) { "highlight_track_${current?.id.orEmpty()}" }
 
     LaunchedEffect(items.size) {
         if (index >= items.size && items.isNotEmpty()) index = items.lastIndex
+    }
+
+    LaunchedEffect(current?.id) {
+        if (!current?.trackTitle.isNullOrBlank()) {
+            MusicPreviewPlayer.toggleTrackPreview(
+                trackKey = trackKey,
+                title = current!!.trackTitle!!,
+                artist = current.trackArtist.orEmpty(),
+                trackId = current.trackId
+            )
+        } else if (MusicPreviewPlayer.state.value.activeKey?.startsWith("highlight_track_") == true) {
+            MusicPreviewPlayer.stop()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (MusicPreviewPlayer.state.value.activeKey?.startsWith("highlight_track_") == true) {
+                MusicPreviewPlayer.stop()
+            }
+        }
     }
 
     Dialog(
@@ -453,13 +681,68 @@ fun HighlightViewerDialog(
                     )
                 }
             } else {
-                // Full-bleed tap zones to step backward / forward
-                Box(modifier = Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF1F2421))
+                        .graphicsLayer {
+                            translationY = dragAccumY.coerceAtLeast(0f) * 0.65f
+                        }
+                        .pointerInput(items.size, index) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragAccumX = 0f },
+                                onHorizontalDrag = { _, dragAmount -> dragAccumX += dragAmount },
+                                onDragEnd = {
+                                    if (dragAccumX < -72f) {
+                                        haptics.tap()
+                                        if (index < items.lastIndex) index += 1 else onDismiss()
+                                    } else if (dragAccumX > 72f && index > 0) {
+                                        haptics.tap()
+                                        index -= 1
+                                    }
+                                    dragAccumX = 0f
+                                },
+                                onDragCancel = { dragAccumX = 0f }
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures(
+                                onDragStart = { dragAccumY = 0f },
+                                onVerticalDrag = { _, dragAmount ->
+                                    if (dragAmount > 0 || dragAccumY > 0f) dragAccumY += dragAmount
+                                },
+                                onDragEnd = {
+                                    if (dragAccumY > 180f) {
+                                        haptics.tap()
+                                        onDismiss()
+                                    }
+                                    dragAccumY = 0f
+                                },
+                                onDragCancel = { dragAccumY = 0f }
+                            )
+                        }
+                ) {
+                    val canvasW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                    val canvasH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                    val safeZoom = current.mediaZoom.coerceIn(1f, 3f)
+                    val mediaFrameModifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = safeZoom
+                            scaleY = safeZoom
+                            translationX = current.mediaPanX.coerceIn(-1f, 1f) * canvasW * 0.35f
+                            translationY = current.mediaPanY.coerceIn(-1f, 1f) * canvasH * 0.35f
+                        }
+
                     if (!current.mediaPreviewB64.isNullOrBlank()) {
                         Base64Photo(
                             base64 = current.mediaPreviewB64,
                             contentDescription = current.caption,
-                            modifier = Modifier.fillMaxSize()
+                            contentScale = ContentScale.Crop,
+                            modifier = mediaFrameModifier
                         )
                     } else {
                         Box(
@@ -473,183 +756,241 @@ fun HighlightViewerDialog(
                                 .padding(horizontal = 28.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = current.overlayText ?: current.caption.ifBlank { current.trackTitle ?: highlight.name },
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = Color.White,
-                                textAlign = TextAlign.Center
-                            )
+                            if (current.overlayText.isNullOrBlank()) {
+                                Text(
+                                    text = current.caption.ifBlank { current.trackTitle ?: highlight.name },
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
 
-                    // Full-bleed swipe & tap navigation zones
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(items.size, index) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = { dragAccumX = 0f },
-                                    onHorizontalDrag = { _, dragAmount -> dragAccumX += dragAmount },
-                                    onDragEnd = {
-                                        if (dragAccumX < -72f) {
+                    // Tap zones behind stickers (hold anywhere to peek at the clean photo)
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .pointerInput(index) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            if (index > 0) {
+                                                haptics.tap()
+                                                index -= 1
+                                            }
+                                        },
+                                        onLongPress = {
+                                            haptics.tap()
+                                            hideChrome = !hideChrome
+                                        }
+                                    )
+                                }
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .pointerInput(index, items.size) {
+                                    detectTapGestures(
+                                        onTap = {
                                             haptics.tap()
                                             if (index < items.lastIndex) index += 1 else onDismiss()
-                                        } else if (dragAccumX > 72f && index > 0) {
+                                        },
+                                        onLongPress = {
                                             haptics.tap()
-                                            index -= 1
+                                            hideChrome = !hideChrome
                                         }
-                                        dragAccumX = 0f
-                                    },
-                                    onDragCancel = { dragAccumX = 0f }
-                                )
-                            }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                                .clickable {
-                                    if (index > 0) {
-                                        haptics.tap()
-                                        index -= 1
-                                    }
-                                }
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                                .clickable {
-                                    haptics.tap()
-                                    if (index < items.lastIndex) index += 1 else onDismiss()
+                                    )
                                 }
                         )
                     }
 
-                    // Top scrim + progress bars + header
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
+                    // Soft scrims for legibility
+                    if (!hideChrome) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(112.dp)
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
+                                    )
                                 )
-                            )
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            items.indices.forEach { i ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(3.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (i <= index) Color.White else Color.White.copy(alpha = 0.35f)
+                        )
+                        if (current.caption.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(110.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
                                         )
-                                )
-                            }
+                                    )
+                            )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                    }
+
+                    // Positioned text sticker matching MomentViewerDialog
+                    if (!current.overlayText.isNullOrBlank()) {
+                        var stickerSize by remember(current.id) { mutableStateOf(IntSize.Zero) }
+                        val xPx = (current.overlayX.coerceIn(0.08f, 0.92f) * canvasW - stickerSize.width / 2f)
+                            .coerceIn(16f, (canvasW - stickerSize.width - 16f).coerceAtLeast(16f))
+                        val yPx = (current.overlayY.coerceIn(0.14f, 0.86f) * canvasH - stickerSize.height / 2f)
+                            .coerceIn(92f, (canvasH - stickerSize.height - 80f).coerceAtLeast(92f))
+                        val safeScale = current.overlayScale.coerceIn(0.55f, 2.2f)
+                        StoryTextStickerPill(
+                            text = current.overlayText,
+                            modifier = Modifier
+                                .onSizeChanged { stickerSize = it }
+                                .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+                                .graphicsLayer {
+                                    scaleX = safeScale
+                                    scaleY = safeScale
+                                }
+                                .testTag("highlight_overlay_text")
+                        )
+                    }
+
+                    // Positioned location sticker matching MomentViewerDialog
+                    if (!current.locationLabel.isNullOrBlank()) {
+                        var locSize by remember(current.id) { mutableStateOf(IntSize.Zero) }
+                        val lxPx = (current.locationX.coerceIn(0.1f, 0.9f) * canvasW - locSize.width / 2f)
+                            .coerceIn(16f, (canvasW - locSize.width - 16f).coerceAtLeast(16f))
+                        val lyPx = (current.locationY.coerceIn(0.14f, 0.88f) * canvasH - locSize.height / 2f)
+                            .coerceIn(90f, (canvasH - locSize.height - 64f).coerceAtLeast(90f))
+                        val safeLocScale = current.locationScale.coerceIn(0.55f, 2.2f)
+                        StoryLocationStickerPill(
+                            label = current.locationLabel,
+                            modifier = Modifier
+                                .onSizeChanged { locSize = it }
+                                .offset { IntOffset(lxPx.roundToInt(), lyPx.roundToInt()) }
+                                .graphicsLayer {
+                                    scaleX = safeLocScale
+                                    scaleY = safeLocScale
+                                }
+                                .testTag("highlight_overlay_location")
+                        )
+                    }
+
+                    // Positioned music sticker with live preview playback matching MomentViewerDialog
+                    if (!current.trackTitle.isNullOrBlank()) {
+                        var musicSize by remember(current.id) { mutableStateOf(IntSize.Zero) }
+                        val mxPx = (current.musicX.coerceIn(0.1f, 0.9f) * canvasW - musicSize.width / 2f)
+                            .coerceIn(16f, (canvasW - musicSize.width - 16f).coerceAtLeast(16f))
+                        val myPx = (current.musicY.coerceIn(0.16f, 0.90f) * canvasH - musicSize.height / 2f)
+                            .coerceIn(96f, (canvasH - musicSize.height - 64f).coerceAtLeast(96f))
+                        val safeMusicScale = current.musicScale.coerceIn(0.55f, 2.2f)
+                        val isPlaying = previewState.activeKey == trackKey && previewState.isPlaying
+                        val isBuffering = previewState.activeKey == trackKey && previewState.isBuffering
+                        StoryMusicStickerPill(
+                            title = current.trackTitle,
+                            artist = current.trackArtist.orEmpty(),
+                            artUrl = current.trackArtUrl,
+                            isPlaying = isPlaying,
+                            isBuffering = isBuffering,
+                            onTogglePlay = {
+                                haptics.tap()
+                                MusicPreviewPlayer.toggleTrackPreview(
+                                    trackKey = trackKey,
+                                    title = current.trackTitle,
+                                    artist = current.trackArtist.orEmpty(),
+                                    trackId = current.trackId
+                                )
+                            },
+                            modifier = Modifier
+                                .onSizeChanged { musicSize = it }
+                                .offset { IntOffset(mxPx.roundToInt(), myPx.roundToInt()) }
+                                .graphicsLayer {
+                                    scaleX = safeMusicScale
+                                    scaleY = safeMusicScale
+                                }
+                                .testTag("highlight_overlay_music")
+                        )
+                    }
+
+                    if (!hideChrome) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = highlight.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${index + 1} of ${items.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.8f)
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                items.indices.forEach { i ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(3.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (i <= index) Color.White else Color.White.copy(alpha = 0.35f)
+                                            )
+                                    )
+                                }
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (canEdit) {
-                                    IconButton(onClick = onEdit) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = highlight.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${index + 1} of ${items.size} · Hold to hide UI",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.78f)
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (canEdit) {
+                                        IconButton(onClick = onEdit) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = "Edit highlight",
+                                                tint = Color.White
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = onDismiss) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Edit,
-                                            contentDescription = "Edit highlight",
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Close",
                                             tint = Color.White
                                         )
                                     }
                                 }
-                                IconButton(onClick = onDismiss) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Close",
-                                        tint = Color.White
-                                    )
-                                }
                             }
                         }
-                    }
 
-                    // Bottom caption / location / music metadata
-                    val hasFooter = current.caption.isNotBlank() ||
-                        !current.locationLabel.isNullOrBlank() ||
-                        !current.trackTitle.isNullOrBlank()
-                    if (hasFooter) {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
-                                    )
-                                )
-                                .padding(horizontal = 20.dp, vertical = 22.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            current.locationLabel?.takeIf { it.isNotBlank() }?.let { loc ->
-                                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.18f)) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                        Text(loc, style = MaterialTheme.typography.labelMedium, color = Color.White)
-                                    }
-                                }
-                            }
-                            current.trackTitle?.takeIf { it.isNotBlank() }?.let { track ->
-                                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.18f)) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                        Text(
-                                            text = listOfNotNull(track, current.trackArtist?.takeIf { it.isNotBlank() }).joinToString(" · "),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                            if (current.caption.isNotBlank()) {
-                                Text(
-                                    text = current.caption,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = Color.White
-                                )
-                            }
+                        if (current.caption.isNotBlank()) {
+                            Text(
+                                text = current.caption,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp)
+                            )
                         }
                     }
                 }

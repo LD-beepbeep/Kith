@@ -151,8 +151,12 @@ fun OnboardingScreen(
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        locationGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        locationGranted = granted
+        if (granted && autoUpdateLocation) {
+            onToggleAutoUpdateLocation(true)
+        }
     }
 
     val calendarLauncher = rememberLauncherForActivityResult(

@@ -467,12 +467,28 @@ service cloud.firestore {
              data.caption is string && data.caption.size() <= 300 &&
              (!('mediaPreviewB64' in data) || (data.mediaPreviewB64 is string && data.mediaPreviewB64.size() <= 280000)) &&
              (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 400)) &&
+             (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0)) &&
+             (!('audioB64' in data) || (data.audioB64 is string && data.audioB64.size() <= 180000)) &&
+             (!('audioDurationMs' in data) || (data.audioDurationMs is int && data.audioDurationMs >= 0)) &&
              (!('trackTitle' in data) || (data.trackTitle is string && data.trackTitle.size() <= 100)) &&
              (!('trackArtist' in data) || (data.trackArtist is string && data.trackArtist.size() <= 80)) &&
              (!('spotifyUrl' in data) || (data.spotifyUrl is string && data.spotifyUrl.size() <= 300)) &&
+             (!('trackId' in data) || (data.trackId is string && data.trackId.size() <= 40)) &&
              (!('trackArtUrl' in data) || (data.trackArtUrl is string && data.trackArtUrl.size() <= 400)) &&
              (!('overlayText' in data) || (data.overlayText is string && data.overlayText.size() <= 160)) &&
+             (!('overlayX' in data) || (data.overlayX is number && data.overlayX >= 0 && data.overlayX <= 1)) &&
+             (!('overlayY' in data) || (data.overlayY is number && data.overlayY >= 0 && data.overlayY <= 1)) &&
+             (!('overlayScale' in data) || (data.overlayScale is number && data.overlayScale >= 0.5 && data.overlayScale <= 2.2)) &&
+             (!('musicX' in data) || (data.musicX is number && data.musicX >= 0 && data.musicX <= 1)) &&
+             (!('musicY' in data) || (data.musicY is number && data.musicY >= 0 && data.musicY <= 1)) &&
+             (!('musicScale' in data) || (data.musicScale is number && data.musicScale >= 0.5 && data.musicScale <= 2.2)) &&
              (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
+             (!('locationX' in data) || (data.locationX is number && data.locationX >= 0 && data.locationX <= 1)) &&
+             (!('locationY' in data) || (data.locationY is number && data.locationY >= 0 && data.locationY <= 1)) &&
+             (!('locationScale' in data) || (data.locationScale is number && data.locationScale >= 0.5 && data.locationScale <= 2.2)) &&
+             (!('mediaZoom' in data) || (data.mediaZoom is number && data.mediaZoom >= 1 && data.mediaZoom <= 3)) &&
+             (!('mediaPanX' in data) || (data.mediaPanX is number && data.mediaPanX >= -1 && data.mediaPanX <= 1)) &&
+             (!('mediaPanY' in data) || (data.mediaPanY is number && data.mediaPanY >= -1 && data.mediaPanY <= 1)) &&
              data.savedAtEpochMs is int && data.savedAtEpochMs > 0 &&
              isNonEmptyStringList(data.memberUids, 50) &&
              isValidTimestamp(data.createdAt) &&
