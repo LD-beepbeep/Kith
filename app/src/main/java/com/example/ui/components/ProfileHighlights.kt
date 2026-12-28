@@ -5,9 +5,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -39,16 +41,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +73,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import com.example.ui.screens.StoryPollStickerCard
+import com.example.ui.screens.StoryRatingStickerCard
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -96,6 +104,7 @@ import com.example.ui.screens.StoryMusicStickerPill
 import com.example.ui.screens.StoryTextStickerPill
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ProfileHighlightsRow(
     highlights: List<StoryHighlight>,
@@ -103,9 +112,14 @@ fun ProfileHighlightsRow(
     onOpenHighlight: (StoryHighlight) -> Unit,
     onCreateHighlight: () -> Unit,
     modifier: Modifier = Modifier,
-    showHeader: Boolean = true
+    showHeader: Boolean = true,
+    onEditHighlight: ((StoryHighlight) -> Unit)? = null,
+    onChangeHighlightCover: ((StoryHighlight) -> Unit)? = null,
+    onDeleteHighlight: ((StoryHighlight) -> Unit)? = null
 ) {
     val haptics = rememberKithHaptics()
+    var menuHighlightId by remember { mutableStateOf<String?>(null) }
+    val hasQuickActions = canCreate && (onEditHighlight != null || onChangeHighlightCover != null || onDeleteHighlight != null)
     if (highlights.isEmpty() && !canCreate) return
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -167,80 +181,151 @@ fun ProfileHighlightsRow(
                 }
             }
             items(highlights, key = { it.id }) { highlight ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .width(68.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable {
-                            haptics.tap()
-                            onOpenHighlight(highlight)
-                        }
-                        .padding(vertical = 2.dp)
-                        .testTag("highlight_ring_${highlight.id}")
-                ) {
-                    Box(
+                Box {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
-                            .size(62.dp)
-                            .clip(CircleShape)
-                            .border(
-                                width = 2.dp,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-                                shape = CircleShape
+                            .width(68.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    haptics.tap()
+                                    onOpenHighlight(highlight)
+                                },
+                                onLongClick = if (hasQuickActions) {
+                                    {
+                                        haptics.confirm()
+                                        menuHighlightId = highlight.id
+                                    }
+                                } else null
                             )
-                            .padding(3.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
-                        contentAlignment = Alignment.Center
+                            .padding(vertical = 2.dp)
+                            .testTag("highlight_ring_${highlight.id}")
                     ) {
-                        if (!highlight.coverPhotoB64.isNullOrBlank()) {
-                            Base64Photo(
-                                base64 = highlight.coverPhotoB64,
-                                contentDescription = highlight.name,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
+                        Box(
+                            modifier = Modifier
+                                .size(62.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                                    shape = CircleShape
+                                )
+                                .padding(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!highlight.coverPhotoB64.isNullOrBlank()) {
+                                Base64Photo(
+                                    base64 = highlight.coverPhotoB64,
+                                    contentDescription = highlight.name,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = highlight.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    if (hasQuickActions) {
+                        DropdownMenu(
+                            expanded = menuHighlightId == highlight.id,
+                            onDismissRequest = { menuHighlightId = null }
+                        ) {
+                            if (onEditHighlight != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Edit name & stories") },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Edit, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        menuHighlightId = null
+                                        haptics.tap()
+                                        onEditHighlight(highlight)
+                                    },
+                                    modifier = Modifier.testTag("highlight_menu_edit")
+                                )
+                            }
+                            if (onChangeHighlightCover != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Change cover photo") },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.CameraAlt, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        menuHighlightId = null
+                                        haptics.tap()
+                                        onChangeHighlightCover(highlight)
+                                    },
+                                    modifier = Modifier.testTag("highlight_menu_cover")
+                                )
+                            }
+                            if (onDeleteHighlight != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Delete highlight",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        menuHighlightId = null
+                                        haptics.confirm()
+                                        onDeleteHighlight(highlight)
+                                    },
+                                    modifier = Modifier.testTag("highlight_menu_delete")
+                                )
+                            }
                         }
                     }
-                    Text(
-                        text = highlight.name,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HighlightEditorSheet(
     existingHighlight: StoryHighlight?,
     availableMoments: List<MomentItem>,
     existingItems: List<StoryHighlightItem>,
     isBusy: Boolean,
+    autoLaunchCoverPicker: Boolean = false,
     onSave: (
         name: String,
         keptExistingItemIds: List<String>,
         addedMoments: List<MomentItem>,
-        customCoverPhotoB64: String?
+        customCoverPhotoB64: String?,
+        autoSave: Boolean
     ) -> Unit,
     onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val haptics = rememberKithHaptics()
+    val isEditing = existingHighlight != null
     var name by remember(existingHighlight?.id) { mutableStateOf(existingHighlight?.name.orEmpty()) }
     var selectedCoverB64 by remember(existingHighlight?.id) { mutableStateOf(existingHighlight?.coverPhotoB64) }
     var pendingCoverCropUri by remember { mutableStateOf<Uri?>(null) }
@@ -260,6 +345,16 @@ fun HighlightEditorSheet(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) pendingCoverCropUri = uri
+    }
+
+    var launchedInitialCoverPicker by remember(existingHighlight?.id) { mutableStateOf(false) }
+    LaunchedEffect(existingHighlight?.id, autoLaunchCoverPicker) {
+        if (autoLaunchCoverPicker && !launchedInitialCoverPicker) {
+            launchedInitialCoverPicker = true
+            coverPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }
     }
 
     pendingCoverCropUri?.let { uriToCrop ->
@@ -286,15 +381,52 @@ fun HighlightEditorSheet(
         selectedCoverB64
     ) {
         val fromExisting = existingItems
-            .filter { it.id in selectedExistingIds && !it.mediaPreviewB64.isNullOrBlank() }
-            .map { it.mediaPreviewB64!! }
+            .filter { it.id in selectedExistingIds }
+            .mapNotNull { it.mediaPreviewB64?.takeIf(String::isNotBlank) }
         val fromAdded = candidateMoments
-            .filter { it.id in selectedNewMomentIds && !it.mediaPreviewB64.isNullOrBlank() }
-            .map { it.mediaPreviewB64!! }
+            .filter { it.id in selectedNewMomentIds }
+            .mapNotNull { it.mediaPreviewB64?.takeIf(String::isNotBlank) }
         (listOfNotNull(selectedCoverB64?.takeIf { it.isNotBlank() }) + fromExisting + fromAdded).distinct()
     }
     val effectiveCover = selectedCoverB64?.takeIf { it.isNotBlank() }
         ?: selectableCoverPhotos.firstOrNull()
+
+    val currentExistingKey = selectedExistingIds.toList()
+    val currentAddedKey = selectedNewMomentIds.toList()
+    val totalSelected = currentExistingKey.size + currentAddedKey.size
+    val initialSignature = remember(existingHighlight?.id, existingItems) {
+        listOf(
+            existingHighlight?.name.orEmpty().trim(),
+            existingItems.map { it.id }.sorted().joinToString(","),
+            "",
+            existingHighlight?.coverPhotoB64.orEmpty()
+        ).joinToString("|")
+    }
+    val currentSignature = listOf(
+        name.trim(),
+        currentExistingKey.sorted().joinToString(","),
+        currentAddedKey.sorted().joinToString(","),
+        effectiveCover.orEmpty()
+    ).joinToString("|")
+    var lastSavedSignature by remember(existingHighlight?.id, existingItems) { mutableStateOf(initialSignature) }
+    var autoSaveState by remember(existingHighlight?.id) { mutableStateOf("idle") }
+
+    // Debounced auto-save when editing an existing highlight
+    LaunchedEffect(currentSignature, isEditing) {
+        if (!isEditing) return@LaunchedEffect
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || totalSelected == 0) {
+            autoSaveState = "idle"
+            return@LaunchedEffect
+        }
+        if (currentSignature == lastSavedSignature) return@LaunchedEffect
+        autoSaveState = "saving"
+        delay(750L)
+        val added = candidateMoments.filter { it.id in currentAddedKey }
+        onSave(trimmed, currentExistingKey, added, effectiveCover, true)
+        lastSavedSignature = currentSignature
+        autoSaveState = "saved"
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -306,21 +438,54 @@ fun HighlightEditorSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Compact header with live auto-save status when editing
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (existingHighlight == null) "New highlight" else "Edit highlight",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (existingHighlight != null && onDelete != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (!isEditing) "New highlight" else "Edit highlight",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (isEditing && autoSaveState != "idle") {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.testTag("highlight_autosave_status")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (autoSaveState == "saved") {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudDone,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (autoSaveState == "saving") "Saving…" else "Saved",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                if (isEditing && onDelete != null) {
                     IconButton(onClick = onDelete) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
@@ -331,7 +496,7 @@ fun HighlightEditorSheet(
                 }
             }
 
-            // Cover preview + upload / pick from selected stories
+            // Compact identity card: circular cover (tap to upload) + name + optional cover picker strip
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -339,69 +504,89 @@ fun HighlightEditorSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f), CircleShape)
-                                .padding(3.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
-                                .clickable {
-                                    haptics.tap()
-                                    coverPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }
+                                .size(62.dp)
+                                .combinedClickable(
+                                    onClick = {
+                                        haptics.tap()
+                                        coverPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onLongClick = {
+                                        haptics.confirm()
+                                        coverPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                )
                                 .testTag("highlight_cover_preview"),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (!effectiveCover.isNullOrBlank()) {
-                                Base64Photo(
-                                    base64 = effectiveCover,
-                                    contentDescription = "Highlight cover",
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f), CircleShape)
+                                    .padding(2.5.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!effectiveCover.isNullOrBlank()) {
+                                    Base64Photo(
+                                        base64 = effectiveCover,
+                                        contentDescription = "Highlight cover",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surfaceContainerLowest),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CameraAlt,
+                                        contentDescription = "Change cover photo",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                             }
                         }
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "Cover image",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Upload a photo or tap any story thumbnail below.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            KithSecondaryButton(
-                                text = "Upload cover",
-                                icon = Icons.Rounded.AddPhotoAlternate,
-                                onClick = {
-                                    haptics.tap()
-                                    coverPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                modifier = Modifier.testTag("highlight_upload_cover_button")
+                            KithTextField(
+                                value = name,
+                                onValueChange = { if (it.length <= 36) name = it },
+                                label = "Highlight name",
+                                placeholder = "e.g. Trips, Concerts…",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("highlight_name_input")
                             )
                         }
                     }
@@ -412,7 +597,7 @@ fun HighlightEditorSheet(
                                 val isChosen = b64 == effectiveCover
                                 Box(
                                     modifier = Modifier
-                                        .size(48.dp)
+                                        .size(44.dp)
                                         .clip(CircleShape)
                                         .border(
                                             width = if (isChosen) 2.5.dp else 1.dp,
@@ -444,7 +629,7 @@ fun HighlightEditorSheet(
                                                 Icons.Rounded.Check,
                                                 contentDescription = "Selected cover",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
                                         }
                                     }
@@ -455,23 +640,13 @@ fun HighlightEditorSheet(
                 }
             }
 
-            KithTextField(
-                value = name,
-                onValueChange = { if (it.length <= 36) name = it },
-                label = "Highlight name",
-                placeholder = "e.g. Summer trip, Concerts…",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("highlight_name_input")
-            )
-
             if (existingItems.isNotEmpty()) {
                 Text(
-                    text = "Saved in this highlight (${selectedExistingIds.size}/${existingItems.size})",
+                    text = "Saved (${selectedExistingIds.size}/${existingItems.size})",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(existingItems, key = { "ex_${it.id}" }) { item ->
                         val checked = item.id in selectedExistingIds
                         SelectableHighlightTile(
@@ -489,56 +664,68 @@ fun HighlightEditorSheet(
             }
 
             Text(
-                text = if (candidateMoments.isEmpty()) "No stories or photo posts available yet."
-                else "Add stories or photo posts (${selectedNewMomentIds.size} selected)",
+                text = if (candidateMoments.isEmpty()) "No other stories or photo posts yet."
+                else "Add stories or photos (${selectedNewMomentIds.size} selected)",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            // Non-nested 3-column grid so there is zero dead vertical whitespace below sparse items
             if (candidateMoments.isNotEmpty()) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(candidateMoments, key = { "cand_${it.id}" }) { m ->
-                        val checked = m.id in selectedNewMomentIds
-                        SelectableHighlightTile(
-                            photoB64 = m.mediaPreviewB64,
-                            fallbackText = m.caption.ifBlank { m.overlayText ?: m.trackTitle ?: m.mediaTypeEnum().label },
-                            selected = checked,
-                            onClick = {
-                                haptics.tap()
-                                if (checked) selectedNewMomentIds.remove(m.id)
-                                else if (selectedExistingIds.size + selectedNewMomentIds.size < 30) {
-                                    selectedNewMomentIds.add(m.id)
-                                    if (selectedCoverB64.isNullOrBlank() && !m.mediaPreviewB64.isNullOrBlank()) {
-                                        selectedCoverB64 = m.mediaPreviewB64
-                                    }
-                                } else {
-                                    KithNoticeBus.error("Maximum 30 stories per highlight.")
+                    candidateMoments.chunked(3).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowItems.forEach { m ->
+                                val checked = m.id in selectedNewMomentIds
+                                Box(modifier = Modifier.weight(1f)) {
+                                    SelectableHighlightTile(
+                                        photoB64 = m.mediaPreviewB64,
+                                        fallbackText = m.caption.ifBlank { m.overlayText ?: m.trackTitle ?: m.mediaTypeEnum().label },
+                                        selected = checked,
+                                        onClick = {
+                                            haptics.tap()
+                                            if (checked) selectedNewMomentIds.remove(m.id)
+                                            else if (selectedExistingIds.size + selectedNewMomentIds.size < 30) {
+                                                selectedNewMomentIds.add(m.id)
+                                                if (selectedCoverB64.isNullOrBlank() && !m.mediaPreviewB64.isNullOrBlank()) {
+                                                    selectedCoverB64 = m.mediaPreviewB64
+                                                }
+                                            } else {
+                                                KithNoticeBus.error("Maximum 30 stories per highlight.")
+                                            }
+                                        },
+                                        fillCell = true
+                                    )
                                 }
-                            },
-                            fillCell = true
-                        )
+                            }
+                            repeat(3 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
 
-            val totalSelected = selectedExistingIds.size + selectedNewMomentIds.size
             KithPrimaryButton(
                 text = when {
-                    isBusy -> "Saving…"
-                    existingHighlight == null -> "Create highlight ($totalSelected)"
-                    else -> "Save changes ($totalSelected)"
+                    isBusy && !isEditing -> "Creating…"
+                    !isEditing -> "Create highlight ($totalSelected)"
+                    else -> "Done"
                 },
                 enabled = !isBusy && name.trim().isNotEmpty() && totalSelected > 0,
                 onClick = {
                     val added = candidateMoments.filter { it.id in selectedNewMomentIds }
-                    onSave(name.trim(), selectedExistingIds.toList(), added, effectiveCover)
+                    if (!isEditing || currentSignature != lastSavedSignature) {
+                        onSave(name.trim(), selectedExistingIds.toList(), added, effectiveCover, false)
+                    } else {
+                        onDismiss()
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -913,6 +1100,73 @@ fun HighlightViewerDialog(
                         )
                     }
 
+                    // Saved poll sticker (read-only snapshot in highlight)
+                    if (!current.pollQuestion.isNullOrBlank() && current.pollOptions.size >= 2) {
+                        var pollSize by remember(current.id) { mutableStateOf(IntSize.Zero) }
+                        val snapshot = remember(current.id, current.pollVoteEntries, current.pollOptions) {
+                            MomentItem(
+                                pollQuestion = current.pollQuestion,
+                                pollOptions = current.pollOptions,
+                                pollVoteEntries = current.pollVoteEntries
+                            )
+                        }
+                        val pxPx = (current.pollX.coerceIn(0.14f, 0.86f) * canvasW - pollSize.width / 2f)
+                            .coerceIn(14f, (canvasW - pollSize.width - 14f).coerceAtLeast(14f))
+                        val pyPx = (current.pollY.coerceIn(0.18f, 0.86f) * canvasH - pollSize.height / 2f)
+                            .coerceIn(92f, (canvasH - pollSize.height - 64f).coerceAtLeast(92f))
+                        val safePollScale = current.pollScale.coerceIn(0.55f, 2.2f)
+                        StoryPollStickerCard(
+                            question = current.pollQuestion,
+                            options = current.pollOptions,
+                            votersByOption = snapshot.pollVotersByOption(),
+                            selectedOptionIndex = null,
+                            showResults = true,
+                            onSelectOption = {},
+                            modifier = Modifier
+                                .onSizeChanged { pollSize = it }
+                                .offset { IntOffset(pxPx.roundToInt(), pyPx.roundToInt()) }
+                                .graphicsLayer {
+                                    scaleX = safePollScale
+                                    scaleY = safePollScale
+                                }
+                                .testTag("highlight_overlay_poll")
+                        )
+                    }
+
+                    // Saved 5-star rating sticker (read-only snapshot using vector stars)
+                    if (!current.ratingPrompt.isNullOrBlank()) {
+                        var ratingSize by remember(current.id) { mutableStateOf(IntSize.Zero) }
+                        val snapshot = remember(current.id, current.ratingEntries) {
+                            MomentItem(
+                                ratingPrompt = current.ratingPrompt,
+                                ratingEntries = current.ratingEntries
+                            )
+                        }
+                        val ratingsMap = snapshot.ratingsByUid()
+                        val rxPx = (current.ratingX.coerceIn(0.14f, 0.86f) * canvasW - ratingSize.width / 2f)
+                            .coerceIn(14f, (canvasW - ratingSize.width - 14f).coerceAtLeast(14f))
+                        val ryPx = (current.ratingY.coerceIn(0.18f, 0.88f) * canvasH - ratingSize.height / 2f)
+                            .coerceIn(92f, (canvasH - ratingSize.height - 64f).coerceAtLeast(92f))
+                        val safeRatingScale = current.ratingScale.coerceIn(0.55f, 2.2f)
+                        StoryRatingStickerCard(
+                            prompt = current.ratingPrompt,
+                            userStars = null,
+                            averageStars = snapshot.averageRating(),
+                            ratingCount = ratingsMap.size,
+                            showResults = true,
+                            interactive = false,
+                            onSelectStars = {},
+                            modifier = Modifier
+                                .onSizeChanged { ratingSize = it }
+                                .offset { IntOffset(rxPx.roundToInt(), ryPx.roundToInt()) }
+                                .graphicsLayer {
+                                    scaleX = safeRatingScale
+                                    scaleY = safeRatingScale
+                                }
+                                .testTag("highlight_overlay_rating")
+                        )
+                    }
+
                     if (!hideChrome) {
                         Column(
                             modifier = Modifier
@@ -952,7 +1206,7 @@ fun HighlightViewerDialog(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${index + 1} of ${items.size} · Hold to hide UI",
+                                        text = "${index + 1} of ${items.size}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White.copy(alpha = 0.78f)
                                     )

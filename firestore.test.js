@@ -169,7 +169,7 @@ test("Atomic circle + invite + member creation and invite-only redemption", asyn
   await assertFails(carolDb.collection("circles").doc(CIRCLE_ID).get());
 });
 
-test("Clubs, posts, comments, threads, messages, moments, polls, places, bucketList, and countdowns enforce membership and schema", async () => {
+test("Posts, comments, threads, messages, moments, polls, places, bucketList, and countdowns enforce membership and schema", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
@@ -186,22 +186,6 @@ test("Clubs, posts, comments, threads, messages, moments, polls, places, bucketL
       updatedAt: ts,
     });
   });
-
-  // Club
-  await assertSucceeds(
-    aliceDb.collection("circles").doc(CIRCLE_ID).collection("clubs").doc("club_vinyl").set({
-      circleId: CIRCLE_ID,
-      creatorId: ALICE_UID,
-      name: "Sunday Vinyl",
-      description: "Album listening nights",
-      emoji: "vinyl",
-      coverKey: "vinyl",
-      accentHex: "#B87D28",
-      memberUids: [ALICE_UID, BOB_UID],
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
 
   // Moment
   await assertSucceeds(
@@ -229,19 +213,15 @@ test("Clubs, posts, comments, threads, messages, moments, polls, places, bucketL
   );
   await assertFails(carolDb.collection("circles").doc(CIRCLE_ID).collection("moments").where("memberUids", "array-contains", ALICE_UID).get());
 
-  // FeedPost with sticker, inside joke, reactions, and voice/sticker comment
+  // FeedPost with reactions and voice comment
   await assertSucceeds(
     aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("post_1").set({
       circleId: CIRCLE_ID,
       authorId: ALICE_UID,
       authorName: "Alice",
       authorEmoji: "leaf",
-      clubId: "club_vinyl",
-      clubName: "Sunday Vinyl",
       mediaType: "PHOTO",
       caption: "Golden hour spinning records",
-      insideJokeTag: "The 3-hour detour",
-      stickerKey: "golden_hour",
       likedByUids: [],
       reactionEntries: [],
       commentCount: 0,
@@ -519,7 +499,7 @@ test("New circle members see full circle history, invitedUids events stay privat
       goingUids: [ALICE_UID],
       maybeUids: [],
       declinedUids: [],
-      checklistEntries: [],
+      checklistItems: [],
       invitedUids: [BOB_UID],
       memberUids: [ALICE_UID, BOB_UID],
       createdAt: ts,
@@ -632,5 +612,816 @@ test("Posts enforce expiresAtEpochMs validation and allow circle members to dele
   await assertFails(bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("live_post").delete());
   await assertSucceeds(bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("expired_post").delete());
 });
+
+test("Moments with poll and star rating stickers create, vote, rate, save to highlights, and enforce bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = nowPast();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("circles").doc(CIRCLE_ID).set({
+      name: "Sunday Porch",
+      description: "Close friends",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // NOTE story containing ONLY a poll sticker (matches KithRepository.createMoment payload)
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_poll_only").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "NOTE",
+      caption: "",
+      overlayX: 0.5,
+      overlayY: 0.45,
+      overlayScale: 1.0,
+      musicX: 0.5,
+      musicY: 0.84,
+      musicScale: 1.0,
+      locationX: 0.5,
+      locationY: 0.22,
+      locationScale: 1.0,
+      mediaZoom: 1.0,
+      mediaPanX: 0.0,
+      mediaPanY: 0.0,
+      pollQuestion: "Coffee or matcha?",
+      pollOptions: ["Coffee", "Matcha"],
+      pollVoteEntries: [],
+      pollX: 0.5,
+      pollY: 0.54,
+      pollScale: 0.9,
+      viewedByUids: [ALICE_UID],
+      reactionEntries: [],
+      expiresAtEpochMs: Date.now() + 86400000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // PHOTO story with BOTH poll and star rating stickers
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_poll_rating").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "PHOTO",
+      caption: "Weekend check-in",
+      overlayX: 0.5,
+      overlayY: 0.45,
+      overlayScale: 1.0,
+      musicX: 0.5,
+      musicY: 0.84,
+      musicScale: 1.0,
+      locationX: 0.5,
+      locationY: 0.22,
+      locationScale: 1.0,
+      mediaZoom: 1.0,
+      mediaPanX: 0.0,
+      mediaPanY: 0.0,
+      pollQuestion: "Next trip?",
+      pollOptions: ["Lisbon", "Antwerp", "Ghent"],
+      pollVoteEntries: [],
+      pollX: 0.5,
+      pollY: 0.54,
+      pollScale: 0.9,
+      ratingPrompt: "Rate this sunset",
+      ratingEntries: [],
+      ratingX: 0.5,
+      ratingY: 0.68,
+      ratingScale: 0.9,
+      viewedByUids: [ALICE_UID],
+      reactionEntries: [],
+      expiresAtEpochMs: Date.now() + 86400000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Kitchen-sink PHOTO story with ALL overlays & stickers populated at once
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_kitchen_sink").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "PHOTO",
+      caption: "Full story test",
+      mediaPreviewB64: "dGVzdF9pbWFnZQ==",
+      trackTitle: "Self Control",
+      trackArtist: "Frank Ocean",
+      spotifyUrl: "https://open.spotify.com/track/1",
+      trackArtUrl: "https://example.com/art.jpg",
+      overlayText: "Golden hour",
+      overlayX: 0.5,
+      overlayY: 0.35,
+      overlayScale: 1.1,
+      musicX: 0.5,
+      musicY: 0.84,
+      musicScale: 1.0,
+      locationLabel: "Antwerp",
+      locationX: 0.5,
+      locationY: 0.22,
+      locationScale: 1.0,
+      mediaZoom: 1.2,
+      mediaPanX: 0.05,
+      mediaPanY: -0.05,
+      pollQuestion: "Coffee or matcha?",
+      pollOptions: ["Coffee", "Matcha", "Tea"],
+      pollVoteEntries: [],
+      pollX: 0.5,
+      pollY: 0.54,
+      pollScale: 0.9,
+      ratingPrompt: "Rate the vibe",
+      ratingEntries: [],
+      ratingX: 0.5,
+      ratingY: 0.68,
+      ratingScale: 0.95,
+      viewedByUids: [ALICE_UID],
+      reactionEntries: [],
+      expiresAtEpochMs: Date.now() + 86400000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Non-poster can vote on poll and rate with stars
+  await assertSucceeds(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_poll_rating").update({
+      pollVoteEntries: [`1|${BOB_UID}`],
+      updatedAt: nowPast(),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_poll_rating").update({
+      ratingEntries: [`${BOB_UID}|5`],
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Poster can snapshot poll + rating story into a highlight item
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("highlights").doc("h_1").collection("items").doc("m_poll_rating").set({
+      highlightId: "h_1",
+      circleId: CIRCLE_ID,
+      ownerId: ALICE_UID,
+      mediaType: "PHOTO",
+      caption: "Weekend check-in",
+      overlayX: 0.5,
+      overlayY: 0.45,
+      overlayScale: 1.0,
+      musicX: 0.5,
+      musicY: 0.84,
+      musicScale: 1.0,
+      locationX: 0.5,
+      locationY: 0.22,
+      locationScale: 1.0,
+      mediaZoom: 1.0,
+      mediaPanX: 0.0,
+      mediaPanY: 0.0,
+      pollQuestion: "Next trip?",
+      pollOptions: ["Lisbon", "Antwerp", "Ghent"],
+      pollVoteEntries: [`1|${BOB_UID}`],
+      pollX: 0.5,
+      pollY: 0.54,
+      pollScale: 0.9,
+      ratingPrompt: "Rate this sunset",
+      ratingEntries: [`${BOB_UID}|5`],
+      ratingX: 0.5,
+      ratingY: 0.68,
+      ratingScale: 0.9,
+      savedAtEpochMs: Date.now(),
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Invalid poll options (>4) and out-of-bounds scale are rejected
+  await assertFails(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_bad_poll").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "NOTE",
+      caption: "",
+      pollQuestion: "Too many",
+      pollOptions: ["1", "2", "3", "4", "5"],
+      pollVoteEntries: [],
+      pollX: 0.5,
+      pollY: 0.5,
+      pollScale: 1.0,
+      viewedByUids: [ALICE_UID],
+      reactionEntries: [],
+      expiresAtEpochMs: Date.now() + 86400000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_bad_scale").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "NOTE",
+      caption: "",
+      ratingPrompt: "Rate",
+      ratingEntries: [],
+      ratingX: 0.5,
+      ratingY: 0.5,
+      ratingScale: 3.5,
+      viewedByUids: [ALICE_UID],
+      reactionEntries: [],
+      expiresAtEpochMs: Date.now() + 86400000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Circle owner/admin CANNOT edit or delete another member's posts, stories, comments, messages, highlights, photos, or plans", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore(); // circle owner + admin
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore(); // regular member & author
+  const ts = nowPast();
+  const circleRef = aliceDb.collection("circles").doc(CIRCLE_ID);
+  const bobCircleRef = bobDb.collection("circles").doc(CIRCLE_ID);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("circles").doc(CIRCLE_ID).set({
+      name: "Sunday Porch",
+      description: "Close friends",
+      ownerId: ALICE_UID,
+      adminUids: [ALICE_UID],
+      memberUids: [ALICE_UID, BOB_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Bob creates one of every user-authored entity
+  await assertSucceeds(bobCircleRef.collection("posts").doc("bob_post").set({
+    circleId: CIRCLE_ID,
+    authorId: BOB_UID,
+    authorName: "Bob",
+    authorEmoji: "headphones",
+    mediaType: "NOTE",
+    caption: "Bob's original caption",
+    locationLabel: "Ghent",
+    likedByUids: [],
+    reactionEntries: [],
+    commentCount: 0,
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("posts").doc("bob_post").collection("comments").doc("bob_comment").set({
+    postId: "bob_post",
+    circleId: CIRCLE_ID,
+    authorId: BOB_UID,
+    authorName: "Bob",
+    authorEmoji: "headphones",
+    text: "Bob's original reply",
+    commentType: "TEXT",
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("moments").doc("bob_moment").set({
+    circleId: CIRCLE_ID,
+    authorId: BOB_UID,
+    authorName: "Bob",
+    authorEmoji: "headphones",
+    mediaType: "PHOTO",
+    caption: "Bob's story",
+    viewedByUids: [BOB_UID],
+    reactionEntries: [],
+    expiresAtEpochMs: Date.now() + 86400000,
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("collectionPhotos").doc("bob_photo").set({
+    circleId: CIRCLE_ID,
+    ownerId: BOB_UID,
+    albumTitle: "Bob Album",
+    caption: "Bob's photo",
+    photoB64: "BASE64_SAMPLE_PHOTO",
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("threads").doc("t_1").set({
+    circleId: CIRCLE_ID,
+    threadType: "GROUP",
+    creatorId: BOB_UID,
+    title: "Weekend",
+    emoji: "chat",
+    memberUids: [ALICE_UID, BOB_UID],
+    lastMessageText: "Hi",
+    lastSenderName: "Bob",
+    lastMessageAt: ts,
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("threads").doc("t_1").collection("messages").doc("bob_msg").set({
+    threadId: "t_1",
+    circleId: CIRCLE_ID,
+    senderId: BOB_UID,
+    senderName: "Bob",
+    senderEmoji: "headphones",
+    text: "Bob's message",
+    messageType: "TEXT",
+    reactionEntries: [],
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("highlights").doc("bob_hl").set({
+    circleId: CIRCLE_ID,
+    ownerId: BOB_UID,
+    name: "Summer",
+    itemCount: 1,
+    momentIds: ["bob_moment"],
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("highlights").doc("bob_hl").collection("items").doc("bob_hl_item").set({
+    highlightId: "bob_hl",
+    circleId: CIRCLE_ID,
+    ownerId: BOB_UID,
+    mediaType: "PHOTO",
+    caption: "Saved snap",
+    savedAtEpochMs: Date.now(),
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("events").doc("bob_ev").set({
+    circleId: CIRCLE_ID,
+    creatorId: BOB_UID,
+    creatorName: "Bob",
+    title: "Bob Dinner",
+    description: "Italian night",
+    category: "DINNER",
+    eventDateEpochMs: Date.now() + 86400000 * 5,
+    locationName: "Luigi's",
+    goingUids: [BOB_UID],
+    maybeUids: [],
+    declinedUids: [],
+    checklistItems: [],
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("polls").doc("bob_poll").set({
+    circleId: CIRCLE_ID,
+    creatorId: BOB_UID,
+    creatorName: "Bob",
+    question: "Best snack?",
+    category: "Food",
+    options: ["Chips", "Popcorn"],
+    allowMultiple: false,
+    deadlineEpochMs: Date.now() + 86400000,
+    voteEntries: [],
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("places").doc("bob_place").set({
+    circleId: CIRCLE_ID,
+    creatorId: BOB_UID,
+    creatorName: "Bob",
+    title: "Cafe Bob",
+    note: "Great coffee",
+    category: "FAVORITE",
+    addressLabel: "Main St",
+    latitude: 51.05,
+    longitude: 3.72,
+    upvotedByUids: [BOB_UID],
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("bucketList").doc("bob_bucket").set({
+    circleId: CIRCLE_ID,
+    creatorId: BOB_UID,
+    creatorName: "Bob",
+    title: "Learn pottery",
+    description: "Take a weekend class",
+    categoryKey: "hobby",
+    voteUids: [BOB_UID],
+    completed: false,
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("bucketList").doc("bob_bucket").collection("photos").doc("bob_bp").set({
+    itemId: "bob_bucket",
+    circleId: CIRCLE_ID,
+    authorId: BOB_UID,
+    authorName: "Bob",
+    caption: "First bowl",
+    photoB64: "BASE64_BUCKET_PHOTO",
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(bobCircleRef.collection("countdowns").doc("bob_cd").set({
+    circleId: CIRCLE_ID,
+    creatorId: BOB_UID,
+    creatorName: "Bob",
+    title: "Trip to Tokyo",
+    category: "TRIP",
+    targetDateEpochMs: Date.now() + 86400000 * 60,
+    note: "Flights booked",
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+
+  // --- Admin Alice MUST be denied editing or deleting ANY of Bob's items ---
+  // Post
+  await assertFails(circleRef.collection("posts").doc("bob_post").update({ caption: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("posts").doc("bob_post").update({ locationLabel: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("posts").doc("bob_post").delete());
+  // Comment
+  await assertFails(circleRef.collection("posts").doc("bob_post").collection("comments").doc("bob_comment").update({ text: "Tampered", edited: true, updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("posts").doc("bob_post").collection("comments").doc("bob_comment").delete());
+  // Moment (active)
+  await assertFails(circleRef.collection("moments").doc("bob_moment").update({ caption: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("moments").doc("bob_moment").delete());
+  // Collection photo
+  await assertFails(circleRef.collection("collectionPhotos").doc("bob_photo").update({ caption: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("collectionPhotos").doc("bob_photo").delete());
+  // Message
+  await assertFails(circleRef.collection("threads").doc("t_1").collection("messages").doc("bob_msg").update({ text: "Tampered", edited: true, updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("threads").doc("t_1").collection("messages").doc("bob_msg").delete());
+  // Highlight + item
+  await assertFails(circleRef.collection("highlights").doc("bob_hl").update({ name: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("highlights").doc("bob_hl").delete());
+  await assertFails(circleRef.collection("highlights").doc("bob_hl").collection("items").doc("bob_hl_item").update({ caption: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("highlights").doc("bob_hl").collection("items").doc("bob_hl_item").delete());
+  // Event
+  await assertFails(circleRef.collection("events").doc("bob_ev").update({ title: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("events").doc("bob_ev").update({ locationName: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("events").doc("bob_ev").delete());
+  // Poll
+  await assertFails(circleRef.collection("polls").doc("bob_poll").update({ question: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("polls").doc("bob_poll").delete());
+  // Place
+  await assertFails(circleRef.collection("places").doc("bob_place").update({ title: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("places").doc("bob_place").delete());
+  // Bucket list + photo
+  await assertFails(circleRef.collection("bucketList").doc("bob_bucket").update({ title: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("bucketList").doc("bob_bucket").delete());
+  await assertFails(circleRef.collection("bucketList").doc("bob_bucket").collection("photos").doc("bob_bp").delete());
+  // Countdown
+  await assertFails(circleRef.collection("countdowns").doc("bob_cd").update({ title: "Tampered", updatedAt: nowPast() }));
+  await assertFails(circleRef.collection("countdowns").doc("bob_cd").delete());
+
+  // --- Immutable field tampering by author is also denied ---
+  await assertFails(bobCircleRef.collection("posts").doc("bob_post").update({ authorId: ALICE_UID, updatedAt: nowPast() }));
+  await assertFails(bobCircleRef.collection("posts").doc("bob_post").collection("comments").doc("bob_comment").update({ authorId: ALICE_UID, text: "Sneaky", updatedAt: nowPast() }));
+  await assertFails(bobCircleRef.collection("highlights").doc("bob_hl").collection("items").doc("bob_hl_item").update({ circleId: "other_circle", caption: "Sneaky", updatedAt: nowPast() }));
+
+  // --- Collaborative actions by Alice STILL succeed ---
+  await assertSucceeds(circleRef.collection("posts").doc("bob_post").update({ likedByUids: [ALICE_UID], reactionEntries: [`heart|${ALICE_UID}`], updatedAt: nowPast() }));
+  await assertSucceeds(circleRef.collection("posts").doc("bob_post").collection("comments").doc("bob_comment").update({ likedByUids: [ALICE_UID], updatedAt: nowPast() }));
+  await assertSucceeds(circleRef.collection("moments").doc("bob_moment").update({ viewedByUids: [BOB_UID, ALICE_UID], reactionEntries: [`fire|${ALICE_UID}`], updatedAt: nowPast() }));
+  await assertSucceeds(circleRef.collection("events").doc("bob_ev").update({ goingUids: [BOB_UID, ALICE_UID], updatedAt: nowPast() }));
+  await assertSucceeds(circleRef.collection("polls").doc("bob_poll").update({ voteEntries: [`0|${ALICE_UID}`], updatedAt: nowPast() }));
+  await assertSucceeds(circleRef.collection("places").doc("bob_place").update({ upvotedByUids: [BOB_UID, ALICE_UID], updatedAt: nowPast() }));
+  await assertSucceeds(circleRef.collection("bucketList").doc("bob_bucket").update({ voteUids: [BOB_UID, ALICE_UID], updatedAt: nowPast() }));
+
+  // --- Author Bob CAN edit and delete his own post ---
+  await assertSucceeds(bobCircleRef.collection("posts").doc("bob_post").update({ caption: "Bob updated", updatedAt: nowPast() }));
+  await assertSucceeds(bobCircleRef.collection("posts").doc("bob_post").delete());
+});
+
+test("Voice posts support creation, playback fields, reactions, author-only delete, and payload bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = nowPast();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("circles").doc(CIRCLE_ID).set({
+      name: "Sunday Porch",
+      description: "Close friends",
+      ownerId: ALICE_UID,
+      adminUids: [ALICE_UID],
+      memberUids: [ALICE_UID, BOB_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Valid VOICE post by Bob
+  await assertSucceeds(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("voice_1").set({
+      circleId: CIRCLE_ID,
+      authorId: BOB_UID,
+      authorName: "Bob",
+      authorEmoji: "headphones",
+      mediaType: "VOICE",
+      caption: "Quick voice update",
+      audioB64: "AAAA_VALID_VOICE_BYTES",
+      audioDurationMs: 4200,
+      uploadStatus: "READY",
+      likedByUids: [],
+      viewedByUids: [BOB_UID],
+      reactionEntries: [],
+      commentCount: 0,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Negative audioDurationMs rejected
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("voice_neg").set({
+      circleId: CIRCLE_ID,
+      authorId: BOB_UID,
+      authorName: "Bob",
+      authorEmoji: "headphones",
+      mediaType: "VOICE",
+      caption: "Bad duration",
+      audioB64: "AAAA",
+      audioDurationMs: -1,
+      likedByUids: [],
+      reactionEntries: [],
+      commentCount: 0,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Oversized audioB64 rejected
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("voice_big").set({
+      circleId: CIRCLE_ID,
+      authorId: BOB_UID,
+      authorName: "Bob",
+      authorEmoji: "headphones",
+      mediaType: "VOICE",
+      caption: "Too large",
+      audioB64: "A".repeat(180001),
+      audioDurationMs: 5000,
+      likedByUids: [],
+      reactionEntries: [],
+      commentCount: 0,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin Alice can read and react, cannot edit caption or delete Bob's voice post
+  await assertSucceeds(aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("voice_1").get());
+  await assertSucceeds(aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("voice_1").update({ reactionEntries: [`spark|${ALICE_UID}`], updatedAt: nowPast() }));
+  await assertFails(aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("voice_1").update({ caption: "Nope", updatedAt: nowPast() }));
+  await assertFails(aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("voice_1").delete());
+
+  // Bob can delete his own voice post
+  await assertSucceeds(bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("voice_1").delete());
+});
+
+test("Story star rating supports changing rating by non-poster without touching caption", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = nowPast();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("circles").doc(CIRCLE_ID).set({
+      name: "Sunday Porch",
+      description: "Close friends",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_rate").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "PHOTO",
+      caption: "Rate dinner",
+      ratingPrompt: "How did it look?",
+      ratingEntries: [],
+      ratingX: 0.5,
+      ratingY: 0.73,
+      ratingScale: 0.9,
+      viewedByUids: [ALICE_UID],
+      reactionEntries: [],
+      expiresAtEpochMs: Date.now() + 86400000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_rate").update({
+      ratingEntries: [`${BOB_UID}|3`],
+      updatedAt: nowPast(),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_rate").update({
+      ratingEntries: [`${BOB_UID}|5`],
+      updatedAt: nowPast(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("moments").doc("m_rate").update({
+      ratingEntries: [`${BOB_UID}|4`],
+      caption: "Hacked",
+      updatedAt: nowPast(),
+    })
+  );
+});
+
+test("Hardened memberUids sync, thread immutability, and author-only edited flag prevent cross-user tampering", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore(); // owner/admin
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore(); // regular member
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore(); // regular member
+  const EVE_UID = "eve_outsider_99";
+  const ts = nowPast();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("circles").doc(CIRCLE_ID).set({
+      name: "Sunday Porch",
+      description: "Close friends",
+      ownerId: ALICE_UID,
+      adminUids: [ALICE_UID],
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("posts").doc("p_alice").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "NOTE",
+      caption: "Original",
+      likedByUids: [],
+      reactionEntries: [],
+      commentCount: 0,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("events").doc("ev_alice").set({
+      circleId: CIRCLE_ID,
+      creatorId: ALICE_UID,
+      creatorName: "Alice",
+      title: "Brunch",
+      description: "Sunday brunch",
+      category: "DINNER",
+      eventDateEpochMs: Date.now() + 86400000 * 3,
+      locationName: "Cafe",
+      goingUids: [ALICE_UID],
+      maybeUids: [],
+      declinedUids: [],
+      checklistItems: [],
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("polls").doc("poll_alice").set({
+      circleId: CIRCLE_ID,
+      creatorId: ALICE_UID,
+      creatorName: "Alice",
+      question: "Movie?",
+      category: "Fun",
+      options: ["A", "B"],
+      allowMultiple: false,
+      deadlineEpochMs: Date.now() + 86400000,
+      voteEntries: [],
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_1").set({
+      circleId: CIRCLE_ID,
+      threadType: "GROUP",
+      creatorId: ALICE_UID,
+      title: "Trip",
+      emoji: "chat",
+      memberUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "Hey",
+      lastSenderName: "Alice",
+      lastMessageAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Non-author Bob CANNOT strip Carol or Alice from memberUids on events, polls, or posts
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("events").doc("ev_alice").update({
+      memberUids: [ALICE_UID, BOB_UID],
+      updatedAt: nowPast(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("events").doc("ev_alice").update({
+      memberUids: [BOB_UID],
+      updatedAt: nowPast(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("polls").doc("poll_alice").update({
+      memberUids: [ALICE_UID, BOB_UID],
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Non-author Bob CANNOT inject outsider Eve into memberUids
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("p_alice").update({
+      memberUids: [ALICE_UID, BOB_UID, EVE_UID],
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Additive backfill of actual circle member Carol DOES succeed
+  await assertSucceeds(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("p_alice").update({
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Non-author Bob CANNOT flip edited flag on Alice's post; author Alice CAN
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("p_alice").update({
+      edited: true,
+      updatedAt: nowPast(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("p_alice").update({
+      caption: "Updated by Alice",
+      edited: true,
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Voluntary self-removal from memberUids works for Bob while preserving Alice & Carol
+  await assertSucceeds(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("events").doc("ev_alice").update({
+      memberUids: [ALICE_UID, CAROL_UID],
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Thread member Bob CANNOT change threadType or hijack creatorId
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_1").update({
+      threadType: "DM",
+      updatedAt: nowPast(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_1").update({
+      creatorId: BOB_UID,
+      updatedAt: nowPast(),
+    })
+  );
+  // Non-creator Bob CANNOT delete Alice's group thread
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_1").delete()
+  );
+});
+
+
 
 

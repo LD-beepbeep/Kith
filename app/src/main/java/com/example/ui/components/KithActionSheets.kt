@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventAvailable
@@ -222,6 +223,8 @@ fun UnifiedReactRespondSheet(
     onReply: (() -> Unit)? = null,
     onShareToChat: (() -> Unit)? = null,
     onCreateEvent: (() -> Unit)? = null,
+    copyLabel: String = "Copy caption",
+    onCopy: (() -> Unit)? = null,
     pinLabel: String? = null,
     onPin: (() -> Unit)? = null,
     infoLabel: String? = null,
@@ -350,6 +353,17 @@ fun UnifiedReactRespondSheet(
                             onClick = {
                                 onDismiss()
                                 onCreateEvent()
+                            }
+                        )
+                    }
+                    if (onCopy != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        UnifiedSheetRow(
+                            icon = Icons.Rounded.ContentCopy,
+                            label = copyLabel,
+                            onClick = {
+                                onDismiss()
+                                onCopy()
                             }
                         )
                     }

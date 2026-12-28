@@ -1684,7 +1684,7 @@ private fun CalendarSectionContent(
                         event = event,
                         members = space.members,
                         currentUserId = currentUserId,
-                        canManage = event.creatorId == currentUserId || isAdmin,
+                        canManage = event.creatorId == currentUserId,
                         forecast = weatherByKey["ev_${event.id}"],
                         myCoords = myCoords,
                         defaultTravelMode = defaultTravelMode,

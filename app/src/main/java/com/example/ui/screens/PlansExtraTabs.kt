@@ -235,7 +235,7 @@ fun CountdownsTab(
             items(space.countdowns, key = { it.id }) { cd ->
                 val cat = cd.categoryEnum()
                 val daysLeft = cd.daysRemaining(now)
-                val canManage = cd.creatorId == currentUserId || isAdmin
+                val canManage = cd.creatorId == currentUserId
 
                 KithSurfaceCard(
                     contentPadding = PaddingValues(16.dp),
@@ -420,7 +420,7 @@ fun PollsTab(
                 val winningIndices = poll.winningOptionIndices()
                 val totalVoters = poll.totalUniqueVoters()
                 val maxOptionVotes = poll.options.indices.maxOfOrNull { poll.votesForOption(it).size }?.coerceAtLeast(1) ?: 1
-                val canManage = poll.creatorId == currentUserId || isAdmin
+                val canManage = poll.creatorId == currentUserId
 
                 KithSurfaceCard(
                     contentPadding = PaddingValues(18.dp),
@@ -777,7 +777,7 @@ fun BucketListTab(
         } else {
             items(filteredItems, key = { it.id }) { item ->
                 val votedByMe = currentUserId in item.voteUids
-                val canManage = item.creatorId == currentUserId || isAdmin
+                val canManage = item.creatorId == currentUserId
                 val forecast = if (!item.completed) weatherByKey["bk_${item.id}"] else null
 
                 KithSurfaceCard(

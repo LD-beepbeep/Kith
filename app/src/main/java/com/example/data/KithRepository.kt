@@ -1445,13 +1445,23 @@ class KithRepository(
         locationScale: Float = 1f,
         mediaZoom: Float = 1f,
         mediaPanX: Float = 0f,
-        mediaPanY: Float = 0f
+        mediaPanY: Float = 0f,
+        pollQuestion: String? = null,
+        pollOptions: List<String> = emptyList(),
+        pollX: Float = 0.5f,
+        pollY: Float = 0.56f,
+        pollScale: Float = 1f,
+        ratingPrompt: String? = null,
+        ratingX: Float = 0.5f,
+        ratingY: Float = 0.68f,
+        ratingScale: Float = 1f
     ): Result<String> {
         var path = "circles/$circleId/moments"
         return try {
             val uid = requireUserId()
             val ref = db.collection("circles").document(circleId).collection("moments").document()
             path = ref.path
+            val cleanPollOpts = pollOptions.map { it.trim().take(48) }.filter { it.isNotBlank() }.take(4)
             val payload = buildMap<String, Any> {
                 put("circleId", circleId)
                 put("authorId", uid)
@@ -1469,19 +1479,34 @@ class KithRepository(
                 spotifyUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let { put("spotifyUrl", it) }
                 trackArtUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("trackArtUrl", it) }
                 overlayText?.trim()?.takeIf { it.isNotBlank() }?.take(160)?.let { put("overlayText", it) }
-                put("overlayX", overlayX.coerceIn(0f, 1f).toDouble())
-                put("overlayY", overlayY.coerceIn(0f, 1f).toDouble())
-                put("overlayScale", overlayScale.coerceIn(0.6f, 1.85f).toDouble())
-                put("musicX", musicX.coerceIn(0f, 1f).toDouble())
-                put("musicY", musicY.coerceIn(0f, 1f).toDouble())
-                put("musicScale", musicScale.coerceIn(0.6f, 1.85f).toDouble())
+                put("overlayX", overlayX.finiteIn(0f, 1f, 0.5f).toDouble())
+                put("overlayY", overlayY.finiteIn(0f, 1f, 0.45f).toDouble())
+                put("overlayScale", overlayScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
+                put("musicX", musicX.finiteIn(0f, 1f, 0.5f).toDouble())
+                put("musicY", musicY.finiteIn(0f, 1f, 0.84f).toDouble())
+                put("musicScale", musicScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
                 locationLabel?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("locationLabel", it) }
-                put("locationX", locationX.coerceIn(0f, 1f).toDouble())
-                put("locationY", locationY.coerceIn(0f, 1f).toDouble())
-                put("locationScale", locationScale.coerceIn(0.6f, 1.85f).toDouble())
-                put("mediaZoom", mediaZoom.coerceIn(1f, 3f).toDouble())
-                put("mediaPanX", mediaPanX.coerceIn(-1f, 1f).toDouble())
-                put("mediaPanY", mediaPanY.coerceIn(-1f, 1f).toDouble())
+                put("locationX", locationX.finiteIn(0f, 1f, 0.5f).toDouble())
+                put("locationY", locationY.finiteIn(0f, 1f, 0.22f).toDouble())
+                put("locationScale", locationScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
+                put("mediaZoom", mediaZoom.finiteIn(1f, 3f, 1f).toDouble())
+                put("mediaPanX", mediaPanX.finiteIn(-1f, 1f, 0f).toDouble())
+                put("mediaPanY", mediaPanY.finiteIn(-1f, 1f, 0f).toDouble())
+                if (!pollQuestion.isNullOrBlank() && cleanPollOpts.size >= 2) {
+                    put("pollQuestion", pollQuestion.trim().take(140))
+                    put("pollOptions", cleanPollOpts)
+                    put("pollVoteEntries", emptyList<String>())
+                    put("pollX", pollX.finiteIn(0f, 1f, 0.5f).toDouble())
+                    put("pollY", pollY.finiteIn(0f, 1f, 0.56f).toDouble())
+                    put("pollScale", pollScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
+                }
+                ratingPrompt?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { prompt ->
+                    put("ratingPrompt", prompt)
+                    put("ratingEntries", emptyList<String>())
+                    put("ratingX", ratingX.finiteIn(0f, 1f, 0.5f).toDouble())
+                    put("ratingY", ratingY.finiteIn(0f, 1f, 0.68f).toDouble())
+                    put("ratingScale", ratingScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
+                }
                 put("viewedByUids", listOf(uid))
                 put("reactionEntries", emptyList<String>())
                 put("expiresAtEpochMs", System.currentTimeMillis() + 86_400_000L)
@@ -1589,6 +1614,41 @@ class KithRepository(
         }
     }
 
+    suspend fun voteMomentPoll(circleId: String, moment: MomentItem, optionIndex: Int): Result<Unit> {
+        val path = "circles/$circleId/moments/${moment.id}"
+        return try {
+            val uid = requireUserId()
+            if (optionIndex !in moment.pollOptions.indices) return Result.success(Unit)
+            val updated = MomentItem.updatePollVoteEntries(moment.pollVoteEntries, uid, optionIndex)
+            db.collection("circles").document(circleId).collection("moments").document(moment.id)
+                .update(mapOf("pollVoteEntries" to updated, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rateMoment(circleId: String, moment: MomentItem, stars: Int): Result<Unit> {
+        val path = "circles/$circleId/moments/${moment.id}"
+        return try {
+            val uid = requireUserId()
+            val updated = MomentItem.updateRatingEntries(moment.ratingEntries, uid, stars)
+            db.collection("circles").document(circleId).collection("moments").document(moment.id)
+                .update(mapOf("ratingEntries" to updated, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- Feed Posts (Create, Edit, Delete, React, Comments) ---
 
     suspend fun createPost(
@@ -1605,6 +1665,8 @@ class KithRepository(
         compressedMedia: CompressedMediaResult? = null,
         extraPhotoPayloads: List<String> = emptyList(),
         videoUrl: String? = null,
+        audioB64: String? = null,
+        audioDurationMs: Long? = null,
         uploadStatus: String? = null,
         trackTitle: String? = null,
         trackArtist: String? = null,
@@ -1645,6 +1707,8 @@ class KithRepository(
                 compressedMedia?.localVideoPath?.takeIf { it.isNotBlank() }?.take(300)?.let { put("localVideoPath", it) }
                 videoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { put("videoUrl", it) }
                 compressedMedia?.durationMs?.takeIf { it > 0L }?.let { put("videoDurationMs", it) }
+                audioB64?.takeIf { it.isNotBlank() }?.take(180_000)?.let { put("audioB64", it) }
+                audioDurationMs?.takeIf { it > 0L }?.let { put("audioDurationMs", it) }
                 put("uploadStatus", resolvedStatus)
                 if (expiresAtEpochMs > 0L) put("expiresAtEpochMs", expiresAtEpochMs)
                 trackTitle?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { put("trackTitle", it) }
@@ -1710,6 +1774,7 @@ class KithRepository(
                 put("caption", caption.trim().take(600))
                 if (!locationLabel.isNullOrBlank()) put("locationLabel", locationLabel.trim().take(80))
                 else put("locationLabel", FieldValue.delete())
+                put("edited", true)
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             db.collection("circles").document(circleId).collection("posts").document(postId).update(updates).await()
@@ -2464,19 +2529,34 @@ class KithRepository(
                     m.trackId?.takeIf { it.isNotBlank() }?.let { put("trackId", it.take(40)) }
                     m.trackArtUrl?.takeIf { it.isNotBlank() }?.let { put("trackArtUrl", it.take(400)) }
                     m.overlayText?.takeIf { it.isNotBlank() }?.let { put("overlayText", it.take(160)) }
-                    put("overlayX", m.overlayX.coerceIn(0f, 1f).toDouble())
-                    put("overlayY", m.overlayY.coerceIn(0f, 1f).toDouble())
-                    put("overlayScale", m.overlayScale.coerceIn(0.5f, 2.2f).toDouble())
-                    put("musicX", m.musicX.coerceIn(0f, 1f).toDouble())
-                    put("musicY", m.musicY.coerceIn(0f, 1f).toDouble())
-                    put("musicScale", m.musicScale.coerceIn(0.5f, 2.2f).toDouble())
+                    put("overlayX", m.overlayX.finiteIn(0f, 1f, 0.5f).toDouble())
+                    put("overlayY", m.overlayY.finiteIn(0f, 1f, 0.45f).toDouble())
+                    put("overlayScale", m.overlayScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
+                    put("musicX", m.musicX.finiteIn(0f, 1f, 0.5f).toDouble())
+                    put("musicY", m.musicY.finiteIn(0f, 1f, 0.84f).toDouble())
+                    put("musicScale", m.musicScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
                     m.locationLabel?.takeIf { it.isNotBlank() }?.let { put("locationLabel", it.take(80)) }
-                    put("locationX", m.locationX.coerceIn(0f, 1f).toDouble())
-                    put("locationY", m.locationY.coerceIn(0f, 1f).toDouble())
-                    put("locationScale", m.locationScale.coerceIn(0.5f, 2.2f).toDouble())
-                    put("mediaZoom", m.mediaZoom.coerceIn(1f, 3f).toDouble())
-                    put("mediaPanX", m.mediaPanX.coerceIn(-1f, 1f).toDouble())
-                    put("mediaPanY", m.mediaPanY.coerceIn(-1f, 1f).toDouble())
+                    put("locationX", m.locationX.finiteIn(0f, 1f, 0.5f).toDouble())
+                    put("locationY", m.locationY.finiteIn(0f, 1f, 0.22f).toDouble())
+                    put("locationScale", m.locationScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
+                    put("mediaZoom", m.mediaZoom.finiteIn(1f, 3f, 1f).toDouble())
+                    put("mediaPanX", m.mediaPanX.finiteIn(-1f, 1f, 0f).toDouble())
+                    put("mediaPanY", m.mediaPanY.finiteIn(-1f, 1f, 0f).toDouble())
+                    if (m.hasPoll()) {
+                        put("pollQuestion", m.pollQuestion!!.trim().take(140))
+                        put("pollOptions", m.pollOptions.map { it.trim().take(48) }.filter { it.isNotBlank() }.take(4))
+                        put("pollVoteEntries", m.pollVoteEntries.take(200))
+                        put("pollX", m.pollX.finiteIn(0f, 1f, 0.5f).toDouble())
+                        put("pollY", m.pollY.finiteIn(0f, 1f, 0.56f).toDouble())
+                        put("pollScale", m.pollScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
+                    }
+                    if (m.hasRating()) {
+                        put("ratingPrompt", m.ratingPrompt!!.trim().take(120))
+                        put("ratingEntries", m.ratingEntries.take(200))
+                        put("ratingX", m.ratingX.finiteIn(0f, 1f, 0.5f).toDouble())
+                        put("ratingY", m.ratingY.finiteIn(0f, 1f, 0.68f).toDouble())
+                        put("ratingScale", m.ratingScale.finiteIn(0.55f, 2.2f, 1f).toDouble())
+                    }
                     put("savedAtEpochMs", (m.createdAt?.toDate()?.time ?: (nowMs + idx)).coerceAtLeast(1L))
                     put("memberUids", normalizedMembers)
                     put("createdAt", FieldValue.serverTimestamp())
@@ -2544,6 +2624,9 @@ class KithRepository(
             Result.failure(e)
         }
     }
+
+    private fun Float.finiteIn(min: Float, max: Float, fallback: Float): Float =
+        if (this.isFinite()) this.coerceIn(min, max) else fallback
 
     private fun generateInviteCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

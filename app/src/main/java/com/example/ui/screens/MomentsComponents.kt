@@ -14,6 +14,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,15 +36,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -68,6 +76,10 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Poll
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Tune
@@ -95,6 +107,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -119,9 +132,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -346,6 +363,10 @@ fun MomentViewerDialog(
     onEditCaption: (MomentItem, String) -> Unit,
     onDelete: (MomentItem) -> Unit,
     onAddToHighlight: ((MomentItem) -> Unit)? = null,
+    members: List<CircleMember> = emptyList(),
+    onVotePoll: (MomentItem, Int) -> Unit = { _, _ -> },
+    onRateMoment: (MomentItem, Int) -> Unit = { _, _ -> },
+    onReplyPrivately: (MomentItem, String) -> Unit = { _, _ -> },
     onTapAuthor: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -367,8 +388,12 @@ fun MomentViewerDialog(
 
     var showEditDialog by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showInsightsSheet by remember { mutableStateOf(false) }
+    var replyDraft by remember(active.id) { mutableStateOf("") }
     var editedCaption by remember(active.id, active.caption) { mutableStateOf(active.caption) }
     val trackKey = remember(active.id, active.trackTitle) { "moment_track_${active.id}" }
+    val isPoster = active.authorId == currentUserId
+    val membersMap = remember(members) { members.associateBy { it.userId } }
 
     // Mark viewed & auto-play preview whenever stepping onto a story
     LaunchedEffect(active.id, active.trackTitle, active.trackArtist) {
@@ -396,12 +421,22 @@ fun MomentViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val win = (dialogView.parent as? DialogWindowProvider)?.window
+            if (win != null) {
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+                val controller = WindowCompat.getInsetsController(win, dialogView)
+                controller.isAppearanceLightStatusBars = false
+                controller.isAppearanceLightNavigationBars = false
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF0E0E10))
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .systemBarsPadding()
+                .imePadding()
         ) {
             Column(
                 modifier = Modifier
@@ -662,6 +697,112 @@ fun MomentViewerDialog(
                         )
                     }
 
+                    // Interactive Poll sticker (results hidden for non-posters until they vote)
+                    if (active.hasPoll()) {
+                        var pollSize by remember(active.id) { mutableStateOf(IntSize.Zero) }
+                        val serverVote = active.userPollVoteIndex(currentUserId)
+                        var optimisticVote by remember(active.id, serverVote) { mutableStateOf<Int?>(null) }
+                        val myVote = optimisticVote ?: serverVote
+                        val effectiveVoters = remember(active.pollVoteEntries, active.pollOptions, optimisticVote, serverVote, currentUserId) {
+                            if (optimisticVote != null && optimisticVote != serverVote) {
+                                val updatedEntries = MomentItem.updatePollVoteEntries(
+                                    active.pollVoteEntries,
+                                    currentUserId,
+                                    optimisticVote!!
+                                )
+                                active.copy(pollVoteEntries = updatedEntries).pollVotersByOption()
+                            } else {
+                                active.pollVotersByOption()
+                            }
+                        }
+                        val pxPx = (active.pollX.coerceIn(0.14f, 0.86f) * canvasW - pollSize.width / 2f)
+                            .coerceIn(14f, (canvasW - pollSize.width - 14f).coerceAtLeast(14f))
+                        val pyPx = (active.pollY.coerceIn(0.18f, 0.86f) * canvasH - pollSize.height / 2f)
+                            .coerceIn(92f, (canvasH - pollSize.height - 64f).coerceAtLeast(92f))
+                        val safePollScale = active.pollScale.coerceIn(0.55f, 2.2f)
+                        val showResults = isPoster || myVote != null
+                        StoryPollStickerCard(
+                            question = active.pollQuestion.orEmpty(),
+                            options = active.pollOptions,
+                            votersByOption = effectiveVoters,
+                            selectedOptionIndex = myVote,
+                            showResults = showResults,
+                            onSelectOption = { idx ->
+                                if (isPoster) {
+                                    haptics.tap()
+                                    showInsightsSheet = true
+                                } else {
+                                    optimisticVote = idx
+                                    haptics.confirm()
+                                    onVotePoll(active, idx)
+                                }
+                            },
+                            modifier = Modifier
+                                .onSizeChanged { pollSize = it }
+                                .offset { IntOffset(pxPx.roundToInt(), pyPx.roundToInt()) }
+                                .graphicsLayer {
+                                    scaleX = safePollScale
+                                    scaleY = safePollScale
+                                }
+                                .testTag("story_poll_sticker")
+                        )
+                    }
+
+                    // Interactive 5-Star Rating sticker using vector star icons (results hidden until viewer rates)
+                    if (active.hasRating()) {
+                        var ratingSize by remember(active.id) { mutableStateOf(IntSize.Zero) }
+                        val serverRating = active.userRating(currentUserId)
+                        var optimisticRating by remember(active.id, serverRating) { mutableStateOf<Int?>(null) }
+                        val myRating = optimisticRating ?: serverRating
+                        val effectiveRatingsMap = remember(active.ratingEntries, optimisticRating, serverRating, currentUserId) {
+                            val base = active.ratingsByUid().toMutableMap()
+                            if (optimisticRating != null) {
+                                base[currentUserId] = optimisticRating!!
+                            }
+                            base
+                        }
+                        val effectiveAvg = remember(effectiveRatingsMap) {
+                            if (effectiveRatingsMap.isEmpty()) null
+                            else effectiveRatingsMap.values.average().toFloat()
+                        }
+                        val rxPx = (active.ratingX.coerceIn(0.14f, 0.86f) * canvasW - ratingSize.width / 2f)
+                            .coerceIn(14f, (canvasW - ratingSize.width - 14f).coerceAtLeast(14f))
+                        val ryPx = (active.ratingY.coerceIn(0.18f, 0.88f) * canvasH - ratingSize.height / 2f)
+                            .coerceIn(92f, (canvasH - ratingSize.height - 64f).coerceAtLeast(92f))
+                        val safeRatingScale = active.ratingScale.coerceIn(0.55f, 2.2f)
+                        val showRatingResults = isPoster || myRating != null
+                        StoryRatingStickerCard(
+                            prompt = active.ratingPrompt.orEmpty(),
+                            userStars = myRating,
+                            averageStars = effectiveAvg,
+                            ratingCount = effectiveRatingsMap.size,
+                            showResults = showRatingResults,
+                            interactive = !isPoster,
+                            helperText = null,
+                            onCardClick = if (isPoster) {
+                                {
+                                    haptics.tap()
+                                    showInsightsSheet = true
+                                }
+                            } else null,
+                            onSelectStars = { stars ->
+                                if (!isPoster) {
+                                    optimisticRating = stars
+                                    haptics.confirm()
+                                    onRateMoment(active, stars)
+                                }
+                            },
+                            modifier = Modifier
+                                .onSizeChanged { ratingSize = it }
+                                .offset { IntOffset(rxPx.roundToInt(), ryPx.roundToInt()) }
+                                .graphicsLayer {
+                                    scaleX = safeRatingScale
+                                    scaleY = safeRatingScale
+                                }
+                                .testTag("story_rating_sticker")
+                        )
+                    }
+
                     // Segmented story progress bars + header overlay
                     Column(
                         modifier = Modifier
@@ -792,7 +933,7 @@ fun MomentViewerDialog(
                                                 }
                                             )
                                         }
-                                        if (canManage) {
+                                        if (canManage && isPoster) {
                                             DropdownMenuItem(
                                                 text = { Text("Edit caption") },
                                                 leadingIcon = { Icon(Icons.Rounded.Edit, null) },
@@ -846,57 +987,189 @@ fun MomentViewerDialog(
                     }
                 }
 
-                // Compact single-row horizontal reaction strip + seen count
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Personal private reply bar for non-posters
+                if (!isPoster) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(KithIcons.reactionOptions, key = { it.key }) { reaction ->
-                            val entry = "${reaction.key}|$currentUserId"
-                            val reacted = entry in active.reactionEntries
-                            val count = active.reactionEntries.count { it.startsWith("${reaction.key}|") }
-                            KithTonalPill(
-                                text = if (count > 0) "${reaction.label} $count" else reaction.label,
-                                selected = reacted,
-                                icon = reaction.icon,
-                                containerColor = if (reacted) MaterialTheme.colorScheme.primary
-                                else Color.White.copy(alpha = 0.14f),
-                                contentColor = Color.White,
-                                onClick = { onToggleReaction(active, reaction.key) }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.24f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = replyDraft,
+                                onValueChange = { if (it.length <= 400) replyDraft = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
+                                decorationBox = { inner ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (replyDraft.isEmpty()) {
+                                            Text(
+                                                text = "Reply privately to ${active.authorName}…",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White.copy(alpha = 0.68f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("story_reply_input")
                             )
                         }
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Surface(
+                            onClick = {
+                                val text = replyDraft.trim()
+                                if (text.isNotEmpty()) {
+                                    haptics.confirm()
+                                    onReplyPrivately(active, text)
+                                    replyDraft = ""
+                                }
+                            },
+                            enabled = replyDraft.trim().isNotEmpty(),
+                            shape = CircleShape,
+                            color = if (replyDraft.trim().isNotEmpty()) MaterialTheme.colorScheme.primary
+                            else Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("story_reply_send_button")
                         ) {
-                            Icon(
-                                Icons.Rounded.Visibility,
-                                contentDescription = "Seen by ${active.viewedByUids.size}",
-                                modifier = Modifier.size(14.dp),
-                                tint = Color.White.copy(alpha = 0.78f)
-                            )
-                            Text(
-                                text = "${active.viewedByUids.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Send private reply",
+                                    tint = Color.White.copy(alpha = if (replyDraft.trim().isNotEmpty()) 1f else 0.45f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // High-contrast bottom dock containing reaction strip + views/activity button for both posters and viewers
+                val hasActivity = active.pollVoteEntries.isNotEmpty() ||
+                    active.ratingEntries.isNotEmpty() ||
+                    active.reactionEntries.isNotEmpty()
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color(0xFF1B1B20).copy(alpha = 0.96f),
+                    border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 2.dp)
+                        .testTag("story_bottom_action_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LazyRow(
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("story_reaction_strip"),
+                            contentPadding = PaddingValues(horizontal = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            items(KithIcons.reactionOptions, key = { it.key }) { reaction ->
+                                val entry = "${reaction.key}|$currentUserId"
+                                val reacted = entry in active.reactionEntries
+                                val count = active.reactionEntries.count { it.startsWith("${reaction.key}|") }
+                                KithTonalPill(
+                                    text = if (count > 0) "${reaction.label} $count" else reaction.label,
+                                    selected = reacted,
+                                    icon = reaction.icon,
+                                    containerColor = if (reacted) MaterialTheme.colorScheme.primary
+                                    else Color.White.copy(alpha = 0.15f),
+                                    contentColor = Color.White,
+                                    onClick = { onToggleReaction(active, reaction.key) },
+                                    modifier = Modifier.testTag("story_reaction_${reaction.key}")
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(Color.White.copy(alpha = 0.18f))
+                        )
+                        Surface(
+                            onClick = {
+                                if (isPoster) {
+                                    haptics.tap()
+                                    showInsightsSheet = true
+                                }
+                            },
+                            enabled = isPoster,
+                            shape = CircleShape,
+                            color = if (isPoster) Color.White.copy(alpha = 0.2f)
+                            else Color.White.copy(alpha = 0.1f),
+                            border = if (isPoster) {
+                                BorderStroke(0.9.dp, Color.White.copy(alpha = 0.3f))
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .widthIn(min = 56.dp)
+                                .testTag("story_views_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Visibility,
+                                    contentDescription = if (isPoster) "View story activity" else "Seen by ${active.viewedByUids.size}",
+                                    modifier = Modifier.size(17.dp),
+                                    tint = Color.White
+                                )
+                                Text(
+                                    text = "${active.viewedByUids.size}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                                if (isPoster && hasActivity) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
             KithInAppNoticeOverlay(modifier = Modifier.align(Alignment.TopCenter))
         }
+    }
+
+    if (showInsightsSheet) {
+        StoryInsightsSheet(
+            moment = active,
+            membersById = membersMap,
+            onDismiss = { showInsightsSheet = false }
+        )
     }
 
     if (showEditDialog) {
@@ -1121,11 +1394,506 @@ private fun StoryToolbarButton(
     }
 }
 
-private enum class StoryToolPanel { NONE, FILTER, TEXT, MUSIC, LOCATION }
+private enum class StoryToolPanel { NONE, FILTER, TEXT, MUSIC, LOCATION, POLL, RATING }
 private enum class StoryStickerKind(val label: String) {
     LOCATION("Location size"),
     TEXT("Text size"),
-    MUSIC("Music size")
+    MUSIC("Music size"),
+    POLL("Poll size"),
+    RATING("Rating size")
+}
+
+@Composable
+internal fun StoryPollStickerCard(
+    question: String,
+    options: List<String>,
+    votersByOption: Map<Int, List<String>>,
+    selectedOptionIndex: Int?,
+    showResults: Boolean,
+    onSelectOption: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val totalVotes = remember(votersByOption) { votersByOption.values.sumOf { it.size } }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color.Black.copy(alpha = 0.74f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+        modifier = modifier
+            .width(244.dp)
+            .pointerInput(Unit) { detectTapGestures { /* consume taps inside poll card */ } }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Poll,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = question.ifBlank { "Poll" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            options.take(4).forEachIndexed { idx, optLabel ->
+                val count = votersByOption[idx]?.size ?: 0
+                val pct = if (totalVotes > 0) ((count * 100f) / totalVotes).roundToInt() else 0
+                val fraction = if (totalVotes > 0) count.toFloat() / totalVotes.toFloat() else 0f
+                val isSelected = selectedOptionIndex == idx
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                            else Color.White.copy(alpha = 0.14f)
+                        )
+                        .border(
+                            width = if (isSelected) 1.4.dp else 0.7.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                            else Color.White.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSelectOption(idx) }
+                        .testTag("story_poll_option_$idx")
+                ) {
+                    if (showResults && fraction > 0f) {
+                        Box(modifier = Modifier.matchParentSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                        else Color.White.copy(alpha = 0.24f)
+                                    )
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = optLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (showResults) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "$pct%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.testTag("story_poll_pct_$idx")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StoryRatingStickerCard(
+    prompt: String,
+    userStars: Int?,
+    averageStars: Float?,
+    ratingCount: Int,
+    showResults: Boolean,
+    interactive: Boolean,
+    onSelectStars: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    helperText: String? = null,
+    onCardClick: (() -> Unit)? = null
+) {
+    val activeStars = when {
+        userStars != null -> userStars
+        showResults && averageStars != null -> averageStars.roundToInt()
+        else -> 0
+    }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color.Black.copy(alpha = 0.78f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+        modifier = modifier
+            .width(284.dp)
+            .pointerInput(onCardClick) {
+                detectTapGestures { onCardClick?.invoke() }
+            }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = prompt.ifBlank { "Rate this" },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                (1..5).forEach { star ->
+                    val filled = star <= activeStars
+                    val starScale by animateFloatAsState(
+                        targetValue = if (userStars != null && star == userStars) 1.18f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "rating_star_scale_$star"
+                    )
+                    IconButton(
+                        onClick = {
+                            if (interactive) onSelectStars(star)
+                            else onCardClick?.invoke()
+                        },
+                        enabled = interactive || onCardClick != null,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("story_rating_star_$star")
+                    ) {
+                        Icon(
+                            imageVector = if (filled) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            contentDescription = "$star out of 5 stars",
+                            tint = if (filled) Color(0xFFFFC857) else Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .size(28.dp)
+                                .graphicsLayer {
+                                    scaleX = starScale
+                                    scaleY = starScale
+                                }
+                        )
+                    }
+                }
+            }
+            if (showResults) {
+                val avgText = if (averageStars != null && ratingCount > 0) {
+                    val formatted = String.format(java.util.Locale.US, "%.1f", averageStars)
+                    "$formatted / 5 · $ratingCount rating${if (ratingCount == 1) "" else "s"}"
+                } else {
+                    "No ratings yet"
+                }
+                Text(
+                    text = avgText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier.testTag("story_rating_summary")
+                )
+            }
+            if (!helperText.isNullOrBlank()) {
+                Text(
+                    text = helperText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.68f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .testTag("story_rating_helper")
+                )
+            } else if (interactive && userStars != null) {
+                Text(
+                    text = "You rated $userStars/5",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.78f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .testTag("story_rating_user_label")
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun StoryInsightsSheet(
+    moment: MomentItem,
+    membersById: Map<String, CircleMember>,
+    onDismiss: () -> Unit
+) {
+    val pollVoters = remember(moment.pollVoteEntries, moment.pollOptions) { moment.pollVotersByOption() }
+    val totalVotes = remember(pollVoters) { pollVoters.values.sumOf { it.size } }
+    val ratings = remember(moment.ratingEntries) { moment.ratingsByUid() }
+    val avgRating = remember(ratings) { if (ratings.isEmpty()) null else ratings.values.average() }
+    val reactionsMap = remember(moment.reactionEntries) { moment.reactionsByKey() }
+    val viewerUids = remember(moment.viewedByUids) { moment.viewedByUids.distinct() }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        sheetState = rememberKithLockedSheetState(),
+        dragHandle = { KithSheetDragHandle(onDismiss = onDismiss) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+                .testTag("story_insights_sheet"),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "Story activity",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            // Poll breakdown with voter names
+            if (moment.hasPoll()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Poll, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Poll · ${moment.pollQuestion.orEmpty()}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "$totalVotes vote${if (totalVotes == 1) "" else "s"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        moment.pollOptions.forEachIndexed { idx, optLabel ->
+                            val voters = pollVoters[idx].orEmpty()
+                            val pct = if (totalVotes > 0) ((voters.size * 100f) / totalVotes).roundToInt() else 0
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(optLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "${voters.size} ($pct%)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (voters.isNotEmpty()) {
+                                    Text(
+                                        text = voters.joinToString(", ") { uid ->
+                                            membersById[uid]?.displayName ?: "Member"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Star rating breakdown with rater names
+            if (moment.hasRating()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Star, null, tint = Color(0xFFE09F2D), modifier = Modifier.size(18.dp))
+                            Text(
+                                text = moment.ratingPrompt.orEmpty(),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (avgRating != null) "${String.format(java.util.Locale.US, "%.1f", avgRating)}/5" else "No ratings",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (ratings.isEmpty()) {
+                            Text(
+                                text = "No ratings yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            ratings.entries.forEach { (uid, stars) ->
+                                val member = membersById[uid]
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    FriendAvatarBubble(
+                                        iconKey = member?.avatarEmoji ?: "leaf",
+                                        photoB64 = member?.avatarPhotoB64,
+                                        size = 32.dp
+                                    )
+                                    Text(
+                                        text = member?.displayName ?: "Member",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        (1..5).forEach { s ->
+                                            Icon(
+                                                imageVector = if (s <= stars) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                                contentDescription = null,
+                                                tint = if (s <= stars) Color(0xFFE09F2D) else MaterialTheme.colorScheme.outlineVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Reactions with names
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Reactions (${moment.reactionEntries.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (reactionsMap.isEmpty()) {
+                        Text(
+                            text = "No reactions yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        reactionsMap.forEach { (key, uids) ->
+                            val opt = KithIcons.reactionOptions.firstOrNull { it.key == key }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (opt != null) {
+                                    Icon(opt.icon, contentDescription = opt.label, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                }
+                                Text(
+                                    text = opt?.label ?: key,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = uids.joinToString(", ") { uid -> membersById[uid]?.displayName ?: "Member" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Views with names
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Viewed by (${viewerUids.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (viewerUids.isEmpty()) {
+                        Text(
+                            text = "No views yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        viewerUids.forEach { uid ->
+                            val member = membersById[uid]
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                FriendAvatarBubble(
+                                    iconKey = member?.avatarEmoji ?: "leaf",
+                                    photoB64 = member?.avatarPhotoB64,
+                                    size = 32.dp
+                                )
+                                Text(
+                                    text = member?.displayName ?: "Member",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1166,7 +1934,16 @@ fun CreateMomentSheet(
         mediaPanY: Float,
         overlayScale: Float,
         musicScale: Float,
-        locationScale: Float
+        locationScale: Float,
+        pollQuestion: String?,
+        pollOptions: List<String>,
+        pollX: Float,
+        pollY: Float,
+        pollScale: Float,
+        ratingPrompt: String?,
+        ratingX: Float,
+        ratingY: Float,
+        ratingScale: Float
     ) -> Unit,
     onPublishVideoMoment: (
         videoUri: Uri,
@@ -1188,8 +1965,17 @@ fun CreateMomentSheet(
         mediaPanY: Float,
         overlayScale: Float,
         musicScale: Float,
-        locationScale: Float
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+        locationScale: Float,
+        pollQuestion: String?,
+        pollOptions: List<String>,
+        pollX: Float,
+        pollY: Float,
+        pollScale: Float,
+        ratingPrompt: String?,
+        ratingX: Float,
+        ratingY: Float,
+        ratingScale: Float
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1212,6 +1998,17 @@ fun CreateMomentSheet(
     var musicX by remember { mutableFloatStateOf(0.5f) }
     var musicY by remember { mutableFloatStateOf(0.84f) }
     var musicScale by remember { mutableFloatStateOf(1f) }
+    var pollEnabled by remember { mutableStateOf(false) }
+    var pollQuestion by remember { mutableStateOf("") }
+    val pollOptions = remember { mutableStateListOf("Yes", "No") }
+    var pollX by remember { mutableFloatStateOf(0.5f) }
+    var pollY by remember { mutableFloatStateOf(0.46f) }
+    var pollScale by remember { mutableFloatStateOf(0.9f) }
+    var ratingEnabled by remember { mutableStateOf(false) }
+    var ratingPrompt by remember { mutableStateOf("") }
+    var ratingX by remember { mutableFloatStateOf(0.5f) }
+    var ratingY by remember { mutableFloatStateOf(0.73f) }
+    var ratingScale by remember { mutableFloatStateOf(0.9f) }
     var selectedSticker by remember { mutableStateOf<StoryStickerKind?>(null) }
     var mediaZoom by remember { mutableFloatStateOf(1f) }
     var mediaPanX by remember { mutableFloatStateOf(0f) }
@@ -1220,7 +2017,6 @@ fun CreateMomentSheet(
     var trackTitle by remember { mutableStateOf("") }
     var trackArtist by remember { mutableStateOf("") }
     var trackArtUrl by remember { mutableStateOf<String?>(null) }
-    var recordedClip by remember { mutableStateOf<RecordedVoiceClip?>(null) }
 
     // Photo & crop tracking so "Crop" can always re-open on the last picked source
     var rawPhotoSourceUri by remember { mutableStateOf<Uri?>(null) }
@@ -1333,10 +2129,6 @@ fun CreateMomentSheet(
         else KithNoticeBus.error("Allow camera access in Settings to record a video story.")
     }
 
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> if (granted) onStartVoiceRecord() }
-
     LaunchedEffect(resolvedSpotify) {
         if (resolvedSpotify != null) {
             trackTitle = resolvedSpotify.title
@@ -1362,8 +2154,7 @@ fun CreateMomentSheet(
     }
 
     val isEditingCanvas = (type == MomentMediaType.PHOTO && compressedMedia?.previewBase64 != null) ||
-        (type == MomentMediaType.VIDEO && selectedVideoUri != null) ||
-        type == MomentMediaType.NOTE
+        (type == MomentMediaType.VIDEO && selectedVideoUri != null)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1404,7 +2195,7 @@ fun CreateMomentSheet(
                     }
                     Text(
                         text = if (isEditingCanvas) "Drag stickers on the preview · 24h story"
-                        else "Choose photo, video, voice, music, or note",
+                        else "Choose a photo or video · 24h story",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1594,8 +2385,11 @@ fun CreateMomentSheet(
                                                     )
                                                 }
                                                 TextButton(onClick = {
-                                                    val parsedType = runCatching { MomentMediaType.valueOf(draft.mediaType) }
-                                                        .getOrDefault(MomentMediaType.PHOTO)
+                                                    val parsedType = if (draft.mediaType == MomentMediaType.VIDEO.name) {
+                                                        MomentMediaType.VIDEO
+                                                    } else {
+                                                        MomentMediaType.PHOTO
+                                                    }
                                                     type = parsedType
                                                     activeDraftId = draft.id
                                                     activeDraftMediaPath = draft.mediaPath
@@ -1655,17 +2449,16 @@ fun CreateMomentSheet(
                 KithPillTabBar(
                     options = listOf(
                         KithTabOption(MomentMediaType.PHOTO, "Photo", Icons.Rounded.PhotoCamera),
-                        KithTabOption(MomentMediaType.VIDEO, "Video", Icons.Rounded.Videocam),
-                        KithTabOption(MomentMediaType.VOICE, "Voice", Icons.Rounded.Mic),
-                        KithTabOption(MomentMediaType.MUSIC, "Music", Icons.Rounded.Album),
-                        KithTabOption(MomentMediaType.NOTE, "Note", Icons.Rounded.EditNote)
+                        KithTabOption(MomentMediaType.VIDEO, "Video", Icons.Rounded.Videocam)
                     ),
                     selected = type,
                     onSelect = {
                         type = it
-                        activeTool = if (it == MomentMediaType.MUSIC) StoryToolPanel.MUSIC else StoryToolPanel.NONE
+                        if (activeTool == StoryToolPanel.FILTER && it != MomentMediaType.PHOTO) {
+                            activeTool = StoryToolPanel.NONE
+                        }
                     },
-                    scrollable = true
+                    scrollable = false
                 )
 
                 // Step 1a: Select photo if none yet
@@ -1811,7 +2604,7 @@ fun CreateMomentSheet(
                     com.example.ui.components.KithErrorBanner(message = videoDurationError.orEmpty())
                 }
 
-                // Step 2: Interactive 9:16 Drag-and-Drop Story Canvas (Photo, Video, or Note)
+                // Step 2: Interactive 9:16 Drag-and-Drop Story Canvas (Photo or Video)
                 if (isEditingCanvas) {
                     BoxWithConstraints(
                         modifier = Modifier
@@ -1832,6 +2625,8 @@ fun CreateMomentSheet(
                                                 StoryStickerKind.LOCATION -> locationScale = (locationScale * zoom).coerceIn(0.55f, 2.2f)
                                                 StoryStickerKind.TEXT -> overlayScale = (overlayScale * zoom).coerceIn(0.55f, 2.2f)
                                                 StoryStickerKind.MUSIC -> musicScale = (musicScale * zoom).coerceIn(0.55f, 2.2f)
+                                                StoryStickerKind.POLL -> pollScale = (pollScale * zoom).coerceIn(0.55f, 2.2f)
+                                                StoryStickerKind.RATING -> ratingScale = (ratingScale * zoom).coerceIn(0.55f, 2.2f)
                                                 null -> Unit
                                             }
                                         }
@@ -1915,9 +2710,9 @@ fun CreateMomentSheet(
                                     )
                                 }
                             }
-                        } else if (overlayText.isBlank() && locationLabel.isBlank()) {
+                        } else if (overlayText.isBlank() && locationLabel.isBlank() && !pollEnabled && !ratingEnabled) {
                             Text(
-                                text = "Tap Text or Place below to decorate",
+                                text = "Tap Text, Place, Poll, or Rate below",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.6f),
                                 textAlign = TextAlign.Center,
@@ -2039,6 +2834,88 @@ fun CreateMomentSheet(
                                     }
                             )
                         }
+                        // Draggable & easily zoomable Poll sticker (scale clamped 0.55x–2.2x)
+                        if (pollEnabled) {
+                            var pollSize by remember { mutableStateOf(IntSize.Zero) }
+                            val isSelected = selectedSticker == StoryStickerKind.POLL
+                            val cleanedOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }
+                                .let { if (it.size >= 2) it else listOf("Yes", "No") }
+                            val px = (pollX * wPx - pollSize.width / 2f)
+                                .coerceIn(8f, (wPx - pollSize.width - 8f).coerceAtLeast(8f))
+                            val py = (pollY * hPx - pollSize.height / 2f)
+                                .coerceIn(12f, (hPx - pollSize.height - 12f).coerceAtLeast(12f))
+                            StoryPollStickerCard(
+                                question = pollQuestion.trim().ifBlank { "Quick poll" },
+                                options = cleanedOpts,
+                                votersByOption = emptyMap(),
+                                selectedOptionIndex = null,
+                                showResults = false,
+                                onSelectOption = {
+                                    selectedSticker = if (isSelected) null else StoryStickerKind.POLL
+                                },
+                                modifier = Modifier
+                                    .onSizeChanged { pollSize = it }
+                                    .offset { IntOffset(px.roundToInt(), py.roundToInt()) }
+                                    .graphicsLayer {
+                                        scaleX = pollScale
+                                        scaleY = pollScale
+                                    }
+                                    .then(
+                                        if (isSelected) Modifier.border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
+                                        else Modifier
+                                    )
+                                    .clickable { selectedSticker = if (isSelected) null else StoryStickerKind.POLL }
+                                    .pointerInput(wPx, hPx) {
+                                        detectTransformGestures { _, pan, zoom, _ ->
+                                            selectedSticker = StoryStickerKind.POLL
+                                            pollX = (pollX + pan.x / wPx).coerceIn(0.14f, 0.86f)
+                                            pollY = (pollY + pan.y / hPx).coerceIn(0.16f, 0.88f)
+                                            pollScale = (pollScale * zoom).coerceIn(0.55f, 2.2f)
+                                        }
+                                    }
+                                    .testTag("composer_poll_sticker")
+                            )
+                        }
+
+                        // Draggable & easily zoomable 5-Star Rating sticker (vector stars, scale clamped 0.55x–2.2x)
+                        if (ratingEnabled) {
+                            var ratingSize by remember { mutableStateOf(IntSize.Zero) }
+                            val isSelected = selectedSticker == StoryStickerKind.RATING
+                            val rx = (ratingX * wPx - ratingSize.width / 2f)
+                                .coerceIn(8f, (wPx - ratingSize.width - 8f).coerceAtLeast(8f))
+                            val ry = (ratingY * hPx - ratingSize.height / 2f)
+                                .coerceIn(12f, (hPx - ratingSize.height - 12f).coerceAtLeast(12f))
+                            StoryRatingStickerCard(
+                                prompt = ratingPrompt.trim().ifBlank { "Rate this" },
+                                userStars = 4,
+                                averageStars = null,
+                                ratingCount = 0,
+                                showResults = false,
+                                interactive = false,
+                                onSelectStars = {},
+                                modifier = Modifier
+                                    .onSizeChanged { ratingSize = it }
+                                    .offset { IntOffset(rx.roundToInt(), ry.roundToInt()) }
+                                    .graphicsLayer {
+                                        scaleX = ratingScale
+                                        scaleY = ratingScale
+                                    }
+                                    .then(
+                                        if (isSelected) Modifier.border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
+                                        else Modifier
+                                    )
+                                    .clickable { selectedSticker = if (isSelected) null else StoryStickerKind.RATING }
+                                    .pointerInput(wPx, hPx) {
+                                        detectTransformGestures { _, pan, zoom, _ ->
+                                            selectedSticker = StoryStickerKind.RATING
+                                            ratingX = (ratingX + pan.x / wPx).coerceIn(0.14f, 0.86f)
+                                            ratingY = (ratingY + pan.y / hPx).coerceIn(0.16f, 0.88f)
+                                            ratingScale = (ratingScale * zoom).coerceIn(0.55f, 2.2f)
+                                        }
+                                    }
+                                    .testTag("composer_rating_sticker")
+                            )
+                        }
                     }
 
                     // Effortless one-thumb sticker size slider whenever a sticker is selected (or tap any sticker)
@@ -2047,6 +2924,8 @@ fun CreateMomentSheet(
                             StoryStickerKind.LOCATION -> locationLabel.isNotBlank()
                             StoryStickerKind.TEXT -> overlayText.isNotBlank()
                             StoryStickerKind.MUSIC -> trackTitle.isNotBlank()
+                            StoryStickerKind.POLL -> pollEnabled
+                            StoryStickerKind.RATING -> ratingEnabled
                         }
                     }
                     AnimatedVisibility(visible = activeSticker != null) {
@@ -2055,6 +2934,8 @@ fun CreateMomentSheet(
                                 StoryStickerKind.LOCATION -> locationScale
                                 StoryStickerKind.TEXT -> overlayScale
                                 StoryStickerKind.MUSIC -> musicScale
+                                StoryStickerKind.POLL -> pollScale
+                                StoryStickerKind.RATING -> ratingScale
                             }
                             val setScale: (Float) -> Unit = { v ->
                                 val clamped = v.coerceIn(0.55f, 2.2f)
@@ -2062,6 +2943,8 @@ fun CreateMomentSheet(
                                     StoryStickerKind.LOCATION -> locationScale = clamped
                                     StoryStickerKind.TEXT -> overlayScale = clamped
                                     StoryStickerKind.MUSIC -> musicScale = clamped
+                                    StoryStickerKind.POLL -> pollScale = clamped
+                                    StoryStickerKind.RATING -> ratingScale = clamped
                                 }
                             }
                             Surface(
@@ -2143,142 +3026,167 @@ fun CreateMomentSheet(
                         }
                     }
 
-                    // Equal-width compact toolbar: EVERY button fits cleanly with zero clipping
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
+                    // Scrollable compact toolbar: all story tools including Poll & 5-Star Rating
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_tool_row"),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (type == MomentMediaType.PHOTO || type == MomentMediaType.VIDEO) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                StoryToolbarButton(
-                                    label = "Media",
-                                    icon = Icons.Rounded.Crop,
-                                    selected = showMediaMenu,
-                                    onClick = { showMediaMenu = true },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                DropdownMenu(
-                                    expanded = showMediaMenu,
-                                    onDismissRequest = { showMediaMenu = false }
-                                ) {
-                                    if (type == MomentMediaType.PHOTO && rawPhotoSourceUri != null) {
-                                        DropdownMenuItem(
-                                            text = { Text("Crop photo") },
-                                            leadingIcon = { Icon(Icons.Rounded.Crop, null) },
-                                            onClick = {
-                                                showMediaMenu = false
-                                                pendingCropUri = rawPhotoSourceUri
-                                            }
-                                        )
-                                    }
-                                    if (type == MomentMediaType.PHOTO) {
-                                        DropdownMenuItem(
-                                            text = { Text("Replace from gallery") },
-                                            leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, null) },
-                                            onClick = {
-                                                showMediaMenu = false
-                                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Retake photo") },
-                                            leadingIcon = { Icon(Icons.Rounded.PhotoCamera, null) },
-                                            onClick = {
-                                                showMediaMenu = false
-                                                val granted = ContextCompat.checkSelfPermission(
-                                                    context, Manifest.permission.CAMERA
-                                                ) == PackageManager.PERMISSION_GRANTED
-                                                if (granted) launchCameraPhoto()
-                                                else cameraPermissionForPhoto.launch(Manifest.permission.CAMERA)
-                                            }
-                                        )
-                                    } else {
-                                        DropdownMenuItem(
-                                            text = { Text("Replace from gallery") },
-                                            leadingIcon = { Icon(Icons.Rounded.VideoLibrary, null) },
-                                            onClick = {
-                                                showMediaMenu = false
-                                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Record new video") },
-                                            leadingIcon = { Icon(Icons.Rounded.Videocam, null) },
-                                            onClick = {
-                                                showMediaMenu = false
-                                                val granted = ContextCompat.checkSelfPermission(
-                                                    context, Manifest.permission.CAMERA
-                                                ) == PackageManager.PERMISSION_GRANTED
-                                                if (granted) launchCameraVideo()
-                                                else cameraPermissionForVideo.launch(Manifest.permission.CAMERA)
-                                            }
-                                        )
+                            item(key = "tool_media") {
+                                Box {
+                                    StoryToolbarButton(
+                                        label = "Media",
+                                        icon = Icons.Rounded.Crop,
+                                        selected = showMediaMenu,
+                                        onClick = { showMediaMenu = true },
+                                        modifier = Modifier.width(68.dp)
+                                    )
+                                    DropdownMenu(
+                                        expanded = showMediaMenu,
+                                        onDismissRequest = { showMediaMenu = false }
+                                    ) {
+                                        if (type == MomentMediaType.PHOTO && rawPhotoSourceUri != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Crop photo") },
+                                                leadingIcon = { Icon(Icons.Rounded.Crop, null) },
+                                                onClick = {
+                                                    showMediaMenu = false
+                                                    pendingCropUri = rawPhotoSourceUri
+                                                }
+                                            )
+                                        }
+                                        if (type == MomentMediaType.PHOTO) {
+                                            DropdownMenuItem(
+                                                text = { Text("Replace from gallery") },
+                                                leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, null) },
+                                                onClick = {
+                                                    showMediaMenu = false
+                                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Retake photo") },
+                                                leadingIcon = { Icon(Icons.Rounded.PhotoCamera, null) },
+                                                onClick = {
+                                                    showMediaMenu = false
+                                                    val granted = ContextCompat.checkSelfPermission(
+                                                        context, Manifest.permission.CAMERA
+                                                    ) == PackageManager.PERMISSION_GRANTED
+                                                    if (granted) launchCameraPhoto()
+                                                    else cameraPermissionForPhoto.launch(Manifest.permission.CAMERA)
+                                                }
+                                            )
+                                        } else {
+                                            DropdownMenuItem(
+                                                text = { Text("Replace from gallery") },
+                                                leadingIcon = { Icon(Icons.Rounded.VideoLibrary, null) },
+                                                onClick = {
+                                                    showMediaMenu = false
+                                                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Record new video") },
+                                                leadingIcon = { Icon(Icons.Rounded.Videocam, null) },
+                                                onClick = {
+                                                    showMediaMenu = false
+                                                    val granted = ContextCompat.checkSelfPermission(
+                                                        context, Manifest.permission.CAMERA
+                                                    ) == PackageManager.PERMISSION_GRANTED
+                                                    if (granted) launchCameraVideo()
+                                                    else cameraPermissionForVideo.launch(Manifest.permission.CAMERA)
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                         if (type == MomentMediaType.PHOTO) {
+                            item(key = "tool_filter") {
+                                StoryToolbarButton(
+                                    label = "Filter",
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    selected = activeTool == StoryToolPanel.FILTER,
+                                    onClick = {
+                                        activeTool = if (activeTool == StoryToolPanel.FILTER) StoryToolPanel.NONE else StoryToolPanel.FILTER
+                                    },
+                                    modifier = Modifier.width(68.dp)
+                                )
+                            }
+                        }
+                        item(key = "tool_text") {
                             StoryToolbarButton(
-                                label = "Filter",
-                                icon = Icons.Rounded.AutoAwesome,
-                                selected = activeTool == StoryToolPanel.FILTER,
+                                label = "Text",
+                                icon = Icons.Rounded.Title,
+                                selected = activeTool == StoryToolPanel.TEXT || overlayText.isNotBlank(),
                                 onClick = {
-                                    activeTool = if (activeTool == StoryToolPanel.FILTER) StoryToolPanel.NONE else StoryToolPanel.FILTER
+                                    activeTool = if (activeTool == StoryToolPanel.TEXT) StoryToolPanel.NONE else StoryToolPanel.TEXT
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.width(68.dp)
                             )
                         }
-                        StoryToolbarButton(
-                            label = "Text",
-                            icon = Icons.Rounded.Title,
-                            selected = activeTool == StoryToolPanel.TEXT,
-                            onClick = {
-                                activeTool = if (activeTool == StoryToolPanel.TEXT) StoryToolPanel.NONE else StoryToolPanel.TEXT
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        StoryToolbarButton(
-                            label = if (trackTitle.isNotBlank()) "Song" else "Music",
-                            icon = Icons.Rounded.Album,
-                            selected = activeTool == StoryToolPanel.MUSIC,
-                            onClick = {
-                                activeTool = if (activeTool == StoryToolPanel.MUSIC) StoryToolPanel.NONE else StoryToolPanel.MUSIC
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        StoryToolbarButton(
-                            label = "Place",
-                            icon = Icons.Rounded.Place,
-                            selected = activeTool == StoryToolPanel.LOCATION || locationLabel.isNotBlank(),
-                            onClick = {
-                                activeTool = if (activeTool == StoryToolPanel.LOCATION) StoryToolPanel.NONE else StoryToolPanel.LOCATION
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
+                        item(key = "tool_music") {
+                            StoryToolbarButton(
+                                label = if (trackTitle.isNotBlank()) "Song" else "Music",
+                                icon = Icons.Rounded.Album,
+                                selected = activeTool == StoryToolPanel.MUSIC || trackTitle.isNotBlank(),
+                                onClick = {
+                                    activeTool = if (activeTool == StoryToolPanel.MUSIC) StoryToolPanel.NONE else StoryToolPanel.MUSIC
+                                },
+                                modifier = Modifier.width(68.dp)
+                            )
+                        }
+                        item(key = "tool_place") {
+                            StoryToolbarButton(
+                                label = "Place",
+                                icon = Icons.Rounded.Place,
+                                selected = activeTool == StoryToolPanel.LOCATION || locationLabel.isNotBlank(),
+                                onClick = {
+                                    activeTool = if (activeTool == StoryToolPanel.LOCATION) StoryToolPanel.NONE else StoryToolPanel.LOCATION
+                                },
+                                modifier = Modifier.width(68.dp)
+                            )
+                        }
+                        item(key = "tool_poll") {
+                            StoryToolbarButton(
+                                label = "Poll",
+                                icon = Icons.Rounded.Poll,
+                                selected = activeTool == StoryToolPanel.POLL || pollEnabled,
+                                onClick = {
+                                    val opening = activeTool != StoryToolPanel.POLL
+                                    activeTool = if (opening) StoryToolPanel.POLL else StoryToolPanel.NONE
+                                    if (opening) {
+                                        pollEnabled = true
+                                        selectedSticker = StoryStickerKind.POLL
+                                    }
+                                },
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .testTag("story_tool_poll_button")
+                            )
+                        }
+                        item(key = "tool_rating") {
+                            StoryToolbarButton(
+                                label = "Rate",
+                                icon = Icons.Rounded.Star,
+                                selected = activeTool == StoryToolPanel.RATING || ratingEnabled,
+                                onClick = {
+                                    val opening = activeTool != StoryToolPanel.RATING
+                                    activeTool = if (opening) StoryToolPanel.RATING else StoryToolPanel.NONE
+                                    if (opening) {
+                                        ratingEnabled = true
+                                        selectedSticker = StoryStickerKind.RATING
+                                    }
+                                },
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .testTag("story_tool_rating_button")
+                            )
+                        }
                     }
-                }
-
-                if (type == MomentMediaType.VOICE) {
-                    KithPrimaryButton(
-                        text = when {
-                            isRecordingVoice -> "Tap to stop recording"
-                            recordedClip != null -> "Re-record (${formatDurationMs(recordedClip!!.durationMs)})"
-                            else -> "Record voice story"
-                        },
-                        icon = if (isRecordingVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        onClick = {
-                            if (isRecordingVoice) {
-                                onStopVoiceRecord { recordedClip = it }
-                            } else {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (granted) onStartVoiceRecord()
-                                else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
 
                 // Expandable tool drawer for whichever sticker/tool is selected
@@ -2309,7 +3217,7 @@ fun CreateMomentSheet(
                     )
                 }
 
-                AnimatedVisibility(visible = activeTool == StoryToolPanel.MUSIC || type == MomentMediaType.MUSIC) {
+                AnimatedVisibility(visible = activeTool == StoryToolPanel.MUSIC) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         com.example.ui.components.DeezerMusicSearchPicker(
                             selectedTrackTitle = trackTitle,
@@ -2361,6 +3269,137 @@ fun CreateMomentSheet(
                             .fillMaxWidth()
                             .testTag("moment_location_sticker_input")
                     )
+                }
+
+                AnimatedVisibility(visible = activeTool == StoryToolPanel.POLL) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Poll sticker",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(
+                                    onClick = {
+                                        pollEnabled = false
+                                        pollQuestion = ""
+                                        if (selectedSticker == StoryStickerKind.POLL) selectedSticker = null
+                                        activeTool = StoryToolPanel.NONE
+                                    }
+                                ) {
+                                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            KithTextField(
+                                value = pollQuestion,
+                                onValueChange = { if (it.length <= 100) pollQuestion = it },
+                                label = "Ask a question",
+                                placeholder = "e.g. Coffee or matcha?",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("moment_poll_question_input")
+                            )
+                            pollOptions.forEachIndexed { idx, opt ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    KithTextField(
+                                        value = opt,
+                                        onValueChange = { if (it.length <= 40) pollOptions[idx] = it },
+                                        label = "Option ${idx + 1}",
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("moment_poll_option_input_$idx")
+                                    )
+                                    if (pollOptions.size > 2) {
+                                        IconButton(onClick = { pollOptions.removeAt(idx) }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Remove option")
+                                        }
+                                    }
+                                }
+                            }
+                            if (pollOptions.size < 4) {
+                                TextButton(
+                                    onClick = { pollOptions.add("") },
+                                    modifier = Modifier.align(Alignment.Start)
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add option")
+                                }
+                            }
+                            Text(
+                                text = "Friends only see results after they vote. Drag or pinch to resize.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = activeTool == StoryToolPanel.RATING) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Star rating sticker",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(
+                                    onClick = {
+                                        ratingEnabled = false
+                                        ratingPrompt = ""
+                                        if (selectedSticker == StoryStickerKind.RATING) selectedSticker = null
+                                        activeTool = StoryToolPanel.NONE
+                                    }
+                                ) {
+                                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            KithTextField(
+                                value = ratingPrompt,
+                                onValueChange = { if (it.length <= 80) ratingPrompt = it },
+                                label = "Rating prompt",
+                                placeholder = "e.g. Rate this spot",
+                                leadingIcon = Icons.Rounded.Star,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("moment_rating_prompt_input")
+                            )
+                            Text(
+                                text = "Friends rate 1 to 5 stars and only see the average after rating. Drag or pinch to resize.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
                 // Expandable Advanced Settings card (matching Posts!)
@@ -2423,12 +3462,12 @@ fun CreateMomentSheet(
                     }
                 }
 
+                val cleanedPollOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }
+                val effectivePollOpts = if (cleanedPollOpts.size >= 2) cleanedPollOpts else listOf("Yes", "No")
                 val ready = when (type) {
                     MomentMediaType.PHOTO -> compressedMedia != null
                     MomentMediaType.VIDEO -> selectedVideoUri != null && videoDurationError == null
-                    MomentMediaType.VOICE -> recordedClip != null
-                    MomentMediaType.MUSIC -> trackTitle.isNotBlank()
-                    MomentMediaType.NOTE -> caption.isNotBlank() || overlayText.isNotBlank()
+                    else -> false
                 }
 
                 KithPrimaryButton(
@@ -2436,6 +3475,9 @@ fun CreateMomentSheet(
                     isLoading = isBusy,
                     enabled = ready && !isBusy,
                     onClick = {
+                        val finalPollQ = if (pollEnabled) pollQuestion.trim().ifBlank { "Quick poll" } else null
+                        val finalPollOpts = if (pollEnabled) effectivePollOpts else emptyList()
+                        val finalRatingP = if (ratingEnabled) ratingPrompt.trim().ifBlank { "Rate this" } else null
                         if (type == MomentMediaType.VIDEO && selectedVideoUri != null) {
                             onPublishVideoMoment(
                                 selectedVideoUri!!,
@@ -2457,7 +3499,16 @@ fun CreateMomentSheet(
                                 mediaPanY,
                                 overlayScale,
                                 musicScale,
-                                locationScale
+                                locationScale,
+                                finalPollQ,
+                                finalPollOpts,
+                                pollX,
+                                pollY,
+                                pollScale,
+                                finalRatingP,
+                                ratingX,
+                                ratingY,
+                                ratingScale
                             )
                         } else {
                             val finalPhotoB64 = if (type == MomentMediaType.PHOTO && compressedMedia?.previewBase64 != null) {
@@ -2468,8 +3519,8 @@ fun CreateMomentSheet(
                                 type,
                                 caption.trim(),
                                 finalPhotoB64,
-                                if (type == MomentMediaType.VOICE) recordedClip?.base64 else null,
-                                if (type == MomentMediaType.VOICE) recordedClip?.durationMs else null,
+                                null,
+                                null,
                                 trackTitle.ifBlank { null },
                                 trackArtist.ifBlank { null },
                                 spotifyUrl.ifBlank { null },
@@ -2487,7 +3538,16 @@ fun CreateMomentSheet(
                                 mediaPanY,
                                 overlayScale,
                                 musicScale,
-                                locationScale
+                                locationScale,
+                                finalPollQ,
+                                finalPollOpts,
+                                pollX,
+                                pollY,
+                                pollScale,
+                                finalRatingP,
+                                ratingX,
+                                ratingY,
+                                ratingScale
                             )
                         }
                         activeDraftId?.let { id -> DraftsPreferences.deleteMomentDraft(context, id) }

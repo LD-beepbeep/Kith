@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material3.HorizontalDivider
@@ -119,6 +123,7 @@ import com.example.ui.components.HighlightEditorSheet
 import com.example.ui.components.HighlightViewerDialog
 import com.example.ui.components.ProfileHighlightsRow
 import com.example.ui.components.SpotifyTrackCard
+import com.example.ui.components.VoiceClipPill
 import com.example.ui.components.encodeSocialLinksWithStars
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.KithIcons
@@ -139,6 +144,7 @@ private fun ProfileSectionWindow(
     countBadge: String? = null,
     actionText: String? = null,
     onActionClick: (() -> Unit)? = null,
+    actionTestTag: String? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -177,7 +183,8 @@ private fun ProfileSectionWindow(
                 if (!actionText.isNullOrBlank() && onActionClick != null) {
                     TextButton(
                         onClick = onActionClick,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = if (actionTestTag != null) Modifier.testTag(actionTestTag) else Modifier
                     ) {
                         Text(
                             text = actionText,
@@ -787,7 +794,7 @@ fun ProfileSheet(
     onOpenSettings: () -> Unit = {},
     highlights: List<StoryHighlight> = emptyList(),
     onLoadHighlightItems: (String, (List<StoryHighlightItem>) -> Unit) -> Unit = { _, cb -> cb(emptyList()) },
-    onSaveHighlight: (existing: StoryHighlight?, name: String, keptIds: List<String>, addedMoments: List<MomentItem>, customCoverPhotoB64: String?, onDone: () -> Unit) -> Unit = { _, _, _, _, _, done -> done() },
+    onSaveHighlight: (existing: StoryHighlight?, name: String, keptIds: List<String>, addedMoments: List<MomentItem>, customCoverPhotoB64: String?, quiet: Boolean, onDone: () -> Unit) -> Unit = { _, _, _, _, _, _, done -> done() },
     onDeleteHighlight: (highlightId: String, onDone: () -> Unit) -> Unit = { _, done -> done() },
     onDismiss: () -> Unit,
     autoSaveProfile: Boolean = true
@@ -1014,6 +1021,20 @@ fun ProfileSheet(
     var editingHighlight by remember { mutableStateOf<StoryHighlight?>(null) }
     var showHighlightEditor by remember { mutableStateOf(false) }
     var editingHighlightItems by remember { mutableStateOf<List<StoryHighlightItem>>(emptyList()) }
+    var autoOpenHighlightCover by remember { mutableStateOf(false) }
+    var showHighlightsManageDialog by remember { mutableStateOf(false) }
+
+    val openHighlightEditor: (StoryHighlight, Boolean) -> Unit = { hl, launchCover ->
+        editingHighlight = hl
+        editingHighlightItems = emptyList()
+        autoOpenHighlightCover = launchCover
+        showHighlightEditor = true
+        onLoadHighlightItems(hl.id) { loaded ->
+            if (editingHighlight?.id == hl.id) {
+                editingHighlightItems = loaded
+            }
+        }
+    }
 
     viewingHighlight?.let { hl ->
         HighlightViewerDialog(
@@ -1024,10 +1045,130 @@ fun ProfileSheet(
             onEdit = {
                 editingHighlight = hl
                 editingHighlightItems = viewingHighlightItems
+                autoOpenHighlightCover = false
                 viewingHighlight = null
                 showHighlightEditor = true
             },
             onDismiss = { viewingHighlight = null }
+        )
+    }
+
+    if (showHighlightsManageDialog) {
+        AlertDialog(
+            onDismissRequest = { showHighlightsManageDialog = false },
+            title = { Text("Manage highlights") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (myHighlights.isEmpty()) {
+                        Text(
+                            text = "No highlights yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        myHighlights.forEach { hl ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!hl.coverPhotoB64.isNullOrBlank()) {
+                                            Base64Photo(
+                                                base64 = hl.coverPhotoB64,
+                                                contentDescription = hl.name,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Rounded.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = hl.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            showHighlightsManageDialog = false
+                                            openHighlightEditor(hl, true)
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PhotoCamera,
+                                            contentDescription = "Change cover for ${hl.name}",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            showHighlightsManageDialog = false
+                                            openHighlightEditor(hl, false)
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Edit,
+                                            contentDescription = "Edit ${hl.name}",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteHighlight(hl.id) {} }
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete ${hl.name}",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showHighlightsManageDialog = false
+                        editingHighlight = null
+                        editingHighlightItems = emptyList()
+                        autoOpenHighlightCover = false
+                        showHighlightEditor = true
+                    }
+                ) {
+                    Text("New highlight")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHighlightsManageDialog = false }) {
+                    Text("Close")
+                }
+            },
+            modifier = Modifier.testTag("highlights_manage_dialog")
         )
     }
 
@@ -1068,11 +1209,15 @@ fun ProfileSheet(
             availableMoments = allMyMoments,
             existingItems = editingHighlightItems,
             isBusy = isBusy,
-            onSave = { name, keptIds, addedMoments, customCoverB64 ->
-                onSaveHighlight(editingHighlight, name, keptIds, addedMoments, customCoverB64) {
-                    showHighlightEditor = false
-                    editingHighlight = null
-                    editingHighlightItems = emptyList()
+            autoLaunchCoverPicker = autoOpenHighlightCover,
+            onSave = { name, keptIds, addedMoments, customCoverB64, autoSave ->
+                onSaveHighlight(editingHighlight, name, keptIds, addedMoments, customCoverB64, autoSave) {
+                    if (!autoSave) {
+                        showHighlightEditor = false
+                        editingHighlight = null
+                        editingHighlightItems = emptyList()
+                        autoOpenHighlightCover = false
+                    }
                 }
             },
             onDelete = editingHighlight?.let { hl ->
@@ -1081,6 +1226,7 @@ fun ProfileSheet(
                         showHighlightEditor = false
                         editingHighlight = null
                         editingHighlightItems = emptyList()
+                        autoOpenHighlightCover = false
                     }
                 }
             },
@@ -1088,6 +1234,7 @@ fun ProfileSheet(
                 showHighlightEditor = false
                 editingHighlight = null
                 editingHighlightItems = emptyList()
+                autoOpenHighlightCover = false
             }
         )
     }
@@ -1278,6 +1425,17 @@ fun ProfileSheet(
                     ProfileSectionWindow(
                         title = "Highlights",
                         countBadge = myHighlights.takeIf { it.isNotEmpty() }?.size?.toString(),
+                        actionText = if (myHighlights.isNotEmpty()) "Edit" else null,
+                        onActionClick = if (myHighlights.isNotEmpty()) {
+                            {
+                                if (myHighlights.size == 1) {
+                                    openHighlightEditor(myHighlights.first(), false)
+                                } else {
+                                    showHighlightsManageDialog = true
+                                }
+                            }
+                        } else null,
+                        actionTestTag = "highlights_manage_button",
                         modifier = Modifier.testTag("profile_highlights_window")
                     ) {
                         ProfileHighlightsRow(
@@ -1296,7 +1454,17 @@ fun ProfileSheet(
                             onCreateHighlight = {
                                 editingHighlight = null
                                 editingHighlightItems = emptyList()
+                                autoOpenHighlightCover = false
                                 showHighlightEditor = true
+                            },
+                            onEditHighlight = { hl ->
+                                openHighlightEditor(hl, false)
+                            },
+                            onChangeHighlightCover = { hl ->
+                                openHighlightEditor(hl, true)
+                            },
+                            onDeleteHighlight = { hl ->
+                                onDeleteHighlight(hl.id) {}
                             }
                         )
                     }
@@ -2370,6 +2538,8 @@ private fun ProfileStatChip(value: String, label: String) {
 fun PinnedPostViewerDialog(
     post: FeedPost,
     author: CircleMember?,
+    playingClipId: String? = null,
+    onTogglePlayAudio: (String, String) -> Unit = { _, _ -> },
     onPlayVideo: (FeedPost) -> Unit,
     onZoomPhoto: (FeedPost) -> Unit,
     onDismiss: () -> Unit
@@ -2471,6 +2641,18 @@ fun PinnedPostViewerDialog(
                                 .height(260.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .clickable { onZoomPhoto(post) }
+                        )
+                    }
+
+                    if (post.mediaTypeEnum() == PostMediaType.VOICE && !post.audioB64.isNullOrBlank()) {
+                        val clipId = "pinned_post_${post.id}"
+                        VoiceClipPill(
+                            clipId = clipId,
+                            audioB64 = post.audioB64,
+                            durationMs = post.audioDurationMs ?: 0L,
+                            isPlaying = playingClipId == clipId,
+                            onTogglePlay = onTogglePlayAudio,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 

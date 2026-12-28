@@ -1920,7 +1920,7 @@ private fun ChatRoomView(
             infoLabel = "Message info",
             onInfo = { infoMsg = msg },
             onEdit = if (isMine && msg.typeEnum() == ChatMessageType.TEXT) { { editingMsg = msg } } else null,
-            onDelete = if (isMine || isAdmin) { { onDeleteMessage(msg.id) } } else null,
+            onDelete = if (isMine) { { onDeleteMessage(msg.id) } } else null,
             onDismiss = { selectedMenuMsg = null }
         )
     }
@@ -1992,7 +1992,7 @@ private fun ChatRoomView(
                 }
                 if (pinnedMessages.isEmpty()) {
                     Text(
-                        text = "No pinned messages in this chat yet. Long-press any message to pin it here.",
+                        text = "No pinned messages in this chat yet.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -10,6 +10,7 @@ enum class PostMediaType(val label: String) {
     PHOTO("Photo"),
     VIDEO("Video"),
     MUSIC("Track"),
+    VOICE("Voice"),
     NOTE("Note");
 
     companion object {
@@ -402,6 +403,17 @@ data class MomentItem(
     val mediaZoom: Float = 1f,
     val mediaPanX: Float = 0f,
     val mediaPanY: Float = 0f,
+    val pollQuestion: String? = null,
+    val pollOptions: List<String> = emptyList(),
+    val pollVoteEntries: List<String> = emptyList(),
+    val pollX: Float = 0.5f,
+    val pollY: Float = 0.56f,
+    val pollScale: Float = 1f,
+    val ratingPrompt: String? = null,
+    val ratingEntries: List<String> = emptyList(),
+    val ratingX: Float = 0.5f,
+    val ratingY: Float = 0.68f,
+    val ratingScale: Float = 1f,
     val viewedByUids: List<String> = emptyList(),
     val reactionEntries: List<String> = emptyList(),
     val expiresAtEpochMs: Long = 0L,
@@ -413,6 +425,46 @@ data class MomentItem(
     fun isActive(nowMs: Long = System.currentTimeMillis()): Boolean =
         expiresAtEpochMs <= 0L || expiresAtEpochMs > nowMs
 
+    fun hasPoll(): Boolean = !pollQuestion.isNullOrBlank() && pollOptions.size >= 2
+    fun hasRating(): Boolean = !ratingPrompt.isNullOrBlank()
+
+    fun pollVotersByOption(): Map<Int, List<String>> =
+        pollVoteEntries.mapNotNull { entry ->
+            val sep = entry.indexOf('|')
+            if (sep > 0 && sep < entry.lastIndex) {
+                val idx = entry.substring(0, sep).toIntOrNull()
+                val uid = entry.substring(sep + 1)
+                if (idx != null && idx in pollOptions.indices && uid.isNotBlank()) idx to uid else null
+            } else null
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
+
+    fun userPollVoteIndex(uid: String): Int? =
+        pollVoteEntries.firstNotNullOfOrNull { entry ->
+            val sep = entry.indexOf('|')
+            if (sep > 0 && sep < entry.lastIndex && entry.substring(sep + 1) == uid) {
+                entry.substring(0, sep).toIntOrNull()?.takeIf { it in pollOptions.indices }
+            } else null
+        }
+
+    fun totalPollVotes(): Int = pollVotersByOption().values.sumOf { it.size }
+
+    fun ratingsByUid(): Map<String, Int> =
+        ratingEntries.mapNotNull { entry ->
+            val sep = entry.indexOf('|')
+            if (sep > 0 && sep < entry.lastIndex) {
+                val uid = entry.substring(0, sep)
+                val stars = entry.substring(sep + 1).toIntOrNull()
+                if (uid.isNotBlank() && stars != null && stars in 1..5) uid to stars else null
+            } else null
+        }.toMap()
+
+    fun userRating(uid: String): Int? = ratingsByUid()[uid]
+
+    fun averageRating(): Float? {
+        val values = ratingsByUid().values
+        return if (values.isEmpty()) null else values.average().toFloat()
+    }
+
     fun reactionsByKey(): Map<String, List<String>> =
         reactionEntries.mapNotNull { entry ->
             val sep = entry.indexOf('|')
@@ -420,6 +472,14 @@ data class MomentItem(
                 entry.substring(0, sep) to entry.substring(sep + 1)
             } else null
         }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
+
+    companion object {
+        fun updatePollVoteEntries(existing: List<String>, uid: String, optionIndex: Int): List<String> =
+            (existing.filterNot { it.endsWith("|$uid") } + "$optionIndex|$uid").distinct().take(200)
+
+        fun updateRatingEntries(existing: List<String>, uid: String, stars: Int): List<String> =
+            (existing.filterNot { it.startsWith("$uid|") } + "$uid|${stars.coerceIn(1, 5)}").distinct().take(200)
+    }
 }
 
 @Keep
@@ -470,6 +530,17 @@ data class StoryHighlightItem(
     val mediaZoom: Float = 1f,
     val mediaPanX: Float = 0f,
     val mediaPanY: Float = 0f,
+    val pollQuestion: String? = null,
+    val pollOptions: List<String> = emptyList(),
+    val pollVoteEntries: List<String> = emptyList(),
+    val pollX: Float = 0.5f,
+    val pollY: Float = 0.56f,
+    val pollScale: Float = 1f,
+    val ratingPrompt: String? = null,
+    val ratingEntries: List<String> = emptyList(),
+    val ratingX: Float = 0.5f,
+    val ratingY: Float = 0.68f,
+    val ratingScale: Float = 1f,
     val savedAtEpochMs: Long = 0L,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -497,6 +568,8 @@ data class FeedPost(
     val localVideoPath: String? = null,
     val videoUrl: String? = null,
     val videoDurationMs: Long? = null,
+    val audioB64: String? = null,
+    val audioDurationMs: Long? = null,
     val uploadStatus: String? = null,
     val trackTitle: String? = null,
     val trackArtist: String? = null,
@@ -512,6 +585,7 @@ data class FeedPost(
     val reactionEntries: List<String> = emptyList(),
     val commentCount: Long = 0L,
     val expiresAtEpochMs: Long = 0L,
+    val edited: Boolean = false,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

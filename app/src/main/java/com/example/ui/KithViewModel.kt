@@ -147,7 +147,7 @@ class KithViewModel(
     val settings: StateFlow<KithUserSettings> = settingsPreferences.settingsFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            started = SharingStarted.Eagerly,
             initialValue = KithUserSettings()
         )
 
@@ -201,10 +201,11 @@ class KithViewModel(
         keptExistingItemIds: List<String>,
         addedMoments: List<MomentItem>,
         customCoverPhotoB64: String? = null,
+        quiet: Boolean = false,
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
-            _isBusy.value = true
+            if (!quiet) _isBusy.value = true
             repository.saveHighlight(
                 circleId = space.circle.id,
                 memberUids = space.circle.memberUids,
@@ -214,12 +215,14 @@ class KithViewModel(
                 addedMoments = addedMoments,
                 customCoverPhotoB64 = customCoverPhotoB64
             ).onSuccess {
-                _actionMessage.value = if (existing == null) "Highlight created" else "Highlight updated"
+                if (!quiet) {
+                    _actionMessage.value = if (existing == null) "Highlight created" else "Highlight updated"
+                }
                 onDone()
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "Could not save highlight."
             }
-            _isBusy.value = false
+            if (!quiet) _isBusy.value = false
         }
     }
 
@@ -578,6 +581,16 @@ class KithViewModel(
                 }
             }
         }
+        // Automatically pull & update location across all circles as soon as BOTH a circle and the opt-in setting are ready
+        viewModelScope.launch {
+            combine(activeCircleIdFlow, settings) { cid, cfg ->
+                Triple(cid, cfg.autoUpdateLocationOnOpen, cfg.defaultGhostLocation)
+            }.collect { (cid, autoLoc, ghost) ->
+                if (cid != null && autoLoc && !ghost) {
+                    refreshLocationIfOptedIn(cid, appContext, force = false)
+                }
+            }
+        }
         viewModelScope.launch {
             gateState.collect { state ->
                 if (state is GateState.Active) {
@@ -597,9 +610,6 @@ class KithViewModel(
                         }
                         if (cfg.shareBattery) {
                             refreshBatteryIfOptedIn(cid, true, force = true)
-                        }
-                        if (cfg.autoUpdateLocationOnOpen && !cfg.defaultGhostLocation) {
-                            refreshLocationIfOptedIn(cid, appContext, force = true)
                         }
                         if (cfg.showCalendarBusy) {
                             refreshCalendarBusyBlocks()
@@ -1512,7 +1522,16 @@ class KithViewModel(
         locationScale: Float = 1f,
         mediaZoom: Float = 1f,
         mediaPanX: Float = 0f,
-        mediaPanY: Float = 0f
+        mediaPanY: Float = 0f,
+        pollQuestion: String? = null,
+        pollOptions: List<String> = emptyList(),
+        pollX: Float = 0.5f,
+        pollY: Float = 0.56f,
+        pollScale: Float = 1f,
+        ratingPrompt: String? = null,
+        ratingX: Float = 0.5f,
+        ratingY: Float = 0.68f,
+        ratingScale: Float = 1f
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -1544,7 +1563,16 @@ class KithViewModel(
                 locationScale = locationScale,
                 mediaZoom = mediaZoom,
                 mediaPanX = mediaPanX,
-                mediaPanY = mediaPanY
+                mediaPanY = mediaPanY,
+                pollQuestion = pollQuestion,
+                pollOptions = pollOptions,
+                pollX = pollX,
+                pollY = pollY,
+                pollScale = pollScale,
+                ratingPrompt = ratingPrompt,
+                ratingX = ratingX,
+                ratingY = ratingY,
+                ratingScale = ratingScale
             ).onSuccess {
                 _compressedMedia.value = null
                 _resolvedSpotifyTrack.value = null
@@ -1578,7 +1606,16 @@ class KithViewModel(
         locationScale: Float = 1f,
         mediaZoom: Float = 1f,
         mediaPanX: Float = 0f,
-        mediaPanY: Float = 0f
+        mediaPanY: Float = 0f,
+        pollQuestion: String? = null,
+        pollOptions: List<String> = emptyList(),
+        pollX: Float = 0.5f,
+        pollY: Float = 0.56f,
+        pollScale: Float = 1f,
+        ratingPrompt: String? = null,
+        ratingX: Float = 0.5f,
+        ratingY: Float = 0.68f,
+        ratingScale: Float = 1f
     ) {
         val me = space.currentMember ?: return
         val appContext = context.applicationContext
@@ -1616,7 +1653,16 @@ class KithViewModel(
                 locationScale = locationScale,
                 mediaZoom = mediaZoom,
                 mediaPanX = mediaPanX,
-                mediaPanY = mediaPanY
+                mediaPanY = mediaPanY,
+                pollQuestion = pollQuestion,
+                pollOptions = pollOptions,
+                pollX = pollX,
+                pollY = pollY,
+                pollScale = pollScale,
+                ratingPrompt = ratingPrompt,
+                ratingX = ratingX,
+                ratingY = ratingY,
+                ratingScale = ratingScale
             )
             _isBusy.value = false
             createResult.onSuccess { momentId ->
@@ -1696,6 +1742,79 @@ class KithViewModel(
         }
     }
 
+    fun voteMomentPoll(circleId: String, moment: MomentItem, optionIndex: Int) {
+        viewModelScope.launch {
+            repository.voteMomentPoll(circleId, moment, optionIndex)
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not save vote."
+                    _actionMessage.value = msg
+                    com.example.ui.components.KithNoticeBus.error(msg)
+                }
+        }
+    }
+
+    fun rateMoment(circleId: String, moment: MomentItem, stars: Int) {
+        val clamped = stars.coerceIn(1, 5)
+        viewModelScope.launch {
+            repository.rateMoment(circleId, moment, clamped)
+                .onSuccess {
+                    com.example.ui.components.KithNoticeBus.success("Rated $clamped/5")
+                }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not save rating."
+                    _actionMessage.value = msg
+                    com.example.ui.components.KithNoticeBus.error(msg)
+                }
+        }
+    }
+
+    fun replyToStoryPrivately(
+        space: CircleSpaceData,
+        moment: MomentItem,
+        replyText: String,
+        onSent: () -> Unit = {}
+    ) {
+        val clean = replyText.trim()
+        if (clean.isEmpty()) return
+        val me = space.currentMember ?: return
+        val author = space.members.firstOrNull { it.userId == moment.authorId } ?: return
+        if (author.userId == currentUserId) return
+        viewModelScope.launch {
+            repository.openOrCreateDmThread(space.circle.id, me, author, space.threads)
+                .onSuccess { threadId ->
+                    val existing = space.threads.firstOrNull { it.id == threadId }
+                    val dmThread = existing ?: ChatThread(
+                        id = threadId,
+                        circleId = space.circle.id,
+                        threadType = com.example.data.model.ChatThreadType.DM.name,
+                        title = author.displayName,
+                        memberUids = listOf(me.userId, author.userId).distinct()
+                    )
+                    val subtitle = moment.caption.ifBlank {
+                        moment.overlayText ?: moment.pollQuestion ?: moment.ratingPrompt ?: moment.mediaTypeEnum().label
+                    }.take(60)
+                    repository.sendMessage(
+                        circleId = space.circle.id,
+                        thread = dmThread,
+                        senderName = me.displayName,
+                        senderEmoji = me.avatarEmoji,
+                        text = clean,
+                        attachmentTitle = "Replied to story",
+                        attachmentSubtitle = subtitle,
+                        mediaPreviewB64 = moment.mediaPreviewB64?.take(60_000)
+                    ).onSuccess {
+                        _actionMessage.value = "Reply sent to ${author.displayName}"
+                        onSent()
+                    }.onFailure { err ->
+                        _actionMessage.value = err.localizedMessage ?: "Could not send reply."
+                    }
+                }
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Could not open private chat."
+                }
+        }
+    }
+
     // --- Posts & Comments ---
 
     fun publishPost(
@@ -1712,7 +1831,9 @@ class KithViewModel(
         linkedEventId: String? = null,
         linkedEventTitle: String? = null,
         expiresAtEpochMs: Long = 0L,
-        extraPhotoUris: List<Uri> = emptyList()
+        extraPhotoUris: List<Uri> = emptyList(),
+        audioB64: String? = null,
+        audioDurationMs: Long? = null
     ) {
         val me = space.currentMember ?: return
         viewModelScope.launch {
@@ -1766,6 +1887,8 @@ class KithViewModel(
                 caption = caption,
                 compressedMedia = mediaToSend,
                 extraPhotoPayloads = extraPayloads,
+                audioB64 = audioB64,
+                audioDurationMs = audioDurationMs,
                 trackTitle = trackTitle,
                 trackArtist = trackArtist,
                 spotifyUrl = spotifyUrl,

@@ -1142,7 +1142,7 @@ fun MapScreen(
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "Long-press anywhere on the map to drop a spot, or switch filters.",
+                                text = "Switch filters or save a new spot to see it here.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1463,7 +1463,7 @@ fun MapScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Save a spot together", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = String.format(Locale.US, "Long-press map to pick exact coordinates (%.4f, %.4f)", draftPlaceLat, draftPlaceLng),
+                        text = String.format(Locale.US, "Coordinates: %.4f, %.4f", draftPlaceLat, draftPlaceLng),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1572,7 +1572,7 @@ fun MapScreen(
     selectedPlace?.let { p ->
         val freshPlace = space.places.firstOrNull { it.id == p.id } ?: p
         val upvoted = currentUserId in freshPlace.upvotedByUids
-        val canManage = freshPlace.creatorId == currentUserId || isAdmin
+        val canManage = freshPlace.creatorId == currentUserId
 
         ModalBottomSheet(
             onDismissRequest = { selectedPlace = null },

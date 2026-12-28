@@ -598,21 +598,21 @@ private fun KithMainShell(
 
     // Update battery percentage and opt-in location the instant the app opens or resumes
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(space.circle.id, settings.shareBattery, settings.autoUpdateLocationOnOpen) {
+    LaunchedEffect(space.circle.id, settings.shareBattery, settings.autoUpdateLocationOnOpen, settings.defaultGhostLocation) {
         if (settings.shareBattery) {
             viewModel.refreshBatteryIfOptedIn(space.circle.id, true, force = true)
         }
-        if (settings.autoUpdateLocationOnOpen) {
+        if (settings.autoUpdateLocationOnOpen && !settings.defaultGhostLocation) {
             viewModel.refreshLocationIfOptedIn(space.circle.id, context, force = true)
         }
     }
-    DisposableEffect(lifecycleOwner, space.circle.id, settings.shareBattery, settings.autoUpdateLocationOnOpen) {
+    DisposableEffect(lifecycleOwner, space.circle.id, settings.shareBattery, settings.autoUpdateLocationOnOpen, settings.defaultGhostLocation) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 if (settings.shareBattery) {
                     viewModel.refreshBatteryIfOptedIn(space.circle.id, true, force = true)
                 }
-                if (settings.autoUpdateLocationOnOpen) {
+                if (settings.autoUpdateLocationOnOpen && !settings.defaultGhostLocation) {
                     viewModel.refreshLocationIfOptedIn(space.circle.id, context, force = true)
                 }
             }
@@ -970,7 +970,7 @@ private fun KithMainShell(
                                     onStartVoiceRecord = { voiceRecorder.startRecording() },
                                     onStopVoiceRecord = { onClip -> voiceRecorder.stopRecording().onSuccess(onClip) },
                                     onTogglePlayAudio = { clipId, b64 -> voicePlayer.togglePlayback(clipId, b64) },
-                                    onPublishPost = { group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs, extraUris ->
+                                    onPublishPost = { group, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs, extraUris, audioB64, audioMs ->
                                         viewModel.publishPost(
                                             space = space,
                                             linkedThread = group,
@@ -985,14 +985,16 @@ private fun KithMainShell(
                                             linkedEventId = evId,
                                             linkedEventTitle = evTitle,
                                             expiresAtEpochMs = expMs,
-                                            extraPhotoUris = extraUris
+                                            extraPhotoUris = extraUris,
+                                            audioB64 = audioB64,
+                                            audioDurationMs = audioMs
                                         )
                                     },
                                     onEditPost = { postId, caption, loc ->
                                         viewModel.editPost(space.circle.id, postId, caption, loc)
                                     },
                                     onDeletePost = { postId -> viewModel.deletePost(space.circle.id, postId) },
-                                    onPublishMoment = { type, caption, photoB64, audioB64, audioMs, title, artist, url, loc, artUrl, overlay, ovX, ovY, muX, muY, locX, locY, zoom, panX, panY, ovScale, muScale, locScale ->
+                                    onPublishMoment = { type, caption, photoB64, audioB64, audioMs, title, artist, url, loc, artUrl, overlay, ovX, ovY, muX, muY, locX, locY, zoom, panX, panY, ovScale, muScale, locScale, pollQ, pollOpts, pollX, pollY, pollScale, ratingP, ratingX, ratingY, ratingScale ->
                                         viewModel.publishMoment(
                                             space = space,
                                             mediaType = type,
@@ -1017,10 +1019,19 @@ private fun KithMainShell(
                                             locationScale = locScale,
                                             mediaZoom = zoom,
                                             mediaPanX = panX,
-                                            mediaPanY = panY
+                                            mediaPanY = panY,
+                                            pollQuestion = pollQ,
+                                            pollOptions = pollOpts,
+                                            pollX = pollX,
+                                            pollY = pollY,
+                                            pollScale = pollScale,
+                                            ratingPrompt = ratingP,
+                                            ratingX = ratingX,
+                                            ratingY = ratingY,
+                                            ratingScale = ratingScale
                                         )
                                     },
-                                    onPublishVideoMoment = { videoUri, caption, title, artist, url, loc, artUrl, overlay, ovX, ovY, muX, muY, locX, locY, zoom, panX, panY, ovScale, muScale, locScale ->
+                                    onPublishVideoMoment = { videoUri, caption, title, artist, url, loc, artUrl, overlay, ovX, ovY, muX, muY, locX, locY, zoom, panX, panY, ovScale, muScale, locScale, pollQ, pollOpts, pollX, pollY, pollScale, ratingP, ratingX, ratingY, ratingScale ->
                                         viewModel.publishVideoMoment(
                                             context = context,
                                             space = space,
@@ -1043,7 +1054,16 @@ private fun KithMainShell(
                                             locationScale = locScale,
                                             mediaZoom = zoom,
                                             mediaPanX = panX,
-                                            mediaPanY = panY
+                                            mediaPanY = panY,
+                                            pollQuestion = pollQ,
+                                            pollOptions = pollOpts,
+                                            pollX = pollX,
+                                            pollY = pollY,
+                                            pollScale = pollScale,
+                                            ratingPrompt = ratingP,
+                                            ratingX = ratingX,
+                                            ratingY = ratingY,
+                                            ratingScale = ratingScale
                                         )
                                     },
                                     onEditMoment = { momentId, caption ->
@@ -1053,6 +1073,9 @@ private fun KithMainShell(
                                     onMarkMomentViewed = { moment -> viewModel.markMomentViewed(space.circle.id, moment) },
                                     onMarkPostViewed = { post -> viewModel.markPostViewed(space.circle.id, post) },
                                     onToggleMomentReaction = { moment, key -> viewModel.toggleMomentReaction(space.circle.id, moment, key) },
+                                    onVoteMomentPoll = { moment, idx -> viewModel.voteMomentPoll(space.circle.id, moment, idx) },
+                                    onRateMoment = { moment, stars -> viewModel.rateMoment(space.circle.id, moment, stars) },
+                                    onReplyStoryPrivately = { moment, text -> viewModel.replyToStoryPrivately(space, moment, text) },
                                     onAddMomentToHighlight = { moment -> highlightCandidateMoment = moment },
                                     onToggleReaction = { post, key -> viewModel.toggleReaction(space.circle.id, post, key) },
                                     onTogglePinPost = { post -> viewModel.togglePinPost(space, post.id) },
@@ -1496,8 +1519,8 @@ private fun KithMainShell(
             onLoadHighlightItems = { hlId, cb ->
                 viewModel.loadHighlightItems(space.circle.id, hlId, cb)
             },
-            onSaveHighlight = { existing, name, keptIds, addedMoments, customCoverB64, onDone ->
-                viewModel.saveHighlight(space, existing, name, keptIds, addedMoments, customCoverB64, onDone)
+            onSaveHighlight = { existing, name, keptIds, addedMoments, customCoverB64, quiet, onDone ->
+                viewModel.saveHighlight(space, existing, name, keptIds, addedMoments, customCoverB64, quiet = quiet, onDone = onDone)
             },
             onDeleteHighlight = { hlId, onDone ->
                 viewModel.deleteHighlight(space.circle.id, hlId, onDone)
@@ -1515,6 +1538,8 @@ private fun KithMainShell(
         PinnedPostViewerDialog(
             post = freshPost,
             author = author,
+            playingClipId = playingClipId,
+            onTogglePlayAudio = { clipId, b64 -> voicePlayer.togglePlayback(clipId, b64) },
             onPlayVideo = { target ->
                 profileViewingPost = null
                 profilePlayVideoPost = target
@@ -1553,26 +1578,27 @@ private fun KithMainShell(
     }
 
     profileViewingMoment?.let { moment ->
+        val freshMoment = space.moments.firstOrNull { it.id == moment.id } ?: moment
         val now = System.currentTimeMillis()
-        if (!moment.isActive(now)) {
-            LaunchedEffect(moment.id) {
+        if (!freshMoment.isActive(now)) {
+            LaunchedEffect(freshMoment.id) {
                 KithNoticeBus.error("This story has expired and is no longer available.")
                 profileViewingMoment = null
             }
         } else {
-            val author = space.members.firstOrNull { it.userId == moment.authorId }
-            val activeAuthorStories = remember(space.moments, moment.authorId) {
+            val author = space.members.firstOrNull { it.userId == freshMoment.authorId }
+            val activeAuthorStories = remember(space.moments, freshMoment.authorId) {
                 space.moments
-                    .filter { it.authorId == moment.authorId && it.isActive(System.currentTimeMillis()) }
+                    .filter { it.authorId == freshMoment.authorId && it.isActive(System.currentTimeMillis()) }
                     .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
-                    .ifEmpty { listOf(moment) }
+                    .ifEmpty { listOf(freshMoment) }
             }
             MomentViewerDialog(
-                moment = moment,
+                moment = freshMoment,
                 stories = activeAuthorStories,
                 author = author,
                 currentUserId = currentUserId,
-                canManage = moment.authorId == currentUserId || space.circle.isAdmin(currentUserId),
+                canManage = freshMoment.authorId == currentUserId,
                 playingClipId = playingClipId,
                 onTogglePlayAudio = { clipId, b64 -> voicePlayer.togglePlayback(clipId, b64) },
                 onMarkViewed = { viewModel.markMomentViewed(space.circle.id, it) },
@@ -1583,6 +1609,10 @@ private fun KithMainShell(
                     profileViewingMoment = null
                 },
                 onAddToHighlight = { target -> highlightCandidateMoment = target },
+                members = space.members,
+                onVotePoll = { target, idx -> viewModel.voteMomentPoll(space.circle.id, target, idx) },
+                onRateMoment = { target, stars -> viewModel.rateMoment(space.circle.id, target, stars) },
+                onReplyPrivately = { target, text -> viewModel.replyToStoryPrivately(space, target, text) },
                 onTapAuthor = {
                     profileViewingMoment = null
                     if (moment.authorId == currentUserId) {

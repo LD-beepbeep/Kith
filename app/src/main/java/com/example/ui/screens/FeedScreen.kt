@@ -118,9 +118,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -227,7 +229,9 @@ fun FeedScreen(
         linkedEventId: String?,
         linkedEventTitle: String?,
         expiresAtEpochMs: Long,
-        extraPhotoUris: List<Uri>
+        extraPhotoUris: List<Uri>,
+        audioB64: String?,
+        audioDurationMs: Long?
     ) -> Unit,
     onEditPost: (postId: String, caption: String, locationLabel: String?) -> Unit,
     onDeletePost: (postId: String) -> Unit,
@@ -254,7 +258,16 @@ fun FeedScreen(
         mediaPanY: Float,
         overlayScale: Float,
         musicScale: Float,
-        locationScale: Float
+        locationScale: Float,
+        pollQuestion: String?,
+        pollOptions: List<String>,
+        pollX: Float,
+        pollY: Float,
+        pollScale: Float,
+        ratingPrompt: String?,
+        ratingX: Float,
+        ratingY: Float,
+        ratingScale: Float
     ) -> Unit,
     onPublishVideoMoment: (
         videoUri: Uri,
@@ -276,13 +289,25 @@ fun FeedScreen(
         mediaPanY: Float,
         overlayScale: Float,
         musicScale: Float,
-        locationScale: Float
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+        locationScale: Float,
+        pollQuestion: String?,
+        pollOptions: List<String>,
+        pollX: Float,
+        pollY: Float,
+        pollScale: Float,
+        ratingPrompt: String?,
+        ratingX: Float,
+        ratingY: Float,
+        ratingScale: Float
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onEditMoment: (momentId: String, caption: String) -> Unit,
     onDeleteMoment: (momentId: String) -> Unit,
     onMarkMomentViewed: (MomentItem) -> Unit,
     onMarkPostViewed: (FeedPost) -> Unit = {},
     onToggleMomentReaction: (MomentItem, String) -> Unit,
+    onVoteMomentPoll: (MomentItem, Int) -> Unit = { _, _ -> },
+    onRateMoment: (MomentItem, Int) -> Unit = { _, _ -> },
+    onReplyStoryPrivately: (MomentItem, String) -> Unit = { _, _ -> },
     onToggleReaction: (FeedPost, String) -> Unit,
     onTogglePinPost: (FeedPost) -> Unit,
     onSharePostToThread: (ChatThread, FeedPost) -> Unit,
@@ -339,8 +364,10 @@ fun FeedScreen(
         (me?.pinnedPostIds ?: space.userAccount.pinnedPostIds).toSet()
     }
 
+    val clipboardManager = LocalClipboardManager.current
+    var selectedMediaFilter by remember { mutableStateOf<PostMediaType?>(null) }
     val eventsById = remember(space.events) { space.events.associateBy { it.id } }
-    val filteredPosts = remember(space.posts, eventsById, currentUserId) {
+    val allVisiblePosts = remember(space.posts, eventsById, currentUserId) {
         val now = System.currentTimeMillis()
         space.posts.filter { post ->
             if (!post.isVisible(now)) return@filter false
@@ -351,6 +378,10 @@ fun FeedScreen(
             }
             true
         }
+    }
+    val filteredPosts = remember(allVisiblePosts, selectedMediaFilter) {
+        if (selectedMediaFilter == null) allVisiblePosts
+        else allVisiblePosts.filter { it.mediaTypeEnum() == selectedMediaFilter }
     }
     val visiblePendingVideos = remember(pendingLocalVideos, space.circle.id) {
         pendingLocalVideos.filter { it.circleId.isBlank() || it.circleId == space.circle.id }
@@ -562,7 +593,48 @@ fun FeedScreen(
                 )
             }
 
-            // Group-specific feed filtering removed; locations and plans remain group-scoped
+            // Feed media type filter chips for quick scanning
+            if (allVisiblePosts.isNotEmpty()) {
+                item(key = "feed_media_filter_row") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("feed_filter_row")
+                    ) {
+                        item(key = "filter_all") {
+                            KithTonalPill(
+                                text = "All",
+                                selected = selectedMediaFilter == null,
+                                onClick = { selectedMediaFilter = null },
+                                modifier = Modifier.testTag("feed_filter_all")
+                            )
+                        }
+                        items(
+                            items = listOf(
+                                PostMediaType.PHOTO to "Photos",
+                                PostMediaType.VIDEO to "Videos",
+                                PostMediaType.VOICE to "Voice",
+                                PostMediaType.MUSIC to "Music",
+                                PostMediaType.NOTE to "Notes"
+                            ),
+                            key = { "filter_${it.first.name}" }
+                        ) { (type, label) ->
+                            val count = allVisiblePosts.count { it.mediaTypeEnum() == type }
+                            if (count > 0 || selectedMediaFilter == type) {
+                                KithTonalPill(
+                                    text = "$label · $count",
+                                    selected = selectedMediaFilter == type,
+                                    onClick = {
+                                        selectedMediaFilter = if (selectedMediaFilter == type) null else type
+                                    },
+                                    modifier = Modifier.testTag("feed_filter_${type.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // "All Caught Up" banner when nothing newer than last visit
             if (filteredPosts.isNotEmpty() && !hasNewPosts) {
@@ -667,7 +739,9 @@ fun FeedScreen(
                                 onOpenActivity = { tab -> activitySheetTarget = post to tab },
                                 onOpenUnifiedMenu = { actionMenuPost = post },
                                 onPlayVideo = { playingVideoPost = post },
-                                onZoomPhoto = { payload -> zoomingPhotoPost = post to payload }
+                                onZoomPhoto = { payload -> zoomingPhotoPost = post to payload },
+                                playingClipId = playingClipId,
+                                onTogglePlayAudio = onTogglePlayAudio
                             )
                         }
                     }
@@ -726,6 +800,8 @@ fun FeedScreen(
             videoUploadLabel = videoUploadLabel,
             resolvedSpotify = resolvedSpotify,
             isResolvingSpotify = isResolvingSpotify,
+            isRecordingVoice = isRecordingVoice,
+            playingClipId = playingClipId,
             isBusy = isBusy,
             defaultPhotoFilter = defaultPhotoFilter,
             linkableEvents = linkableEvents,
@@ -733,6 +809,9 @@ fun FeedScreen(
             currentUserId = currentUserId,
             onPickPhoto = onPickPhoto,
             onPickVideo = onPickVideo,
+            onStartVoiceRecord = onStartVoiceRecord,
+            onStopVoiceRecord = onStopVoiceRecord,
+            onTogglePlayAudio = onTogglePlayAudio,
             onQueueLocalVideo = { uri, cap, loc, evId, evTitle, expMs, zoom, panX, panY ->
                 onQueueLocalVideo(uri, cap, loc, evId, evTitle, expMs, zoom, panX, panY)
                 showComposer = false
@@ -740,8 +819,8 @@ fun FeedScreen(
             onClearMedia = onClearMedia,
             onResolveSpotify = onResolveSpotify,
             onClearSpotify = onClearSpotify,
-            onPublish = { thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs, extras ->
-                onPublishPost(thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs, extras)
+            onPublish = { thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs, extras, audioB64, audioMs ->
+                onPublishPost(thread, type, caption, title, artist, url, art, loc, editedB64, evId, evTitle, expMs, extras, audioB64, audioMs)
                 showComposer = false
             },
             onDismiss = {
@@ -791,7 +870,7 @@ fun FeedScreen(
             stories = userStories,
             author = author,
             currentUserId = currentUserId,
-            canManage = freshMoment.authorId == currentUserId || isAdmin,
+            canManage = freshMoment.authorId == currentUserId,
             playingClipId = playingClipId,
             onTogglePlayAudio = onTogglePlayAudio,
             onMarkViewed = onMarkMomentViewed,
@@ -799,6 +878,10 @@ fun FeedScreen(
             onEditCaption = { target, cap -> onEditMoment(target.id, cap) },
             onDelete = { target -> onDeleteMoment(target.id) },
             onAddToHighlight = onAddMomentToHighlight,
+            members = space.members,
+            onVotePoll = onVoteMomentPoll,
+            onRateMoment = onRateMoment,
+            onReplyPrivately = onReplyStoryPrivately,
             onTapAuthor = {
                 activeMoment = null
                 author?.let(onOpenFriendProfile)
@@ -812,7 +895,7 @@ fun FeedScreen(
             post.reactionsByKey()[opt.key]?.contains(currentUserId) == true ||
                 (opt.key == "heart" && currentUserId in post.likedByUids)
         }.map { it.key }.toSet()
-        val canManage = post.authorId == currentUserId || isAdmin
+        val canManage = post.authorId == currentUserId
         UnifiedReactRespondSheet(
             title = "Post by ${post.authorName}",
             activeReactions = activeKeys,
@@ -823,6 +906,12 @@ fun FeedScreen(
                 onOpenComments(post)
             },
             onShareToChat = { shareTargetPost = post },
+            onCopy = if (post.caption.isNotBlank()) {
+                {
+                    clipboardManager.setText(AnnotatedString(post.caption))
+                    KithNoticeBus.success("Caption copied")
+                }
+            } else null,
             pinLabel = if (post.authorId == currentUserId) {
                 if (post.id in pinnedPostIds) "Unpin from profile" else "Pin to profile"
             } else null,
@@ -834,6 +923,10 @@ fun FeedScreen(
     }
 
     editingPost?.let { post ->
+        if (post.authorId != currentUserId) {
+            LaunchedEffect(post.id) { editingPost = null }
+            return@let
+        }
         var cap by remember(post.id) { mutableStateOf(post.caption) }
         var loc by remember(post.id) { mutableStateOf(post.locationLabel.orEmpty()) }
         AlertDialog(
@@ -1168,7 +1261,9 @@ private fun FeedPostCard(
     onOpenActivity: (PostActivityTab) -> Unit = {},
     onOpenUnifiedMenu: () -> Unit,
     onPlayVideo: () -> Unit,
-    onZoomPhoto: (String) -> Unit = {}
+    onZoomPhoto: (String) -> Unit = {},
+    playingClipId: String? = null,
+    onTogglePlayAudio: (String, String) -> Unit = { _, _ -> }
 ) {
     val reactionsMap = remember(post.reactionEntries, post.likedByUids) {
         val base = post.reactionsByKey().toMutableMap()
@@ -1228,22 +1323,43 @@ private fun FeedPostCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (!post.locationLabel.isNullOrBlank()) {
+                            if (post.edited) {
                                 Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Icon(
-                                    Icons.Rounded.Place,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(13.dp)
-                                )
                                 Text(
-                                    text = post.locationLabel,
+                                    text = "Edited",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("post_edited_badge_${post.id}")
                                 )
+                            }
+                            if (!post.locationLabel.isNullOrBlank()) {
+                                val locationClipboard = LocalClipboardManager.current
+                                Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            locationClipboard.setText(AnnotatedString(post.locationLabel))
+                                            KithNoticeBus.success("Location copied")
+                                        }
+                                        .weight(1f, fill = false)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Place,
+                                        contentDescription = "Copy location",
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = post.locationLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             if (post.expiresAtEpochMs > 0L) {
                                 val remainingMs = post.expiresAtEpochMs - System.currentTimeMillis()
@@ -1495,6 +1611,23 @@ private fun FeedPostCard(
                     }
                 }
 
+                PostMediaType.VOICE -> {
+                    val b64 = post.audioB64
+                    if (!b64.isNullOrBlank()) {
+                        val clipId = "post_${post.id}"
+                        VoiceClipPill(
+                            clipId = clipId,
+                            audioB64 = b64,
+                            durationMs = post.audioDurationMs ?: 0L,
+                            isPlaying = playingClipId == clipId,
+                            onTogglePlay = onTogglePlayAudio,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("post_voice_pill_${post.id}")
+                        )
+                    }
+                }
+
                 PostMediaType.MUSIC, PostMediaType.NOTE -> Unit
             }
 
@@ -1724,6 +1857,8 @@ private fun PostComposerSheet(
     videoUploadLabel: String?,
     resolvedSpotify: SpotifyTrackMetadata?,
     isResolvingSpotify: Boolean,
+    isRecordingVoice: Boolean = false,
+    playingClipId: String? = null,
     isBusy: Boolean,
     defaultPhotoFilter: String,
     linkableEvents: List<CircleEvent> = emptyList(),
@@ -1731,6 +1866,9 @@ private fun PostComposerSheet(
     currentUserId: String = "",
     onPickPhoto: (Uri) -> Unit,
     onPickVideo: (Uri) -> Unit,
+    onStartVoiceRecord: () -> Unit = {},
+    onStopVoiceRecord: ((RecordedVoiceClip) -> Unit) -> Unit = {},
+    onTogglePlayAudio: (String, String) -> Unit = { _, _ -> },
     onQueueLocalVideo: (videoUri: Uri, caption: String, locationLabel: String?, linkedEventId: String?, linkedEventTitle: String?, expiresAtEpochMs: Long, mediaZoom: Float, mediaPanX: Float, mediaPanY: Float) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onClearMedia: () -> Unit,
     onResolveSpotify: (String) -> Unit,
@@ -1748,7 +1886,9 @@ private fun PostComposerSheet(
         linkedEventId: String?,
         linkedEventTitle: String?,
         expiresAtEpochMs: Long,
-        extraPhotoUris: List<Uri>
+        extraPhotoUris: List<Uri>,
+        audioB64: String?,
+        audioDurationMs: Long?
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1761,6 +1901,7 @@ private fun PostComposerSheet(
     var trackTitle by remember { mutableStateOf("") }
     var trackArtist by remember { mutableStateOf("") }
     var trackArtUrl by remember { mutableStateOf<String?>(null) }
+    var recordedVoiceClip by remember { mutableStateOf<RecordedVoiceClip?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
     var selectedLinkedEvent by remember { mutableStateOf<CircleEvent?>(null) }
     var selectedExpiryDays by remember { mutableStateOf<Int?>(null) }
@@ -1883,6 +2024,10 @@ private fun PostComposerSheet(
         if (granted) launchPostCamera(pendingCameraIsVideo)
         else KithNoticeBus.error("Camera permission is needed to capture media.")
     }
+    val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) onStartVoiceRecord()
+        else KithNoticeBus.error("Microphone permission is needed to record a voice note.")
+    }
 
     pendingCropUri?.let { uriToCrop ->
         val cropTitle = when {
@@ -1994,6 +2139,7 @@ private fun PostComposerSheet(
                     KithTabOption(PostMediaType.PHOTO, "Photo", Icons.Rounded.PhotoCamera),
                     KithTabOption(PostMediaType.VIDEO, "Video", Icons.Rounded.Videocam),
                     KithTabOption(PostMediaType.MUSIC, "Music", Icons.Rounded.Album),
+                    KithTabOption(PostMediaType.VOICE, "Voice", Icons.Rounded.Mic),
                     KithTabOption(PostMediaType.NOTE, "Note", Icons.Rounded.EditNote)
                 ),
                 selected = mediaType,
@@ -2001,6 +2147,9 @@ private fun PostComposerSheet(
                     if (mediaType != type) {
                         onClearMedia()
                         onClearSpotify()
+                        if (type != PostMediaType.VOICE && isRecordingVoice) {
+                            onStopVoiceRecord { }
+                        }
                         mediaType = type
                     }
                 },
@@ -2334,6 +2483,104 @@ private fun PostComposerSheet(
                     }
                 }
 
+                PostMediaType.VOICE -> {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            val currentClip = recordedVoiceClip
+                            var recordingElapsedMs by remember(isRecordingVoice) { mutableStateOf(0L) }
+                            LaunchedEffect(isRecordingVoice) {
+                                if (isRecordingVoice) {
+                                    val startedAt = System.currentTimeMillis()
+                                    while (true) {
+                                        recordingElapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                                        kotlinx.coroutines.delay(250L)
+                                    }
+                                } else {
+                                    recordingElapsedMs = 0L
+                                }
+                            }
+                            if (currentClip != null && !isRecordingVoice) {
+                                VoiceClipPill(
+                                    clipId = "draft_voice_post",
+                                    audioB64 = currentClip.base64,
+                                    durationMs = currentClip.durationMs,
+                                    isPlaying = playingClipId == "draft_voice_post",
+                                    onTogglePlay = onTogglePlayAudio,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("post_voice_draft_preview")
+                                )
+                            } else if (isRecordingVoice) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.testTag("post_voice_recording_timer")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.error)
+                                    )
+                                    Text(
+                                        text = "Recording · ${formatDurationMs(recordingElapsedMs)}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Record a short voice update for your circle.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                KithSecondaryButton(
+                                    text = when {
+                                        isRecordingVoice -> "Stop recording"
+                                        currentClip != null -> "Re-record"
+                                        else -> "Record voice"
+                                    },
+                                    icon = if (isRecordingVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                    onClick = {
+                                        if (isRecordingVoice) {
+                                            onStopVoiceRecord { clip -> recordedVoiceClip = clip }
+                                        } else {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context, Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (granted) onStartVoiceRecord()
+                                            else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("post_voice_record_button")
+                                )
+                                if (currentClip != null && !isRecordingVoice) {
+                                    TextButton(onClick = { recordedVoiceClip = null }) {
+                                        Text("Clear")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 PostMediaType.NOTE -> Unit
             }
 
@@ -2522,6 +2769,7 @@ private fun PostComposerSheet(
                 PostMediaType.PHOTO -> compressedMedia != null && !isCompressingMedia
                 PostMediaType.VIDEO -> videoDurationError == null && (selectedLocalVideoUri != null || (compressedMedia != null && !isCompressingMedia))
                 PostMediaType.MUSIC -> trackTitle.isNotBlank()
+                PostMediaType.VOICE -> recordedVoiceClip != null && !isRecordingVoice
                 PostMediaType.NOTE -> caption.isNotBlank()
             }
             KithPrimaryButton(
@@ -2550,6 +2798,7 @@ private fun PostComposerSheet(
                         val editedPhotoB64 = if (mediaType == PostMediaType.PHOTO && compressedMedia?.previewBase64 != null && photoEdits.isEdited) {
                             bakePhotoEditsToBase64(compressedMedia.previewBase64, photoEdits)
                         } else null
+                        val voiceClip = if (mediaType == PostMediaType.VOICE) recordedVoiceClip else null
                         onPublish(
                             null,
                             mediaType,
@@ -2563,7 +2812,9 @@ private fun PostComposerSheet(
                             selectedLinkedEvent?.id,
                             selectedLinkedEvent?.title,
                             expiresAtMs,
-                            if (mediaType == PostMediaType.PHOTO) extraPhotoUris else emptyList()
+                            if (mediaType == PostMediaType.PHOTO) extraPhotoUris else emptyList(),
+                            voiceClip?.base64,
+                            voiceClip?.durationMs
                         )
                     }
                     DraftsPreferences.clearPostDraft(context)
@@ -2779,7 +3030,7 @@ private fun CommentsBottomSheet(
                                                         )
                                                     }
                                                 }
-                                                if (isMine || isAdmin) {
+                                                if (isMine) {
                                                     IconButton(onClick = { onDeleteComment(comment.id) }) {
                                                         Icon(
                                                             Icons.Rounded.DeleteOutline,

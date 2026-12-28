@@ -7,12 +7,17 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import com.example.data.CompressedMediaResult
 import com.example.data.DeviceContextHelper
 import com.example.data.KithDiagnostics
 import com.example.data.KithUserSettings
@@ -22,14 +27,20 @@ import com.example.data.model.Circle
 import com.example.data.model.CircleMember
 import com.example.data.model.CollectionPhoto
 import com.example.data.model.FeedPost
+import com.example.data.model.MomentItem
 import com.example.data.model.SpinningTrackItem
 import com.example.data.model.StoryHighlight
 import com.example.data.model.UserAccount
 import com.example.ui.CircleSpaceData
 import com.example.ui.components.ProfileHighlightsRow
 import com.example.ui.components.QuickAddToHighlightDialog
+import com.example.ui.screens.CreateMomentSheet
 import com.example.ui.screens.FriendProfileSheet
+import com.example.ui.screens.MomentViewerDialog
 import com.example.ui.screens.ProfileSheet
+import com.example.ui.screens.StoryInsightsSheet
+import com.example.ui.screens.StoryPollStickerCard
+import com.example.ui.screens.StoryRatingStickerCard
 import com.example.ui.theme.KithTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -471,10 +482,9 @@ class KithReleaseVerificationTest {
     }
 
     @Test
-    fun `HighlightEditorSheet renders cover preview upload button and saves custom cover`() {
-        var savedName: String? = null
-        var savedCover: String? = null
-        var savedIds: List<String> = emptyList()
+    fun `HighlightEditorSheet renders compact cover preview upload button and Done closes editing`() {
+        var dismissed = false
+        var savedCount = 0
         val existingHl = StoryHighlight(
             id = "h1",
             circleId = "c1",
@@ -499,26 +509,274 @@ class KithReleaseVerificationTest {
                     availableMoments = emptyList(),
                     existingItems = listOf(existingItem),
                     isBusy = false,
-                    onSave = { name, kept, _, cover ->
+                    onSave = { _, _, _, _, _ -> savedCount += 1 },
+                    onDelete = {},
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("highlight_cover_preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("highlight_upload_cover_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("save_highlight_button")
+            .performScrollTo()
+            .assertIsEnabled()
+        composeRule.onNodeWithText("Done").assertIsDisplayed()
+        composeRule.onNodeWithTag("save_highlight_button").performClick()
+        assertTrue(dismissed)
+        assertEquals(0, savedCount)
+    }
+
+    @Test
+    fun `HighlightEditorSheet auto-saves changes when editing an existing highlight`() {
+        var savedName: String? = null
+        var wasAutoSave = false
+        val existingHl = StoryHighlight(
+            id = "h1",
+            circleId = "c1",
+            ownerId = "me",
+            name = "Trips",
+            coverPhotoB64 = "https://example.com/cover.jpg",
+            itemCount = 1,
+            momentIds = listOf("m1")
+        )
+        val existingItem = com.example.data.model.StoryHighlightItem(
+            id = "m1",
+            highlightId = "h1",
+            circleId = "c1",
+            ownerId = "me",
+            caption = "Beach day",
+            mediaPreviewB64 = "https://example.com/story1.jpg"
+        )
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.components.HighlightEditorSheet(
+                    existingHighlight = existingHl,
+                    availableMoments = emptyList(),
+                    existingItems = listOf(existingItem),
+                    isBusy = false,
+                    onSave = { name, _, _, _, autoSave ->
                         savedName = name
-                        savedIds = kept
-                        savedCover = cover
+                        wasAutoSave = autoSave
                     },
                     onDelete = {},
                     onDismiss = {}
                 )
             }
         }
+        composeRule.onNodeWithTag("highlight_name_input").performTextReplacement("Trips 2026")
+        composeRule.mainClock.advanceTimeBy(900L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("highlight_cover_preview").assertIsDisplayed()
-        composeRule.onNodeWithTag("highlight_upload_cover_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("save_highlight_button")
-            .performScrollTo()
-            .assertIsEnabled()
-            .performClick()
-        assertEquals("Trips", savedName)
-        assertEquals(listOf("m1"), savedIds)
-        assertEquals("https://example.com/cover.jpg", savedCover)
+        assertEquals("Trips 2026", savedName)
+        assertTrue(wasAutoSave)
+        composeRule.onNodeWithTag("highlight_autosave_status").assertIsDisplayed()
+    }
+
+    @Test
+    fun `MomentItem poll and rating helpers replace previous entries and compute totals`() {
+        val base = MomentItem(
+            id = "m_poll",
+            pollQuestion = "Coffee or matcha?",
+            pollOptions = listOf("Coffee", "Matcha"),
+            ratingPrompt = "Rate this cafe"
+        )
+        assertTrue(base.hasPoll())
+        assertTrue(base.hasRating())
+        assertEquals(0, base.totalPollVotes())
+        assertNull(base.averageRating())
+
+        var votes = MomentItem.updatePollVoteEntries(emptyList(), "u1", 0)
+        votes = MomentItem.updatePollVoteEntries(votes, "u2", 1)
+        // u1 switches vote from option 0 to option 1
+        votes = MomentItem.updatePollVoteEntries(votes, "u1", 1)
+
+        var ratings = MomentItem.updateRatingEntries(emptyList(), "u1", 4)
+        ratings = MomentItem.updateRatingEntries(ratings, "u2", 5)
+        // Out-of-bounds clamped to 1..5 and u1 replaces rating with 3
+        ratings = MomentItem.updateRatingEntries(ratings, "u1", 3)
+        ratings = MomentItem.updateRatingEntries(ratings, "u3", 99)
+
+        val updated = base.copy(pollVoteEntries = votes, ratingEntries = ratings)
+        assertEquals(2, updated.totalPollVotes())
+        assertEquals(1, updated.userPollVoteIndex("u1"))
+        assertEquals(listOf("u2", "u1").sorted(), updated.pollVotersByOption()[1].orEmpty().sorted())
+        assertEquals(3, updated.userRating("u1"))
+        assertEquals(5, updated.userRating("u3"))
+        assertEquals((3f + 5f + 5f) / 3f, updated.averageRating() ?: 0f, 0.01f)
+    }
+
+    @Test
+    fun `StoryPollStickerCard hides percentages before voting and reveals them after`() {
+        var clickedIdx = -1
+        composeRule.setContent {
+            KithTheme {
+                StoryPollStickerCard(
+                    question = "Dinner?",
+                    options = listOf("Pizza", "Sushi"),
+                    votersByOption = mapOf(0 to listOf("u1"), 1 to listOf("u2", "u3")),
+                    selectedOptionIndex = null,
+                    showResults = false,
+                    onSelectOption = { clickedIdx = it }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("story_poll_pct_0").assertDoesNotExist()
+        composeRule.onNodeWithTag("story_poll_option_1").performClick()
+        assertEquals(1, clickedIdx)
+    }
+
+    @Test
+    fun `StoryPollStickerCard displays percentages when showResults is true`() {
+        composeRule.setContent {
+            KithTheme {
+                StoryPollStickerCard(
+                    question = "Dinner?",
+                    options = listOf("Pizza", "Sushi"),
+                    votersByOption = mapOf(0 to listOf("u1"), 1 to listOf("u2", "u3")),
+                    selectedOptionIndex = 1,
+                    showResults = true,
+                    onSelectOption = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("story_poll_pct_0", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("story_poll_pct_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("33%").assertIsDisplayed()
+        composeRule.onNodeWithText("67%").assertIsDisplayed()
+    }
+
+    @Test
+    fun `StoryRatingStickerCard hides summary before rating and handles star tap`() {
+        var rated = 0
+        composeRule.setContent {
+            KithTheme {
+                StoryRatingStickerCard(
+                    prompt = "Rate tonight",
+                    userStars = null,
+                    averageStars = 4.5f,
+                    ratingCount = 2,
+                    showResults = false,
+                    interactive = true,
+                    onSelectStars = { rated = it }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("story_rating_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("story_rating_star_5").performClick()
+        assertEquals(5, rated)
+    }
+
+    @Test
+    fun `StoryInsightsSheet shows poll voters ratings reactions and viewers with names`() {
+        val space = sampleSpace()
+        val membersById = space.members.associateBy { it.userId }
+        val moment = MomentItem(
+            id = "m_ins",
+            authorId = "me",
+            authorName = "Lars",
+            pollQuestion = "Best snack?",
+            pollOptions = listOf("Chips", "Chocolate"),
+            pollVoteEntries = listOf("0|friend1"),
+            ratingPrompt = "Rate view",
+            ratingEntries = listOf("friend1|4"),
+            reactionEntries = listOf("heart|friend1"),
+            viewedByUids = listOf("friend1")
+        )
+        composeRule.setContent {
+            KithTheme {
+                StoryInsightsSheet(
+                    moment = moment,
+                    membersById = membersById,
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_insights_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Best snack?", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Rate view").assertIsDisplayed()
+        composeRule.onNodeWithText("4.0/5").assertIsDisplayed()
+    }
+
+    @Test
+    fun `MomentViewerDialog shows private reply bar for non-poster and sends reply`() {
+        val space = sampleSpace()
+        val friend = space.members.first { it.userId == "friend1" }
+        var sentReply = ""
+        val moment = MomentItem(
+            id = "m_friend",
+            authorId = friend.userId,
+            authorName = friend.displayName,
+            mediaType = "NOTE",
+            caption = "Sunny afternoon"
+        )
+        composeRule.setContent {
+            KithTheme {
+                MomentViewerDialog(
+                    moment = moment,
+                    stories = listOf(moment),
+                    author = friend,
+                    currentUserId = "me",
+                    canManage = false,
+                    playingClipId = null,
+                    onTogglePlayAudio = { _, _ -> },
+                    onToggleReaction = { _, _ -> },
+                    onEditCaption = { _, _ -> },
+                    onDelete = {},
+                    members = space.members,
+                    onReplyPrivately = { _, text -> sentReply = text },
+                    onTapAuthor = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_reply_input").assertIsDisplayed().performTextInput("Love this!")
+        composeRule.onNodeWithTag("story_reply_send_button").assertIsEnabled().performClick()
+        assertEquals("Love this!", sentReply)
+    }
+
+    @Test
+    fun `MomentViewerDialog hides reply bar for poster and opens insights sheet on eye tap`() {
+        val space = sampleSpace()
+        val me = space.members.first { it.userId == "me" }
+        val moment = MomentItem(
+            id = "m_me",
+            authorId = me.userId,
+            authorName = me.displayName,
+            mediaType = "NOTE",
+            caption = "My story",
+            pollQuestion = "Go out?",
+            pollOptions = listOf("Yes", "No"),
+            pollVoteEntries = listOf("0|friend1"),
+            viewedByUids = listOf("friend1")
+        )
+        composeRule.setContent {
+            KithTheme {
+                MomentViewerDialog(
+                    moment = moment,
+                    stories = listOf(moment),
+                    author = me,
+                    currentUserId = "me",
+                    canManage = true,
+                    playingClipId = null,
+                    onTogglePlayAudio = { _, _ -> },
+                    onToggleReaction = { _, _ -> },
+                    onEditCaption = { _, _ -> },
+                    onDelete = {},
+                    members = space.members,
+                    onTapAuthor = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_reply_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("story_bottom_action_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("story_reaction_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("story_views_button").assertIsDisplayed().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_insights_sheet").assertIsDisplayed()
     }
 
     @Test
@@ -566,5 +824,501 @@ class KithReleaseVerificationTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("friend_handle_copy").assertIsDisplayed().performClick()
+    }
+
+    @Test
+    fun `MomentViewerDialog shows bottom reaction dock and views pill for non-poster viewer`() {
+        val space = sampleSpace()
+        var reactedKey: String? = null
+        val moment = MomentItem(
+            id = "m_viewer_dock",
+            circleId = "c1",
+            authorId = "friend1",
+            authorName = "Lina",
+            mediaType = com.example.data.model.MomentMediaType.NOTE.name,
+            caption = "Evening tea",
+            viewedByUids = listOf("friend1", "me"),
+            pollQuestion = "Tea or cocoa?",
+            pollOptions = listOf("Tea", "Cocoa")
+        )
+        composeRule.setContent {
+            KithTheme {
+                MomentViewerDialog(
+                    moment = moment,
+                    stories = listOf(moment),
+                    author = space.members.firstOrNull { it.userId == "friend1" },
+                    currentUserId = "me",
+                    canManage = false,
+                    playingClipId = null,
+                    onTogglePlayAudio = { _, _ -> },
+                    onToggleReaction = { _, key -> reactedKey = key },
+                    onEditCaption = { _, _ -> },
+                    onDelete = {},
+                    members = space.members,
+                    onTapAuthor = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_reply_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("story_bottom_action_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("story_reaction_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("story_views_button").assertIsDisplayed()
+        val firstKey = com.example.ui.theme.KithIcons.reactionOptions.first().key
+        composeRule.onNodeWithTag("story_reaction_$firstKey").assertIsDisplayed().performClick()
+        assertEquals(firstKey, reactedKey)
+    }
+
+    @Test
+    fun `MomentItem poll and rating sticker validation matches Firestore rules constraints`() {
+        val valid = MomentItem(
+            id = "m_valid",
+            pollQuestion = "Where tonight?",
+            pollOptions = listOf("A", "B", "C", "D"),
+            pollX = 0.5f,
+            pollY = 0.56f,
+            pollScale = 0.9f,
+            ratingPrompt = "Vibe check",
+            ratingX = 0.5f,
+            ratingY = 0.68f,
+            ratingScale = 1.2f
+        )
+        assertTrue(valid.hasPoll())
+        assertTrue(valid.hasRating())
+        assertTrue(valid.pollQuestion!!.length <= 140)
+        assertTrue(valid.pollOptions.size <= 4)
+        assertTrue(valid.pollX in 0f..1f && valid.pollY in 0f..1f)
+        assertTrue(valid.pollScale in 0.5f..2.2f)
+        assertTrue(valid.ratingPrompt!!.length <= 120)
+        assertTrue(valid.ratingX in 0f..1f && valid.ratingY in 0f..1f)
+        assertTrue(valid.ratingScale in 0.5f..2.2f)
+
+        val singleOption = valid.copy(pollOptions = listOf("Only one"))
+        assertFalse(singleOption.hasPoll())
+        val blankPrompt = valid.copy(ratingPrompt = "   ")
+        assertFalse(blankPrompt.hasRating())
+    }
+
+    @Test
+    fun `CreateMomentSheet shows only Photo and Video tabs without Voice Music or Note`() {
+        composeRule.setContent {
+            KithTheme {
+                CreateMomentSheet(
+                    compressedMedia = null,
+                    resolvedSpotify = null,
+                    isResolvingSpotify = false,
+                    isRecordingVoice = false,
+                    isBusy = false,
+                    onPickPhoto = {},
+                    onStartVoiceRecord = {},
+                    onStopVoiceRecord = {},
+                    onResolveSpotify = {},
+                    onPublishMoment = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithText("Photo").fetchSemanticsNodes().isNotEmpty())
+        composeRule.onNodeWithText("Video").assertIsDisplayed()
+        composeRule.onNodeWithText("Voice").assertDoesNotExist()
+        composeRule.onNodeWithText("Music").assertDoesNotExist()
+        composeRule.onNodeWithText("Note").assertDoesNotExist()
+        composeRule.onNodeWithText("Choose a photo or video · 24h story").assertIsDisplayed()
+    }
+
+    @Test
+    fun `CreateMomentSheet publishes poll and rating stickers with safe defaults when question or prompt left blank`() {
+        var publishedPollQ: String? = null
+        var publishedPollOpts: List<String> = emptyList()
+        var publishedRatingP: String? = null
+        val samplePhoto = CompressedMediaResult(
+            previewBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+            originalBytes = 1024L,
+            compressedBytes = 512L,
+            resolutionLabel = "1x1"
+        )
+        composeRule.setContent {
+            KithTheme {
+                CreateMomentSheet(
+                    compressedMedia = samplePhoto,
+                    resolvedSpotify = null,
+                    isResolvingSpotify = false,
+                    isRecordingVoice = false,
+                    isBusy = false,
+                    onPickPhoto = {},
+                    onStartVoiceRecord = {},
+                    onStopVoiceRecord = {},
+                    onResolveSpotify = {},
+                    onPublishMoment = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pollQ, pollOpts, _, _, _, ratingP, _, _, _ ->
+                        publishedPollQ = pollQ
+                        publishedPollOpts = pollOpts
+                        publishedRatingP = ratingP
+                    },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_tool_row")
+            .performScrollTo()
+            .performScrollToNode(hasTestTag("story_tool_poll_button"))
+        composeRule.onNodeWithTag("story_tool_poll_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_tool_row")
+            .performScrollTo()
+            .performScrollToNode(hasTestTag("story_tool_rating_button"))
+        composeRule.onNodeWithTag("story_tool_rating_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Share story").performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Quick poll", publishedPollQ)
+        assertEquals(listOf("Yes", "No"), publishedPollOpts)
+        assertEquals("Rate this", publishedRatingP)
+    }
+
+    @Test
+    fun `MomentViewerDialog displays both poll and star rating stickers visibly to uploader`() {
+        val space = sampleSpace()
+        val me = space.members.first { it.userId == "me" }
+        val moment = MomentItem(
+            id = "m_uploader_stickers",
+            circleId = "c1",
+            authorId = me.userId,
+            authorName = me.displayName,
+            mediaType = com.example.data.model.MomentMediaType.PHOTO.name,
+            caption = "Sunset check",
+            mediaPreviewB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+            pollQuestion = "Best vibe?",
+            pollOptions = listOf("Beach", "Rooftop"),
+            pollVoteEntries = listOf("0|friend1"),
+            ratingPrompt = "Rate this sunset",
+            ratingEntries = emptyList(),
+            viewedByUids = listOf("me", "friend1")
+        )
+        composeRule.setContent {
+            KithTheme {
+                MomentViewerDialog(
+                    moment = moment,
+                    stories = listOf(moment),
+                    author = me,
+                    currentUserId = "me",
+                    canManage = true,
+                    playingClipId = null,
+                    onTogglePlayAudio = { _, _ -> },
+                    onToggleReaction = { _, _ -> },
+                    onEditCaption = { _, _ -> },
+                    onDelete = {},
+                    members = space.members,
+                    onTapAuthor = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_poll_sticker").assertIsDisplayed()
+        composeRule.onNodeWithTag("story_poll_pct_0", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("story_rating_sticker").assertIsDisplayed()
+        (1..5).forEach { star ->
+            composeRule.onNodeWithTag("story_rating_star_$star").assertIsDisplayed()
+        }
+        composeRule.onNodeWithText("No ratings yet").assertIsDisplayed()
+    }
+
+    @Test
+    fun `ProfileHighlightsRow opens quick edit menu on long press and triggers callbacks`() {
+        val hl = StoryHighlight(id = "h1", ownerId = "me", name = "Trips")
+        var edited: StoryHighlight? = null
+        var coverChanged: StoryHighlight? = null
+        var deleted: StoryHighlight? = null
+        composeRule.setContent {
+            KithTheme {
+                ProfileHighlightsRow(
+                    highlights = listOf(hl),
+                    canCreate = true,
+                    onOpenHighlight = {},
+                    onCreateHighlight = {},
+                    onEditHighlight = { edited = it },
+                    onChangeHighlightCover = { coverChanged = it },
+                    onDeleteHighlight = { deleted = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("highlight_ring_h1").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("highlight_menu_edit").assertIsDisplayed().performClick()
+        assertEquals(hl.id, edited?.id)
+
+        composeRule.onNodeWithTag("highlight_ring_h1").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("highlight_menu_cover").assertIsDisplayed().performClick()
+        assertEquals(hl.id, coverChanged?.id)
+
+        composeRule.onNodeWithTag("highlight_ring_h1").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("highlight_menu_delete").assertIsDisplayed().performClick()
+        assertEquals(hl.id, deleted?.id)
+    }
+
+    @Test
+    fun `ProfileHighlightsRow hides hold hint and quick edit menu when read-only`() {
+        val hl = StoryHighlight(id = "h1", ownerId = "friend1", name = "Trips")
+        composeRule.setContent {
+            KithTheme {
+                ProfileHighlightsRow(
+                    highlights = listOf(hl),
+                    canCreate = false,
+                    onOpenHighlight = {},
+                    onCreateHighlight = {},
+                    onEditHighlight = {},
+                    onChangeHighlightCover = {},
+                    onDeleteHighlight = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("highlights_hold_hint").assertDoesNotExist()
+        composeRule.onNodeWithTag("highlight_ring_h1").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("highlight_menu_edit").assertDoesNotExist()
+    }
+
+    @Test
+    fun `ProfileSheet exposes Edit action in Highlights window and opens manage dialog for multiple highlights`() {
+        val space = sampleSpace()
+        val highlights = listOf(
+            StoryHighlight(id = "h1", ownerId = "me", name = "Trips"),
+            StoryHighlight(id = "h2", ownerId = "me", name = "Concerts")
+        )
+        composeRule.setContent {
+            KithTheme {
+                ProfileSheet(
+                    space = space,
+                    currentUserId = "me",
+                    customInterestsLibrary = emptyList(),
+                    customGenresLibrary = emptyList(),
+                    shareBatteryInitial = true,
+                    resolvedSpotify = null,
+                    isResolvingSpotify = false,
+                    isBusy = false,
+                    highlights = highlights,
+                    onPrepareAvatarPhoto = { _, _ -> },
+                    onResolveSpotify = {},
+                    onSaveProfile = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onTogglePinPost = {},
+                    onAddCollectionPhoto = { _, _, _ -> },
+                    onDeleteCollectionPhoto = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("highlights_manage_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("highlights_manage_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun `MomentViewerDialog hides edit delete and insights from non-poster even if canManage is true`() {
+        val space = sampleSpace()
+        val author = space.members.first { it.userId == "friend1" }
+        val moment = MomentItem(
+            id = "m_other_secure",
+            circleId = "c1",
+            authorId = author.userId,
+            authorName = author.displayName,
+            mediaType = com.example.data.model.MomentMediaType.PHOTO.name,
+            caption = "Not my story",
+            mediaPreviewB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+            ratingPrompt = "Rate this",
+            ratingEntries = emptyList(),
+            viewedByUids = listOf("friend1", "me")
+        )
+        composeRule.setContent {
+            KithTheme {
+                MomentViewerDialog(
+                    moment = moment,
+                    stories = listOf(moment),
+                    author = author,
+                    currentUserId = "me",
+                    canManage = true, // intentionally wrong flag to verify defense-in-depth
+                    playingClipId = null,
+                    onTogglePlayAudio = { _, _ -> },
+                    onToggleReaction = { _, _ -> },
+                    onEditCaption = { _, _ -> },
+                    onDelete = {},
+                    members = space.members,
+                    onTapAuthor = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_views_button").assertIsNotEnabled()
+        composeRule.onNodeWithText("Edit caption").assertDoesNotExist()
+        composeRule.onNodeWithText("Delete story").assertDoesNotExist()
+        composeRule.onNodeWithTag("story_insights_sheet").assertDoesNotExist()
+    }
+
+    @Test
+    fun `MomentViewerDialog star rating works for non-poster and updates optimistically`() {
+        val space = sampleSpace()
+        val author = space.members.first { it.userId == "friend1" }
+        val recordedRatings = mutableListOf<Int>()
+        val moment = MomentItem(
+            id = "m_rate_live",
+            circleId = "c1",
+            authorId = author.userId,
+            authorName = author.displayName,
+            mediaType = com.example.data.model.MomentMediaType.PHOTO.name,
+            caption = "Dinner tonight",
+            mediaPreviewB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+            ratingPrompt = "Rate this dish",
+            ratingEntries = listOf("friend1|3"),
+            viewedByUids = listOf("friend1")
+        )
+        composeRule.setContent {
+            KithTheme {
+                MomentViewerDialog(
+                    moment = moment,
+                    stories = listOf(moment),
+                    author = author,
+                    currentUserId = "me",
+                    canManage = false,
+                    playingClipId = null,
+                    onTogglePlayAudio = { _, _ -> },
+                    onToggleReaction = { _, _ -> },
+                    onEditCaption = { _, _ -> },
+                    onDelete = {},
+                    onRateMoment = { _, stars -> recordedRatings.add(stars) },
+                    members = space.members,
+                    onTapAuthor = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_rating_star_5").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(5), recordedRatings)
+        composeRule.onNodeWithTag("story_rating_user_label", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("You rated 5/5").assertIsDisplayed()
+        composeRule.onNodeWithTag("story_rating_summary", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("story_rating_star_4").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(5, 4), recordedRatings)
+        composeRule.onNodeWithText("You rated 4/5").assertIsDisplayed()
+    }
+
+    @Test
+    fun `MomentViewerDialog removes rating helper text and lets poster open insights by tapping star card`() {
+        val space = sampleSpace()
+        val me = space.members.first { it.userId == "me" }
+        val moment = MomentItem(
+            id = "m_poster_tap_insights",
+            circleId = "c1",
+            authorId = me.userId,
+            authorName = me.displayName,
+            mediaType = com.example.data.model.MomentMediaType.PHOTO.name,
+            caption = "Coffee spot",
+            mediaPreviewB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+            ratingPrompt = "Rate this latte",
+            ratingEntries = listOf("friend1|5"),
+            viewedByUids = listOf("me", "friend1")
+        )
+        composeRule.setContent {
+            KithTheme {
+                MomentViewerDialog(
+                    moment = moment,
+                    stories = listOf(moment),
+                    author = me,
+                    currentUserId = "me",
+                    canManage = true,
+                    playingClipId = null,
+                    onTogglePlayAudio = { _, _ -> },
+                    onToggleReaction = { _, _ -> },
+                    onEditCaption = { _, _ -> },
+                    onDelete = {},
+                    members = space.members,
+                    onTapAuthor = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Friends can rate · Tap eye below for results").assertDoesNotExist()
+        composeRule.onNodeWithTag("story_rating_star_4").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_insights_sheet").assertIsDisplayed()
+    }
+
+    @Test
+    fun `UnifiedReactRespondSheet hides Edit and Delete when callbacks are null`() {
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.components.UnifiedReactRespondSheet(
+                    title = "Post by Friend",
+                    activeReactions = emptySet(),
+                    onToggleReaction = {},
+                    onCopy = {},
+                    onEdit = null,
+                    onDelete = null,
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Copy caption").assertIsDisplayed()
+        composeRule.onNodeWithText("Edit").assertDoesNotExist()
+        composeRule.onNodeWithText("Delete").assertDoesNotExist()
+    }
+
+    @Test
+    fun `HighlightViewerDialog omits Hold to hide UI instructional copy`() {
+        val hl = StoryHighlight(id = "h1", ownerId = "me", name = "Summer")
+        val items = listOf(
+            com.example.data.model.StoryHighlightItem(id = "i1", highlightId = "h1", ownerId = "me", mediaType = "NOTE", caption = "Day 1"),
+            com.example.data.model.StoryHighlightItem(id = "i2", highlightId = "h1", ownerId = "me", mediaType = "NOTE", caption = "Day 2")
+        )
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.components.HighlightViewerDialog(
+                    highlight = hl,
+                    items = items,
+                    isLoading = false,
+                    canEdit = true,
+                    onEdit = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1 of 2").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Hold to hide UI", substring = true).fetchSemanticsNodes().let {
+            assertTrue(it.isEmpty())
+        }
+    }
+
+    @Test
+    fun `FeedPost supports VOICE media type and edited indicator flag`() {
+        val voicePost = FeedPost(
+            id = "vp1",
+            circleId = "c1",
+            authorId = "me",
+            authorName = "Lars",
+            mediaType = com.example.data.model.PostMediaType.VOICE.name,
+            caption = "Voice update",
+            audioB64 = "AAAA",
+            audioDurationMs = 3500L,
+            edited = true
+        )
+        assertEquals(com.example.data.model.PostMediaType.VOICE, voicePost.mediaTypeEnum())
+        assertEquals(3500L, voicePost.audioDurationMs)
+        assertEquals("AAAA", voicePost.audioB64)
+        assertTrue(voicePost.edited)
     }
 }
