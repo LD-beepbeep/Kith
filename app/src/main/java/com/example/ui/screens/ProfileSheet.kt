@@ -1425,17 +1425,6 @@ fun ProfileSheet(
                     ProfileSectionWindow(
                         title = "Highlights",
                         countBadge = myHighlights.takeIf { it.isNotEmpty() }?.size?.toString(),
-                        actionText = if (myHighlights.isNotEmpty()) "Edit" else null,
-                        onActionClick = if (myHighlights.isNotEmpty()) {
-                            {
-                                if (myHighlights.size == 1) {
-                                    openHighlightEditor(myHighlights.first(), false)
-                                } else {
-                                    showHighlightsManageDialog = true
-                                }
-                            }
-                        } else null,
-                        actionTestTag = "highlights_manage_button",
                         modifier = Modifier.testTag("profile_highlights_window")
                     ) {
                         ProfileHighlightsRow(

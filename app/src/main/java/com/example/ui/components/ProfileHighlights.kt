@@ -4,6 +4,17 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -13,6 +24,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -181,14 +193,18 @@ fun ProfileHighlightsRow(
                 }
             }
             items(highlights, key = { it.id }) { highlight ->
+                val ringInteraction = remember { MutableInteractionSource() }
                 Box {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .width(68.dp)
+                            .kithPressScale(ringInteraction, pressedScale = 0.92f)
                             .clip(RoundedCornerShape(16.dp))
                             .combinedClickable(
+                                interactionSource = ringInteraction,
+                                indication = null,
                                 onClick = {
                                     haptics.tap()
                                     onOpenHighlight(highlight)
@@ -818,6 +834,29 @@ fun HighlightViewerDialog(
     var hideChrome by remember { mutableStateOf(false) }
     val current = items.getOrNull(index)
     val trackKey = remember(current?.id) { "highlight_track_${current?.id.orEmpty()}" }
+    val expandScale = remember(highlight.id) { Animatable(0.86f) }
+    val expandAlpha = remember(highlight.id) { Animatable(0f) }
+    val animatedDragY by animateFloatAsState(
+        targetValue = dragAccumY.coerceAtLeast(0f) * 0.65f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "highlight_drag_y"
+    )
+
+    LaunchedEffect(highlight.id) {
+        expandScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    }
+    LaunchedEffect(highlight.id) {
+        expandAlpha.animateTo(targetValue = 1f, animationSpec = tween(160))
+    }
 
     LaunchedEffect(items.size) {
         if (index >= items.size && items.isNotEmpty()) index = items.lastIndex
@@ -851,7 +890,7 @@ fun HighlightViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF141715))
+                .background(Color(0xFF141715).copy(alpha = expandAlpha.value))
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
@@ -869,15 +908,19 @@ fun HighlightViewerDialog(
                 }
             } else {
                 val density = LocalDensity.current
+                val dismissScale = (1f - (animatedDragY / 1800f)).coerceIn(0.88f, 1f)
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .graphicsLayer {
+                            alpha = expandAlpha.value
+                            scaleX = expandScale.value * dismissScale
+                            scaleY = expandScale.value * dismissScale
+                            translationY = animatedDragY
+                        }
                         .clip(RoundedCornerShape(24.dp))
                         .background(Color(0xFF1F2421))
-                        .graphicsLayer {
-                            translationY = dragAccumY.coerceAtLeast(0f) * 0.65f
-                        }
                         .pointerInput(items.size, index) {
                             detectHorizontalDragGestures(
                                 onDragStart = { dragAccumX = 0f },
@@ -924,32 +967,63 @@ fun HighlightViewerDialog(
                             translationY = current.mediaPanY.coerceIn(-1f, 1f) * canvasH * 0.35f
                         }
 
-                    if (!current.mediaPreviewB64.isNullOrBlank()) {
-                        Base64Photo(
-                            base64 = current.mediaPreviewB64,
-                            contentDescription = current.caption,
-                            contentScale = ContentScale.Crop,
-                            modifier = mediaFrameModifier
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color(0xFF2E5C49), Color(0xFF18241F))
+                    AnimatedContent(
+                        targetState = index,
+                        transitionSpec = {
+                            val dir = if (targetState >= initialState) 1 else -1
+                            (fadeIn(tween(180)) + slideInHorizontally(
+                                animationSpec = spring(
+                                    dampingRatio = 0.85f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                initialOffsetX = { (it * 0.14f * dir).toInt() }
+                            )) togetherWith (fadeOut(tween(120)) + slideOutHorizontally(
+                                animationSpec = spring(
+                                    dampingRatio = 0.9f,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                targetOffsetX = { (-it * 0.10f * dir).toInt() }
+                            ))
+                        },
+                        label = "highlight_slide_transition"
+                    ) { slideIdx ->
+                        val slideItem = items.getOrNull(slideIdx) ?: current
+                        val slideZoom = slideItem.mediaZoom.coerceIn(1f, 3f)
+                        val slideMediaModifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = slideZoom
+                                scaleY = slideZoom
+                                translationX = slideItem.mediaPanX.coerceIn(-1f, 1f) * canvasW * 0.35f
+                                translationY = slideItem.mediaPanY.coerceIn(-1f, 1f) * canvasH * 0.35f
+                            }
+                        if (!slideItem.mediaPreviewB64.isNullOrBlank()) {
+                            Base64Photo(
+                                base64 = slideItem.mediaPreviewB64,
+                                contentDescription = slideItem.caption,
+                                contentScale = ContentScale.Crop,
+                                modifier = slideMediaModifier
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFF2E5C49), Color(0xFF18241F))
+                                        )
                                     )
-                                )
-                                .padding(horizontal = 28.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (current.overlayText.isNullOrBlank()) {
-                                Text(
-                                    text = current.caption.ifBlank { current.trackTitle ?: highlight.name },
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = Color.White,
-                                    textAlign = TextAlign.Center
-                                )
+                                    .padding(horizontal = 28.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (slideItem.overlayText.isNullOrBlank()) {
+                                    Text(
+                                        text = slideItem.caption.ifBlank { slideItem.trackTitle ?: highlight.name },
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = Color.White,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
                         }
                     }
@@ -1212,15 +1286,6 @@ fun HighlightViewerDialog(
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (canEdit) {
-                                        IconButton(onClick = onEdit) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = "Edit highlight",
-                                                tint = Color.White
-                                            )
-                                        }
-                                    }
                                     IconButton(onClick = onDismiss) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,

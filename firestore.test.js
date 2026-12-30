@@ -1422,6 +1422,56 @@ test("Hardened memberUids sync, thread immutability, and author-only edited flag
   );
 });
 
+test("Member dailySongHistory allows 0-3 bounded entries, blocks oversize/4th entries, and isolates edits to owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = nowPast();
+  const d0 = "2026-12-29|Track 0|Artist 0|https://www.deezer.com/track/1||Great vibe";
+  const d1 = "2026-12-28|Track 1|Artist 1|||";
+  const d2 = "2026-12-27|Track 2|Artist 2|||";
+  const d3 = "2026-12-26|Track 3|Artist 3|||";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("circles").doc(CIRCLE_ID).set({
+      name: "Sunday Porch",
+      description: "Close friends",
+      ownerId: ALICE_UID,
+      adminUids: [ALICE_UID],
+      memberUids: [ALICE_UID, BOB_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("members").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      circleId: CIRCLE_ID,
+      memberUids: [ALICE_UID, BOB_UID],
+      displayName: "Alice",
+      handle: "@alice",
+      avatarEmoji: "leaf",
+      accentHex: "#2E5C49",
+      musicGenres: ["Indie"],
+      topArtists: ["Lorde"],
+      locationSharing: false,
+      dailySongEntry: d0,
+      dailySongHistory: [d0],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const aliceMember = aliceDb.collection("circles").doc(CIRCLE_ID).collection("members").doc(ALICE_UID);
+  const bobToAlice = bobDb.collection("circles").doc(CIRCLE_ID).collection("members").doc(ALICE_UID);
+
+  await assertSucceeds(aliceMember.update({ dailySongHistory: [], updatedAt: nowPast() }));
+  await assertSucceeds(aliceMember.update({ dailySongHistory: [d0], updatedAt: nowPast() }));
+  await assertSucceeds(aliceMember.update({ dailySongEntry: d0, dailySongHistory: [d0, d1, d2], updatedAt: nowPast() }));
+  await assertFails(aliceMember.update({ dailySongHistory: [d0, d1, d2, d3], updatedAt: nowPast() }));
+  await assertFails(aliceMember.update({ dailySongHistory: ["X".repeat(701)], updatedAt: nowPast() }));
+  await assertFails(bobToAlice.update({ dailySongHistory: [d1], updatedAt: nowPast() }));
+});
+
 
 
 

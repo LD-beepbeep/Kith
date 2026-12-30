@@ -695,7 +695,7 @@ class KithReleaseVerificationTest {
         composeRule.onNodeWithTag("story_insights_sheet").assertIsDisplayed()
         composeRule.onNodeWithText("Best snack?", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Rate view").assertIsDisplayed()
-        composeRule.onNodeWithText("4.0/5").assertIsDisplayed()
+        composeRule.onNodeWithText("4/5").assertIsDisplayed()
     }
 
     @Test
@@ -1087,7 +1087,7 @@ class KithReleaseVerificationTest {
     }
 
     @Test
-    fun `ProfileSheet exposes Edit action in Highlights window and opens manage dialog for multiple highlights`() {
+    fun `ProfileSheet removes Highlight edit button and relies on long press menu`() {
         val space = sampleSpace()
         val highlights = listOf(
             StoryHighlight(id = "h1", ownerId = "me", name = "Trips"),
@@ -1116,9 +1116,9 @@ class KithReleaseVerificationTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("highlights_manage_button").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("highlights_manage_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("highlights_manage_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("profile_highlights_window").assertIsDisplayed()
+        composeRule.onNodeWithTag("highlight_ring_h1", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -1321,4 +1321,412 @@ class KithReleaseVerificationTest {
         assertEquals("AAAA", voicePost.audioB64)
         assertTrue(voicePost.edited)
     }
+
+    @Test
+    fun `formatStarRating omits trailing dot zero for whole numbers`() {
+        assertEquals("5", com.example.data.model.formatStarRating(5.0))
+        assertEquals("4", com.example.data.model.formatStarRating(4.0f))
+        assertEquals("4.5", com.example.data.model.formatStarRating(4.5))
+        assertEquals("3.3", com.example.data.model.formatStarRating(3.3333))
+        assertEquals("1", com.example.data.model.formatStarRating(1))
+    }
+
+    @Test
+    fun `StoryRatingStickerCard displays whole average without trailing dot zero`() {
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.screens.StoryRatingStickerCard(
+                    prompt = "Rate this studio",
+                    userStars = 5,
+                    averageStars = 5.0f,
+                    ratingCount = 2,
+                    showResults = true,
+                    interactive = false,
+                    onSelectStars = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("5 / 5 · 2 ratings").assertIsDisplayed()
+        composeRule.onAllNodesWithText("5.0", substring = true).fetchSemanticsNodes().let {
+            assertTrue(it.isEmpty())
+        }
+    }
+
+    @Test
+    fun `HighlightViewerDialog hides Edit icon button even when canEdit is true`() {
+        val hl = StoryHighlight(id = "h_noedit", ownerId = "me", name = "Weekend")
+        val items = listOf(
+            com.example.data.model.StoryHighlightItem(
+                id = "hi1",
+                highlightId = "h_noedit",
+                ownerId = "me",
+                mediaType = "NOTE",
+                caption = "Slide 1"
+            )
+        )
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.components.HighlightViewerDialog(
+                    highlight = hl,
+                    items = items,
+                    isLoading = false,
+                    canEdit = true,
+                    onEdit = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Edit highlight"))
+            .fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+        composeRule.onNode(androidx.compose.ui.test.hasContentDescription("Close")).assertIsDisplayed()
+    }
+
+    @Test
+    fun `FeedScreen removes top media filter row even with multiple post types`() {
+        val base = sampleSpace()
+        val space = base.copy(
+            posts = listOf(
+                FeedPost(
+                    id = "p_photo",
+                    circleId = "c1",
+                    authorId = "me",
+                    authorName = "Me",
+                    mediaType = com.example.data.model.PostMediaType.PHOTO.name,
+                    caption = "Photo post"
+                ),
+                FeedPost(
+                    id = "p_note",
+                    circleId = "c1",
+                    authorId = "friend1",
+                    authorName = "Friend",
+                    mediaType = com.example.data.model.PostMediaType.NOTE.name,
+                    caption = "Note post"
+                )
+            )
+        )
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.screens.FeedScreen(
+                    space = space,
+                    currentUserId = "me",
+                    commentsState = com.example.ui.UiState.Success(emptyList()),
+                    weatherByKey = emptyMap(),
+                    lastSeenFeedEpochMs = 0L,
+                    compressedMedia = null,
+                    isCompressingMedia = false,
+                    videoUploadProgress = null,
+                    videoUploadLabel = null,
+                    resolvedSpotify = null,
+                    isResolvingSpotify = false,
+                    isRecordingVoice = false,
+                    playingClipId = null,
+                    isBusy = false,
+                    onMarkFeedSeen = {},
+                    onToggleFreeStatus = { _, _, _ -> },
+                    onOpenFriendProfile = {},
+                    onOpenGroupChat = {},
+                    onPickPhoto = {},
+                    onPickVideo = {},
+                    onClearMedia = {},
+                    onResolveSpotify = {},
+                    onClearSpotify = {},
+                    onStartVoiceRecord = {},
+                    onStopVoiceRecord = {},
+                    onTogglePlayAudio = { _, _ -> },
+                    onPublishPost = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onEditPost = { _, _, _ -> },
+                    onDeletePost = {},
+                    onPublishMoment = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onEditMoment = { _, _ -> },
+                    onDeleteMoment = {},
+                    onMarkMomentViewed = {},
+                    onToggleMomentReaction = { _, _ -> },
+                    onToggleReaction = { _, _ -> },
+                    onTogglePinPost = {},
+                    onSharePostToThread = { _, _ -> },
+                    onOpenComments = {},
+                    onCloseComments = {},
+                    onSubmitComment = { _, _, _, _, _ -> },
+                    onDeleteComment = { _, _ -> },
+                    onOpenPlansTab = {},
+                    onStartDm = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("feed_filter_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("feed_filter_all").assertDoesNotExist()
+    }
+
+    @Test
+    fun `CheckInHistoryEntry identifies auto check-ins and hides generic nearby note`() {
+        val auto = com.example.data.model.CheckInHistoryEntry(
+            label = "Wurmendries 10, Zottegem",
+            latitude = 50.87,
+            longitude = 3.81,
+            epochMs = 1_000L,
+            note = com.example.data.model.CheckInHistoryEntry.AUTO_CHECKIN_NOTE
+        )
+        assertTrue(auto.isAuto())
+        assertEquals("Automatic check-in", auto.displayNote())
+
+        val generic = auto.copy(note = "Checked in nearby")
+        assertFalse(generic.isAuto())
+        assertEquals("", generic.displayNote())
+
+        val custom = auto.copy(note = "Grabbing coffee")
+        assertFalse(custom.isAuto())
+        assertEquals("Grabbing coffee", custom.displayNote())
+    }
+
+    @Test
+    fun `mergeAutoCheckInHistory adds auto entry and deduplicates rapid same-spot syncs`() {
+        val baseMs = 1_700_000_000_000L
+        val oldManual = com.example.data.model.CheckInHistoryEntry(
+            label = "Old Spot",
+            latitude = 50.80,
+            longitude = 3.70,
+            epochMs = baseMs - 2 * 60 * 60_000L,
+            note = "Checked in nearby"
+        )
+        val firstAuto = com.example.data.model.CheckInHistoryEntry(
+            label = "Wurmendries 10, Zottegem",
+            latitude = 50.8700,
+            longitude = 3.8100,
+            epochMs = baseMs,
+            note = com.example.data.model.CheckInHistoryEntry.AUTO_CHECKIN_NOTE
+        )
+        val afterFirst = com.example.data.KithRepository.mergeAutoCheckInHistory(
+            existing = listOf(oldManual),
+            incoming = firstAuto,
+            nowMs = baseMs
+        )
+        assertEquals(2, afterFirst.size)
+        assertTrue(afterFirst.first().isAuto())
+        assertEquals("Wurmendries 10, Zottegem", afterFirst.first().label)
+
+        // Sync again 5 minutes later at the same spot -> refreshes latest entry without duplicating
+        val secondAuto = firstAuto.copy(epochMs = baseMs + 5 * 60_000L)
+        val afterSecond = com.example.data.KithRepository.mergeAutoCheckInHistory(
+            existing = afterFirst,
+            incoming = secondAuto,
+            nowMs = baseMs + 5 * 60_000L
+        )
+        assertEquals(2, afterSecond.size)
+        assertEquals(baseMs + 5 * 60_000L, afterSecond.first().epochMs)
+
+        // Move > 150m to a new place -> prepends new auto entry
+        val movedAuto = com.example.data.model.CheckInHistoryEntry(
+            label = "Station Square",
+            latitude = 50.8800,
+            longitude = 3.8200,
+            epochMs = baseMs + 10 * 60_000L,
+            note = com.example.data.model.CheckInHistoryEntry.AUTO_CHECKIN_NOTE
+        )
+        val afterMove = com.example.data.KithRepository.mergeAutoCheckInHistory(
+            existing = afterSecond,
+            incoming = movedAuto,
+            nowMs = baseMs + 10 * 60_000L
+        )
+        assertEquals(3, afterMove.size)
+        assertEquals("Station Square", afterMove.first().label)
+    }
+
+    @Test
+    fun `MomentViewerDialog bottom bar renders circular reaction icons cleanly`() {
+        val space = sampleSpace()
+        val me = space.members.first { it.userId == "me" }
+        val moment = MomentItem(
+            id = "m_bar_polish",
+            circleId = "c1",
+            authorId = "me",
+            authorName = "Lars",
+            mediaType = com.example.data.model.MomentMediaType.PHOTO.name,
+            caption = "Bottom bar check",
+            mediaPreviewB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+            reactionEntries = listOf("heart|friend1", "fire|me"),
+            viewedByUids = listOf("me", "friend1")
+        )
+        composeRule.setContent {
+            KithTheme {
+                MomentViewerDialog(
+                    moment = moment,
+                    stories = listOf(moment),
+                    author = me,
+                    currentUserId = "me",
+                    canManage = true,
+                    playingClipId = null,
+                    onTogglePlayAudio = { _, _ -> },
+                    onToggleReaction = { _, _ -> },
+                    onEditCaption = { _, _ -> },
+                    onDelete = {},
+                    members = space.members,
+                    onTapAuthor = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("story_bottom_action_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("story_views_button").assertIsDisplayed()
+        com.example.ui.theme.KithIcons.reactionOptions.take(3).forEach { opt ->
+            composeRule.onNodeWithTag("story_reaction_${opt.key}").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `EventCategory OTHER is available and resolves to a distinct icon`() {
+        val other = com.example.data.model.EventCategory.OTHER
+        assertEquals("Other", other.label)
+        assertEquals("other", other.iconKey)
+        assertTrue(com.example.data.model.EventCategory.entries.contains(other))
+        assertEquals(
+            com.example.ui.theme.KithIcons.resolveIcon("other"),
+            com.example.ui.theme.KithIcons.resolveIcon(other.iconKey)
+        )
+        assertTrue(
+            com.example.ui.theme.KithIcons.resolveIcon("other") !=
+                com.example.ui.theme.KithIcons.resolveIcon("dinner")
+        )
+    }
+
+    @Test
+    fun `mergeAutoCheckInHistory enforces max 5 recent locations`() {
+        val baseMs = 1_700_000_000_000L
+        var history = emptyList<CheckInHistoryEntry>()
+        for (i in 1..8) {
+            val entry = CheckInHistoryEntry(
+                label = "Spot $i",
+                latitude = 50.80 + i * 0.02,
+                longitude = 3.70 + i * 0.02,
+                epochMs = baseMs + i * 60_000L,
+                note = CheckInHistoryEntry.AUTO_CHECKIN_NOTE
+            )
+            history = com.example.data.KithRepository.mergeAutoCheckInHistory(
+                existing = history,
+                incoming = entry,
+                nowMs = baseMs + i * 60_000L
+            )
+        }
+        assertEquals(5, history.size)
+        assertEquals("Spot 8", history.first().label)
+        assertEquals("Spot 4", history.last().label)
+    }
+
+    @Test
+    fun `PlansSection BUCKET label is Bucket list`() {
+        assertEquals("Bucket list", com.example.ui.screens.PlansSection.BUCKET.label)
+    }
+
+    @Test
+    fun `CreatePollSheet renders grouped card sections with Other category and None deadline`() {
+        var createdCategory: String? = null
+        var createdDeadline: Long = -1L
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.screens.CreatePollSheet(
+                    groupThreads = emptyList(),
+                    isBusy = false,
+                    onCreate = { _, cat, _, _, deadlineMs, _ ->
+                        createdCategory = cat
+                        createdDeadline = deadlineMs
+                    },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("create_poll_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("poll_category_row")
+            .assertIsDisplayed()
+            .performScrollToNode(hasText("Other"))
+        composeRule.onNodeWithText("Other").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("poll_question_input").performTextInput("Weekend hangout?")
+        composeRule.onNodeWithText("Option 1").performTextInput("Park")
+        composeRule.onNodeWithText("Option 2").performTextInput("Arcade")
+        composeRule.onNodeWithTag("poll_deadline_row")
+            .performScrollTo()
+            .performScrollToNode(hasText("None"))
+        composeRule.onNodeWithText("None").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("open_poll_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals("Other", createdCategory)
+        assertEquals(0L, createdDeadline)
+    }
+
+    @Test
+    fun `PollsTab renders inline option bars and invokes vote toggle callback`() {
+        var toggledIdx = -1
+        val poll = com.example.data.model.GroupPoll(
+            id = "poll_1",
+            circleId = "c1",
+            creatorId = "me",
+            creatorName = "Lars",
+            question = "Friday dinner?",
+            category = "Food",
+            options = listOf("Pizza", "Sushi"),
+            voteEntries = listOf("0|me", "1|friend1", "1|friend2"),
+            deadlineEpochMs = System.currentTimeMillis() + 3_600_000L
+        )
+        val space = sampleSpace().copy(polls = listOf(poll))
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.screens.PollsTab(
+                    space = space,
+                    currentUserId = "me",
+                    isAdmin = false,
+                    onToggleVote = { _, idx -> toggledIdx = idx },
+                    onEditPoll = { _, _, _ -> },
+                    onDeletePoll = {},
+                    onSharePollToChat = {},
+                    onOpenCreatePoll = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Friday dinner?").assertIsDisplayed()
+        composeRule.onNodeWithText("33%").assertIsDisplayed()
+        composeRule.onNodeWithText("67%").assertIsDisplayed()
+        composeRule.onNodeWithText("Sushi").performClick()
+        assertEquals(1, toggledIdx)
+    }
+
+    @Test
+    fun `BucketListTab hides shopping list card and filters legacy groceries items`() {
+        val groceryItem = com.example.data.model.BucketListItem(
+            id = "g1",
+            circleId = "c1",
+            creatorId = "me",
+            creatorName = "Lars",
+            title = "Buy oat milk",
+            categoryKey = "groceries"
+        )
+        val space = sampleSpace().copy(bucketList = listOf(groceryItem))
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.screens.BucketListTab(
+                    space = space,
+                    currentUserId = "me",
+                    isAdmin = false,
+                    weatherByKey = emptyMap(),
+                    onToggleVote = {},
+                    onOpenCompleteItem = {},
+                    onEditItem = { _, _, _, _ -> },
+                    onDeleteItem = {},
+                    onOpenItemMemories = {},
+                    onOpenCreateBucketItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("shopping_list_quick_add").assertDoesNotExist()
+        composeRule.onNodeWithTag("shopping_list_card").assertDoesNotExist()
+        composeRule.onNodeWithText("Buy oat milk").assertDoesNotExist()
+        composeRule.onNodeWithText("Bucket list").assertIsDisplayed()
+    }
 }
+

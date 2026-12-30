@@ -42,6 +42,7 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 osmdroid = "6.1.20"
 zxingCore = "3.5.3"
+biometric = "1.1.0"
 
 
 [libraries]
@@ -100,6 +101,7 @@ androidx-credentials-play-services = { group = "androidx.credentials", name = "c
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 osmdroid-android = { group = "org.osmdroid", name = "osmdroid-android", version.ref = "osmdroid" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
+androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 
 
 [plugins]

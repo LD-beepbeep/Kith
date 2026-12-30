@@ -2,16 +2,19 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -111,6 +114,8 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.CircleGateScreen
 import com.example.ui.auth.OnboardingScreen
 import com.example.ui.auth.signOut
+import com.example.ui.components.BiometricAvailability
+import com.example.ui.components.BiometricChatLock
 import com.example.ui.components.FloatingDarkNavBar
 import com.example.ui.components.FloatingNavItem
 import com.example.ui.components.FriendAvatarBubble
@@ -165,7 +170,7 @@ private data class PendingDeepLink(
     val nonce: Long = System.nanoTime()
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val pendingDeepLinkState = mutableStateOf<PendingDeepLink?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -397,122 +402,150 @@ private fun KithAuthenticatedRoot(
     val gateError by viewModel.gateError.collectAsStateWithLifecycle()
     val pendingOnboardingCircleId by viewModel.pendingOnboardingCircleId.collectAsStateWithLifecycle()
 
-    when (val state = gateState) {
-        is GateState.Loading -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-                contentAlignment = Alignment.Center
-            ) {
-                KithLoadingState(message = "Opening your circle…")
-            }
-        }
+    val gateTransitionKey = when (val state = gateState) {
+        is GateState.Loading -> "loading"
+        is GateState.Error -> "error"
+        is GateState.NeedsCircle -> "needs_circle"
+        is GateState.Active -> "active_${state.space.circle.id}"
+    }
+    val reducedMotion = LocalKithReducedMotion.current
 
-        is GateState.Error -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.widthIn(max = 420.dp)
+    AnimatedContent(
+        targetState = gateTransitionKey,
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+            } else {
+                val isCircleSwitch = initialState.startsWith("active_") && targetState.startsWith("active_") && initialState != targetState
+                if (isCircleSwitch) {
+                    (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.96f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f))) togetherWith
+                        fadeOut(tween(150))
+                } else {
+                    fadeIn(tween(220)) togetherWith fadeOut(tween(140))
+                }
+            }
+        },
+        label = "circle_gate_transition"
+    ) { targetKey ->
+        val currentState = gateState
+        when {
+            targetKey == "loading" || currentState is GateState.Loading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.Center
                 ) {
-                    KithEmptyState(
-                        icon = Icons.Rounded.CloudOff,
-                        title = "Could not load your circle",
-                        subtitle = state.message,
-                        actionLabel = "Retry",
-                        onAction = { viewModel.retryLoadCircle() }
-                    )
-                    androidx.compose.material3.TextButton(
-                        onClick = { signOut(credentialManager, scope) }
+                    KithLoadingState(message = "Opening your circle…")
+                }
+            }
+
+            currentState is GateState.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.widthIn(max = 420.dp)
                     ) {
-                        Text("Sign out", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        KithEmptyState(
+                            icon = Icons.Rounded.CloudOff,
+                            title = "Could not load your circle",
+                            subtitle = currentState.message,
+                            actionLabel = "Retry",
+                            onAction = { viewModel.retryLoadCircle() }
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = { signOut(credentialManager, scope) }
+                        ) {
+                            Text("Sign out", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
-        }
 
-        is GateState.NeedsCircle -> {
-            CircleGateScreen(
-                isBusy = isBusy,
-                errorMessage = gateError,
-                isAddingAdditionalCircle = false,
-                initialInviteCode = deepLink?.inviteCode.orEmpty(),
-                onJoinWithInvite = { code, name, handle, iconKey, genres, artists ->
-                    if (!deepLink?.inviteCode.isNullOrBlank()) onConsumeDeepLink()
-                    viewModel.joinWithInvite(code, name, handle, iconKey, genres, artists)
-                },
-                onCreateCircle = { cName, cDesc, name, handle, iconKey, genres, artists, seedStarter, circleType ->
-                    viewModel.createCircle(
-                        circleName = cName,
-                        circleDesc = cDesc,
-                        displayName = name,
-                        handle = handle,
-                        emoji = iconKey,
-                        genres = genres,
-                        artists = artists,
-                        seedStarterSpaces = seedStarter,
-                        circleType = circleType
-                    )
-                },
-                onBackOrSignOut = { signOut(credentialManager, scope) }
-            )
-        }
-
-        is GateState.Active -> {
-            val space = state.space
-            if ((!space.userAccount.onboardingDone && !settings.onboardingCompleted) || pendingOnboardingCircleId == space.circle.id) {
-                OnboardingScreen(
-                    space = space,
-                    initialShareBattery = settings.shareBattery,
-                    initialAutoUpdateLocation = settings.autoUpdateLocationOnOpen,
-                    initialShowCalendarBusy = settings.showCalendarBusy,
-                    hasExistingCircle = space.userAccount.circleIds.size > 1 || space.userAccount.onboardingDone,
-                    onSaveProfileBasics = { dName, dHandle, dEmoji, bio, interests, genres, artists, homeLabel, homeLat, homeLng, shareHome, shareBattery ->
-                        val me = space.currentMember
-                        viewModel.updateProfileAndMusic(
-                            space = space,
-                            displayName = dName,
-                            handle = dHandle,
-                            bio = bio,
-                            avatarEmoji = dEmoji,
-                            avatarPhotoB64 = me?.avatarPhotoB64 ?: space.userAccount.avatarPhotoB64,
-                            interests = interests,
-                            musicGenres = genres,
-                            topArtists = artists,
-                            spotifyProfileUrl = space.userAccount.spotifyProfileUrl,
-                            nowSpinningTitle = me?.nowSpinningTitle,
-                            nowSpinningArtist = me?.nowSpinningArtist,
-                            nowSpinningUrl = me?.nowSpinningUrl,
-                            nowSpinningArtUrl = me?.nowSpinningArtUrl,
-                            homeAddressLabel = homeLabel,
-                            homeLat = homeLat,
-                            homeLng = homeLng,
-                            shareHomeAddress = shareHome,
-                            shareBattery = shareBattery,
-                            spinningTracks = me?.parsedSpinningTracks()?.takeIf { it.isNotEmpty() }
+            currentState is GateState.NeedsCircle -> {
+                CircleGateScreen(
+                    isBusy = isBusy,
+                    errorMessage = gateError,
+                    isAddingAdditionalCircle = false,
+                    initialInviteCode = deepLink?.inviteCode.orEmpty(),
+                    onJoinWithInvite = { code, name, handle, iconKey, genres, artists ->
+                        if (!deepLink?.inviteCode.isNullOrBlank()) onConsumeDeepLink()
+                        viewModel.joinWithInvite(code, name, handle, iconKey, genres, artists)
+                    },
+                    onCreateCircle = { cName, cDesc, name, handle, iconKey, genres, artists, seedStarter, circleType ->
+                        viewModel.createCircle(
+                            circleName = cName,
+                            circleDesc = cDesc,
+                            displayName = name,
+                            handle = handle,
+                            emoji = iconKey,
+                            genres = genres,
+                            artists = artists,
+                            seedStarterSpaces = seedStarter,
+                            circleType = circleType
                         )
                     },
-                    onToggleAutoUpdateLocation = { viewModel.setAutoUpdateLocationOnOpen(space.circle.id, it) },
-                    onToggleCalendarBusy = { viewModel.setShowCalendarBusy(it) },
-                    onFinish = { viewModel.completeOnboarding(space.circle.id) }
+                    onBackOrSignOut = { signOut(credentialManager, scope) }
                 )
-            } else {
-                KithMainShell(
-                    space = space,
-                    settings = settings,
-                    currentUserId = currentUserId,
-                    viewModel = viewModel,
-                    deepLink = deepLink,
-                    onConsumeDeepLink = onConsumeDeepLink,
-                    onSignOut = { signOut(credentialManager, scope) }
-                )
+            }
+
+            currentState is GateState.Active -> {
+                val space = currentState.space
+                if ((!space.userAccount.onboardingDone && !settings.onboardingCompleted) || pendingOnboardingCircleId == space.circle.id) {
+                    OnboardingScreen(
+                        space = space,
+                        initialShareBattery = settings.shareBattery,
+                        initialAutoUpdateLocation = settings.autoUpdateLocationOnOpen,
+                        initialShowCalendarBusy = settings.showCalendarBusy,
+                        hasExistingCircle = space.userAccount.circleIds.size > 1 || space.userAccount.onboardingDone,
+                        onSaveProfileBasics = { dName, dHandle, dEmoji, bio, interests, genres, artists, homeLabel, homeLat, homeLng, shareHome, shareBattery ->
+                            val me = space.currentMember
+                            viewModel.updateProfileAndMusic(
+                                space = space,
+                                displayName = dName,
+                                handle = dHandle,
+                                bio = bio,
+                                avatarEmoji = dEmoji,
+                                avatarPhotoB64 = me?.avatarPhotoB64 ?: space.userAccount.avatarPhotoB64,
+                                interests = interests,
+                                musicGenres = genres,
+                                topArtists = artists,
+                                spotifyProfileUrl = space.userAccount.spotifyProfileUrl,
+                                nowSpinningTitle = me?.nowSpinningTitle,
+                                nowSpinningArtist = me?.nowSpinningArtist,
+                                nowSpinningUrl = me?.nowSpinningUrl,
+                                nowSpinningArtUrl = me?.nowSpinningArtUrl,
+                                homeAddressLabel = homeLabel,
+                                homeLat = homeLat,
+                                homeLng = homeLng,
+                                shareHomeAddress = shareHome,
+                                shareBattery = shareBattery,
+                                spinningTracks = me?.parsedSpinningTracks()?.takeIf { it.isNotEmpty() }
+                            )
+                        },
+                        onToggleAutoUpdateLocation = { viewModel.setAutoUpdateLocationOnOpen(space.circle.id, it) },
+                        onToggleCalendarBusy = { viewModel.setShowCalendarBusy(it) },
+                        onFinish = { viewModel.completeOnboarding(space.circle.id) }
+                    )
+                } else {
+                    KithMainShell(
+                        space = space,
+                        settings = settings,
+                        currentUserId = currentUserId,
+                        viewModel = viewModel,
+                        deepLink = deepLink,
+                        onConsumeDeepLink = onConsumeDeepLink,
+                        onSignOut = { signOut(credentialManager, scope) }
+                    )
+                }
             }
         }
     }
@@ -920,11 +953,31 @@ private fun KithMainShell(
                             if (reducedMotion) {
                                 fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                             } else {
-                                fadeIn(
-                                    animationSpec = tween(145, easing = FastOutSlowInEasing)
-                                ) togetherWith fadeOut(
-                                    animationSpec = tween(95, easing = FastOutSlowInEasing)
-                                )
+                                val movingForward = targetState.ordinal >= initialState.ordinal
+                                val dir = if (movingForward) 1 else -1
+                                (fadeIn(
+                                    animationSpec = tween(175, easing = FastOutSlowInEasing)
+                                ) + slideInHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = 0.84f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    initialOffsetX = { fullWidth -> (fullWidth * 0.06f * dir).toInt() }
+                                ) + scaleIn(
+                                    initialScale = 0.98f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.84f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )) togetherWith (fadeOut(
+                                    animationSpec = tween(110, easing = FastOutSlowInEasing)
+                                ) + slideOutHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = 0.9f,
+                                        stiffness = Spring.StiffnessMedium
+                                    ),
+                                    targetOffsetX = { fullWidth -> (-fullWidth * 0.04f * dir).toInt() }
+                                ))
                             }
                         },
                         label = "kith_tab_transition",
@@ -1097,6 +1150,7 @@ private fun KithMainShell(
                                     defaultPhotoFilter = settings.defaultPhotoFilter,
                                     showDecemberRecap = settings.showDecemberRecap,
                                     onOpenAnnualRecap = { showAnnualRecap = true },
+                                    onSaveDailySong = { entry -> viewModel.updateMyDailySong(space.circle.id, entry, space.currentMember) },
                                     onOpenPlansTab = {
                                         plansInitialSection = PlansSection.CALENDAR
                                         currentTab = KithTab.PLANS
@@ -1144,9 +1198,48 @@ private fun KithMainShell(
                                     voiceAmplitudes = voiceAmplitudes,
                                     voicePlaybackState = voicePlaybackState,
                                     isBusy = isBusy,
+                                    lockedThreadIds = settings.lockedChatThreadIds,
+                                    onToggleThreadLock = { thread ->
+                                        val isCurrentlyLocked = thread.id in settings.lockedChatThreadIds
+                                        val activity = context as? FragmentActivity
+                                        if (activity == null) {
+                                            KithNoticeBus.show("Biometric unlock isn't available right now.", KithNoticeTone.INFO)
+                                        } else if (isCurrentlyLocked) {
+                                            BiometricChatLock.authenticate(
+                                                activity = activity,
+                                                title = "Unlock chat",
+                                                subtitle = "Confirm your identity to remove the chat lock",
+                                                onSuccess = { viewModel.setChatLocked(thread.id, false) },
+                                                onError = { msg -> KithNoticeBus.show(msg, KithNoticeTone.ERROR) }
+                                            )
+                                        } else {
+                                            when (val avail = BiometricChatLock.checkAvailability(activity)) {
+                                                is BiometricAvailability.Available -> viewModel.setChatLocked(thread.id, true)
+                                                is BiometricAvailability.Unavailable -> KithNoticeBus.show(avail.reason, KithNoticeTone.INFO)
+                                            }
+                                        }
+                                    },
                                     onSelectThread = { thread ->
-                                        activeChatThreadId = thread.id
-                                        viewModel.openChatThread(space.circle.id, thread.id)
+                                        if (thread.id in settings.lockedChatThreadIds) {
+                                            val activity = context as? FragmentActivity
+                                            if (activity == null) {
+                                                KithNoticeBus.show("Biometric unlock isn't available right now.", KithNoticeTone.ERROR)
+                                            } else {
+                                                BiometricChatLock.authenticate(
+                                                    activity = activity,
+                                                    title = "Unlock private chat",
+                                                    subtitle = "Verify to open ${thread.title.ifBlank { "this chat" }}",
+                                                    onSuccess = {
+                                                        activeChatThreadId = thread.id
+                                                        viewModel.openChatThread(space.circle.id, thread.id)
+                                                    },
+                                                    onError = { msg -> KithNoticeBus.show(msg, KithNoticeTone.ERROR) }
+                                                )
+                                            }
+                                        } else {
+                                            activeChatThreadId = thread.id
+                                            viewModel.openChatThread(space.circle.id, thread.id)
+                                        }
                                     },
                                     onCloseThread = {
                                         activeChatThreadId = null
@@ -1349,6 +1442,12 @@ private fun KithMainShell(
                                     defaultTravelMode = settings.defaultTravelMode,
                                     onUpdateEventExpenses = { ev, next, toast ->
                                         viewModel.updateEventExpenses(space.circle.id, ev.id, next, toast)
+                                    },
+                                    onUpdateEventItinerary = { ev, stops ->
+                                        viewModel.updateEventItinerary(space.circle.id, ev.id, stops)
+                                    },
+                                    onSendOnMyWayPing = { ev, eta ->
+                                        viewModel.sendOnMyWayPing(space, ev, eta)
                                     },
                                     onSettleDebt = { bal ->
                                         viewModel.settleAllWithMember(space, bal.otherUid, bal.otherName)

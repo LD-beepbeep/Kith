@@ -77,7 +77,9 @@ import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -87,6 +89,8 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -199,6 +203,8 @@ fun ChatsScreen(
     voiceAmplitudes: List<Float> = emptyList(),
     voicePlaybackState: VoicePlaybackState = VoicePlaybackState(),
     isBusy: Boolean,
+    lockedThreadIds: Set<String> = emptySet(),
+    onToggleThreadLock: (ChatThread) -> Unit = {},
     onSelectThread: (ChatThread) -> Unit,
     onCloseThread: () -> Unit,
     onStartDm: (CircleMember) -> Unit,
@@ -254,6 +260,8 @@ fun ChatsScreen(
             voiceAmplitudes = voiceAmplitudes,
             voicePlaybackState = voicePlaybackState,
             isBusy = isBusy,
+            isLocked = activeThread.id in lockedThreadIds,
+            onToggleLock = { onToggleThreadLock(activeThread) },
             onBack = onCloseThread,
             onPrepareCoverPhoto = onPrepareCoverPhoto,
             onUpdateGroup = { title, desc, icon, cover, uids, includeAll ->
@@ -293,6 +301,7 @@ fun ChatsScreen(
     var showNewDmSheet by remember { mutableStateOf(false) }
     var showNewGroupSheet by remember { mutableStateOf(false) }
     var longPressedGroup by remember { mutableStateOf<ChatThread?>(null) }
+    var longPressedDm by remember { mutableStateOf<ChatThread?>(null) }
     var managingGroup by remember { mutableStateOf<Pair<ChatThread, Boolean>?>(null) }
     val haptics = LocalHapticFeedback.current
 
@@ -408,6 +417,7 @@ fun ChatsScreen(
                         space.bucketList.count { it.threadId == thread.id }
                 }
 
+                val isThreadLocked = thread.id in lockedThreadIds
                 val lastMsgMs = (thread.lastMessageAt ?: thread.updatedAt)?.toDate()?.time ?: 0L
                 val myReadMs = thread.readTimestampByUid()[currentUserId] ?: 0L
                 val myName = space.currentMember?.displayName.orEmpty()
@@ -432,12 +442,12 @@ fun ChatsScreen(
                         .combinedClickable(
                             onClick = { onSelectThread(thread) },
                             onLongClick = {
-                                if (thread.isGroup()) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    longPressedGroup = thread
-                                }
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (thread.isGroup()) longPressedGroup = thread
+                                else longPressedDm = thread
                             }
                         )
+                        .testTag("chat_thread_row_${thread.id}")
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -463,14 +473,30 @@ fun ChatsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.weight(1f)
-                                )
+                                ) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isThreadLocked) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "Locked chat",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .testTag("chat_thread_locked_badge_${thread.id}")
+                                        )
+                                    }
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -493,13 +519,19 @@ fun ChatsScreen(
                                 }
                             }
                             Text(
-                                text = thread.lastMessageText.ifBlank {
-                                    thread.description.ifBlank { "Tap to start chatting" }
+                                text = if (isThreadLocked) {
+                                    "Locked chat"
+                                } else {
+                                    thread.lastMessageText.ifBlank {
+                                        thread.description.ifBlank { "Tap to start chatting" }
+                                    }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isThreadLocked) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("chat_thread_preview_${thread.id}")
                             )
                             if (peer?.isFreeNow() == true || linkedCount > 0 || thread.includeAllMembers) {
                                 Row(
@@ -938,10 +970,47 @@ fun ChatsScreen(
         GroupQuickActionsSheet(
             thread = group,
             canDelete = canDelete,
+            isLocked = group.id in lockedThreadIds,
+            onToggleLock = { onToggleThreadLock(group) },
             onOpenGroupSettings = { managingGroup = group to true },
             onOpenLinkedSpace = { managingGroup = group to false },
             onDeleteGroup = { onDeleteGroup(group.id) },
             onDismiss = { longPressedGroup = null }
+        )
+    }
+
+    longPressedDm?.let { dm ->
+        val isDmLocked = dm.id in lockedThreadIds
+        val peerId = dm.memberUids.firstOrNull { it != currentUserId }
+        val peerName = peerId?.let { membersById[it]?.displayName } ?: dm.title
+        AlertDialog(
+            onDismissRequest = { longPressedDm = null },
+            icon = {
+                Icon(
+                    imageVector = if (isDmLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                    contentDescription = null
+                )
+            },
+            title = { Text(if (isDmLocked) "Unlock chat?" else "Lock chat?") },
+            text = {
+                Text(
+                    if (isDmLocked) "Remove biometric lock from your chat with $peerName."
+                    else "Require fingerprint, face unlock, or screen lock to open your chat with $peerName and hide its message preview."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        longPressedDm = null
+                        onToggleThreadLock(dm)
+                    }
+                ) {
+                    Text(if (isDmLocked) "Unlock" else "Lock chat")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { longPressedDm = null }) { Text("Cancel") }
+            }
         )
     }
 
@@ -982,6 +1051,8 @@ private fun ChatRoomView(
     voiceAmplitudes: List<Float>,
     voicePlaybackState: VoicePlaybackState,
     isBusy: Boolean,
+    isLocked: Boolean = false,
+    onToggleLock: () -> Unit = {},
     onBack: () -> Unit,
     onPrepareCoverPhoto: (Uri, (String) -> Unit) -> Unit,
     onUpdateGroup: (String, String, String, String?, List<String>, Boolean) -> Unit,
@@ -1241,54 +1312,104 @@ private fun ChatRoomView(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (isDm) {
-                                    if (peer?.isFreeNow() == true) "Free right now" else "Direct message"
-                                } else {
-                                    "${thread.memberUids.size} members · Tap for linked space"
+                                text = buildString {
+                                    if (isLocked) append("Locked · ")
+                                    if (isDm) {
+                                        append(if (peer?.isFreeNow() == true) "Free right now" else "Direct message")
+                                    } else {
+                                        val count = thread.memberUids.size
+                                        append("$count ${if (count == 1) "member" else "members"} · Linked space")
+                                    }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    if (pinnedMessages.isNotEmpty()) {
+                    var showHeaderMenu by remember { mutableStateOf(false) }
+                    Box {
                         IconButton(
-                            onClick = { showPinnedArchive = true },
-                            modifier = Modifier.testTag("chat_pinned_archive_button")
+                            onClick = { showHeaderMenu = true },
+                            modifier = Modifier.testTag("chat_header_more_button")
                         ) {
                             Icon(
-                                Icons.Rounded.PushPin,
-                                contentDescription = "View pinned messages (${pinnedMessages.size})",
-                                tint = MaterialTheme.colorScheme.primary
+                                Icons.Rounded.MoreVert,
+                                contentDescription = "Chat options"
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = { showSharedMediaSheet = true },
-                        modifier = Modifier.testTag("chat_shared_media_button")
-                    ) {
-                        Icon(
-                            Icons.Rounded.PermMedia,
-                            contentDescription = "Shared media and files"
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            showSearch = !showSearch
-                            if (!showSearch) inChatQuery = ""
-                        },
-                        modifier = Modifier.testTag("chat_search_button")
-                    ) {
-                        Icon(
-                            if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = if (showSearch) "Close search" else "Search in chat"
-                        )
-                    }
-                    if (!isDm) {
-                        IconButton(onClick = { showSpaceDrawer = true }) {
-                            Icon(Icons.Rounded.Dashboard, contentDescription = "Open linked space")
+                        DropdownMenu(
+                            expanded = showHeaderMenu,
+                            onDismissRequest = { showHeaderMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (showSearch) "Close search" else "Search in chat") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showHeaderMenu = false
+                                    showSearch = !showSearch
+                                    if (!showSearch) inChatQuery = ""
+                                },
+                                modifier = Modifier.testTag("chat_search_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Shared media & files") },
+                                leadingIcon = { Icon(Icons.Rounded.PermMedia, contentDescription = null) },
+                                onClick = {
+                                    showHeaderMenu = false
+                                    showSharedMediaSheet = true
+                                },
+                                modifier = Modifier.testTag("chat_shared_media_button")
+                            )
+                            if (pinnedMessages.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Pinned messages (${pinnedMessages.size})") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.PushPin,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderMenu = false
+                                        showPinnedArchive = true
+                                    },
+                                    modifier = Modifier.testTag("chat_pinned_archive_button")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(if (isLocked) "Unlock chat" else "Lock chat") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                        contentDescription = null,
+                                        tint = if (isLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    showHeaderMenu = false
+                                    onToggleLock()
+                                },
+                                modifier = Modifier.testTag("chat_lock_toggle_button")
+                            )
+                            if (!isDm) {
+                                DropdownMenuItem(
+                                    text = { Text("Linked space") },
+                                    leadingIcon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
+                                    onClick = {
+                                        showHeaderMenu = false
+                                        showSpaceDrawer = true
+                                    },
+                                    modifier = Modifier.testTag("chat_space_button")
+                                )
+                            }
                         }
                     }
                 }

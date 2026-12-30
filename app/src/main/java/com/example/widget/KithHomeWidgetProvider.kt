@@ -150,10 +150,8 @@ class KithHomeWidgetProvider : AppWidgetProvider() {
             appWidgetIds.forEach { widgetId ->
                 val views = RemoteViews(context.packageName, R.layout.widget_kith_home)
                 views.setTextViewText(R.id.widget_brand, snapshot.circleName)
-                views.setTextViewText(R.id.widget_weather, snapshot.weatherBadge)
                 views.setTextViewText(R.id.widget_plan_title, snapshot.planTitle)
                 views.setTextViewText(R.id.widget_plan_meta, snapshot.planMeta)
-                views.setTextViewText(R.id.widget_free_text, snapshot.freeLabel)
 
                 if (snapshot.countdownBadge.isNotBlank()) {
                     views.setViewVisibility(R.id.widget_countdown, View.VISIBLE)
@@ -165,22 +163,6 @@ class KithHomeWidgetProvider : AppWidgetProvider() {
                 views.setOnClickPendingIntent(
                     R.id.widget_root,
                     createKithWidgetPendingIntent(context, widgetId * 10 + 1, "plans", cid)
-                )
-                views.setOnClickPendingIntent(
-                    R.id.widget_free_row,
-                    createKithWidgetPendingIntent(context, widgetId * 10 + 2, "chats", cid, dmUid = snapshot.firstFreeUid)
-                )
-                views.setOnClickPendingIntent(
-                    R.id.widget_action_feed,
-                    createKithWidgetPendingIntent(context, widgetId * 10 + 3, "feed", cid)
-                )
-                views.setOnClickPendingIntent(
-                    R.id.widget_action_map,
-                    createKithWidgetPendingIntent(context, widgetId * 10 + 4, "map", cid)
-                )
-                views.setOnClickPendingIntent(
-                    R.id.widget_action_plans,
-                    createKithWidgetPendingIntent(context, widgetId * 10 + 5, "plans", cid)
                 )
 
                 appWidgetManager.updateAppWidget(widgetId, views)

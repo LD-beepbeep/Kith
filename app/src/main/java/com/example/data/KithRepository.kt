@@ -29,9 +29,13 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
@@ -39,6 +43,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.SecureRandom
 
 class KithRepository(
@@ -258,6 +263,37 @@ class KithRepository(
 
     // --- Circle Lifecycle, Identity & Multi-Admin Governance ---
 
+    private suspend fun fetchSpinningSyncSnapshot(
+        uid: String,
+        existingAccount: UserAccount?
+    ): com.example.data.model.SpinningSyncSnapshot {
+        val circleIds = buildSet {
+            existingAccount?.circleIds?.forEach { if (it.isNotBlank()) add(it) }
+            existingAccount?.circleId?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
+        if (circleIds.isEmpty()) {
+            return com.example.data.model.SpinningSyncSnapshot.resolve(existingAccount, emptyList())
+        }
+        val existingMembers = withTimeoutOrNull(4_000L) {
+            coroutineScope {
+                circleIds.map { cid ->
+                    async {
+                        runCatching {
+                            val memberRef = db.collection("circles").document(cid).collection("members").document(uid)
+                            val snap = runCatching { memberRef.get(Source.CACHE).await() }.getOrNull()
+                                ?.takeIf { it.exists() }
+                                ?: memberRef.get().await()
+                            if (snap.exists()) {
+                                snap.toObject(CircleMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            } else null
+                        }.getOrNull()
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        }.orEmpty()
+        return com.example.data.model.SpinningSyncSnapshot.resolve(existingAccount, existingMembers)
+    }
+
     suspend fun switchActiveCircle(circleId: String): Result<Unit> {
         var path = "users"
         return try {
@@ -276,6 +312,29 @@ class KithRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun syncSpinningTracksToCircle(circleId: String) {
+        runCatching {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            val userSnap = withTimeoutOrNull(3_000L) {
+                runCatching { userRef.get(Source.CACHE).await() }.getOrNull()
+                    ?.takeIf { it.exists() }
+                    ?: userRef.get().await()
+            }
+            val account = if (userSnap != null && userSnap.exists()) {
+                userSnap.toObject(UserAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else null
+            val spinning = fetchSpinningSyncSnapshot(uid, account)
+            if (spinning.hasAny) {
+                val updates = spinning.toFirestoreMap() + ("updatedAt" to FieldValue.serverTimestamp())
+                withTimeoutOrNull(4_000L) {
+                    db.collection("circles").document(circleId).collection("members").document(uid)
+                        .update(updates).await()
+                }
+            }
         }
     }
 
@@ -307,6 +366,8 @@ class KithRepository(
             val existingAccount = if (existingSnap.exists()) {
                 existingSnap.toObject(UserAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             } else null
+            val spinningSnapshot = fetchSpinningSyncSnapshot(uid, existingAccount)
+            val spinningFields = spinningSnapshot.toFirestoreMap()
 
             val circleRef = db.collection("circles").document()
             val circleId = circleRef.id
@@ -358,11 +419,7 @@ class KithRepository(
                 put("pinnedPostIds", emptyList<String>())
                 put("musicGenres", cleanGenres)
                 put("topArtists", cleanArtists)
-                existingAccount?.spinningTracks?.takeIf { it.isNotEmpty() }?.let { put("spinningTracks", it.take(12)) }
-                existingAccount?.nowSpinningTitle?.takeIf { it.isNotBlank() }?.let { put("nowSpinningTitle", it) }
-                existingAccount?.nowSpinningArtist?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtist", it) }
-                existingAccount?.nowSpinningUrl?.takeIf { it.isNotBlank() }?.let { put("nowSpinningUrl", it) }
-                existingAccount?.nowSpinningArtUrl?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtUrl", it) }
+                putAll(spinningFields)
                 put("locationSharing", false)
                 put("shareBattery", existingAccount?.shareBattery ?: false)
                 put("shareHomeAddress", existingAccount?.shareHomeAddress ?: false)
@@ -377,14 +434,13 @@ class KithRepository(
             if (existingAccount != null) {
                 val mergedCircleIds = (existingAccount.circleIds + listOfNotNull(existingAccount.circleId) + circleId)
                     .distinct().take(25)
-                batch.update(
-                    userRef,
-                    mapOf(
-                        "circleId" to circleId,
-                        "circleIds" to mergedCircleIds,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                val userUpdate = buildMap<String, Any> {
+                    put("circleId", circleId)
+                    put("circleIds", mergedCircleIds)
+                    putAll(spinningFields)
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                batch.update(userRef, userUpdate)
             } else {
                 batch.set(
                     userRef,
@@ -468,6 +524,8 @@ class KithRepository(
             val existingAccount = if (existingSnap.exists()) {
                 existingSnap.toObject(UserAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             } else null
+            val spinningSnapshot = fetchSpinningSyncSnapshot(uid, existingAccount)
+            val spinningFields = spinningSnapshot.toFirestoreMap()
 
             val cleanName = displayName.trim().take(50).ifBlank { existingAccount?.displayName ?: "Friend" }
             val cleanHandle = formatHandle(handle.ifBlank { existingAccount?.handle ?: "" }, cleanName)
@@ -512,11 +570,7 @@ class KithRepository(
                     put("pinnedPostIds", emptyList<String>())
                     put("musicGenres", cleanGenres)
                     put("topArtists", cleanArtists)
-                    existingAccount?.spinningTracks?.takeIf { it.isNotEmpty() }?.let { put("spinningTracks", it.take(12)) }
-                    existingAccount?.nowSpinningTitle?.takeIf { it.isNotBlank() }?.let { put("nowSpinningTitle", it) }
-                    existingAccount?.nowSpinningArtist?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtist", it) }
-                    existingAccount?.nowSpinningUrl?.takeIf { it.isNotBlank() }?.let { put("nowSpinningUrl", it) }
-                    existingAccount?.nowSpinningArtUrl?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtUrl", it) }
+                    putAll(spinningFields)
                     put("locationSharing", false)
                     put("shareBattery", existingAccount?.shareBattery ?: false)
                     put("shareHomeAddress", existingAccount?.shareHomeAddress ?: false)
@@ -527,14 +581,13 @@ class KithRepository(
             if (existingAccount != null) {
                 val mergedCircleIds = (existingAccount.circleIds + listOfNotNull(existingAccount.circleId) + circleId)
                     .distinct().take(25)
-                batch.update(
-                    userRef,
-                    mapOf(
-                        "circleId" to circleId,
-                        "circleIds" to mergedCircleIds,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                val userUpdate = buildMap<String, Any> {
+                    put("circleId", circleId)
+                    put("circleIds", mergedCircleIds)
+                    putAll(spinningFields)
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                batch.update(userRef, userUpdate)
             } else {
                 batch.set(
                     userRef,
@@ -1214,6 +1267,59 @@ class KithRepository(
         }
     }
 
+    suspend fun updateMyDailySong(
+        circleId: String,
+        entry: com.example.data.model.DailySongEntry?,
+        existingMember: CircleMember? = null
+    ): Result<Unit> {
+        var path = "circles/$circleId/members"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("circles").document(circleId).collection("members").document(uid)
+            path = ref.path
+            val existingHistory: List<String>
+            val existingLegacy: String?
+            if (existingMember != null) {
+                existingHistory = existingMember.dailySongHistory
+                existingLegacy = existingMember.dailySongEntry
+            } else {
+                val currentSnap = runCatching { ref.get(Source.CACHE).await() }.getOrNull()
+                    ?.takeIf { it.exists() }
+                    ?: withTimeoutOrNull(2_000L) { runCatching { ref.get().await() }.getOrNull() }
+                existingHistory = (currentSnap?.get("dailySongHistory") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    .orEmpty()
+                existingLegacy = currentSnap?.getString("dailySongEntry")
+            }
+            val mergedHistory = com.example.data.model.DailySongEntry.mergeHistory(
+                existingRaw = existingHistory,
+                existingLegacy = existingLegacy,
+                newEntry = entry,
+                maxDays = 3
+            )
+            val updates = if (entry != null) {
+                mapOf(
+                    "dailySongEntry" to entry.encode(),
+                    "dailySongHistory" to mergedHistory,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            } else {
+                mapOf(
+                    "dailySongEntry" to FieldValue.delete(),
+                    "dailySongHistory" to mergedHistory,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+            ref.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateBatteryStatus(
         circleId: String,
         shareBattery: Boolean,
@@ -1326,7 +1432,7 @@ class KithRepository(
                 )
                 val mergedHistory = (listOf(newEntry) + existingHistory.filterNot {
                     it.label.equals(cleanLabel, ignoreCase = true) && nowMs - it.epochMs < 5 * 60_000L
-                }).take(15).map { it.encode() }
+                }).take(5).map { it.encode() }
 
                 buildMap<String, Any> {
                     put("locationSharing", true)
@@ -1358,8 +1464,9 @@ class KithRepository(
     }
 
     /**
-     * Silently updates the user's location pin across every circle they belong to
-     * without overwriting any custom status note or spamming check-in history on app open.
+     * Updates the user's location pin across every circle they belong to
+     * without overwriting any custom status note, and records a deduplicated
+     * automatic check-in entry so recent automatic visits appear in the location sheet.
      */
     suspend fun updateLocationAcrossAllCircles(
         circleId: String?,
@@ -1376,21 +1483,41 @@ class KithRepository(
                 userSnap?.getString("circleId")?.takeIf { it.isNotBlank() }?.let { add(it) }
             }
             if (allCircleIds.isEmpty()) return Result.success(Unit)
-            val updates = mapOf<String, Any>(
-                "locationSharing" to true,
-                "locationLabel" to locationLabel.trim().take(80).ifBlank { "Nearby" },
-                "latitude" to latitude.coerceIn(-90.0, 90.0),
-                "longitude" to longitude.coerceIn(-180.0, 180.0),
-                "locationUpdatedAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
+            val cleanLabel = locationLabel.trim().take(80).ifBlank { "Nearby" }
+            val clampedLat = latitude.coerceIn(-90.0, 90.0)
+            val clampedLng = longitude.coerceIn(-180.0, 180.0)
+            val nowMs = System.currentTimeMillis()
+            val autoEntry = CheckInHistoryEntry(
+                label = cleanLabel,
+                latitude = clampedLat,
+                longitude = clampedLng,
+                epochMs = nowMs,
+                note = CheckInHistoryEntry.AUTO_CHECKIN_NOTE
             )
             var succeededCount = 0
             var primaryError: Exception? = null
             var lastError: Exception? = null
             allCircleIds.forEach { cid ->
                 runCatching {
-                    db.collection("circles").document(cid).collection("members").document(uid)
-                        .update(updates).await()
+                    val memberRef = db.collection("circles").document(cid).collection("members").document(uid)
+                    val existingHistory = runCatching {
+                        val snap = memberRef.get().await()
+                        (snap.get("checkInHistory") as? List<*>)?.filterIsInstance<String>()
+                            ?.mapNotNull { CheckInHistoryEntry.decode(it) }
+                            ?: emptyList()
+                    }.getOrDefault(emptyList())
+                    val mergedHistory = mergeAutoCheckInHistory(existingHistory, autoEntry, nowMs)
+                        .map { it.encode() }
+                    val updates = mapOf<String, Any>(
+                        "locationSharing" to true,
+                        "locationLabel" to cleanLabel,
+                        "latitude" to clampedLat,
+                        "longitude" to clampedLng,
+                        "checkInHistory" to mergedHistory,
+                        "locationUpdatedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    memberRef.update(updates).await()
                 }.onSuccess {
                     succeededCount++
                 }.onFailure { err ->
@@ -1402,8 +1529,8 @@ class KithRepository(
                 }
             }
             when {
-                primaryError != null -> Result.failure(primaryError!!)
-                succeededCount == 0 && lastError != null -> Result.failure(lastError!!)
+                primaryError != null -> Result.failure(primaryError)
+                succeededCount == 0 && lastError != null -> Result.failure(lastError)
                 else -> Result.success(Unit)
             }
         } catch (e: CancellationException) {
@@ -1411,6 +1538,68 @@ class KithRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "users/locationSync")
             Result.failure(e)
+        }
+    }
+
+    internal fun mergeAutoCheckInHistory(
+        existing: List<CheckInHistoryEntry>,
+        incoming: CheckInHistoryEntry,
+        nowMs: Long,
+        sameSpotWindowMs: Long = 30 * 60_000L,
+        sameSpotRadiusMeters: Double = 150.0,
+        maxEntries: Int = 5
+    ): List<CheckInHistoryEntry> = Companion.mergeAutoCheckInHistory(
+        existing = existing,
+        incoming = incoming,
+        nowMs = nowMs,
+        sameSpotWindowMs = sameSpotWindowMs,
+        sameSpotRadiusMeters = sameSpotRadiusMeters,
+        maxEntries = maxEntries
+    )
+
+    companion object {
+        internal fun mergeAutoCheckInHistory(
+            existing: List<CheckInHistoryEntry>,
+            incoming: CheckInHistoryEntry,
+            nowMs: Long,
+            sameSpotWindowMs: Long = 30 * 60_000L,
+            sameSpotRadiusMeters: Double = 150.0,
+            maxEntries: Int = 5
+        ): List<CheckInHistoryEntry> {
+            val sorted = existing.sortedByDescending { it.epochMs }
+            val latest = sorted.firstOrNull()
+            if (latest != null) {
+                val ageMs = (nowMs - latest.epochMs).coerceAtLeast(0L)
+                val sameLabel = latest.label.equals(incoming.label, ignoreCase = true)
+                val distanceM = haversineMeters(
+                    latest.latitude, latest.longitude,
+                    incoming.latitude, incoming.longitude
+                )
+                if ((sameLabel || distanceM <= sameSpotRadiusMeters) && ageMs < sameSpotWindowMs) {
+                    // Refresh timestamp on the latest automatic entry without spamming duplicate rows.
+                    if (latest.isAuto()) {
+                        return (listOf(incoming) + sorted.drop(1)).take(maxEntries)
+                    }
+                    // Keep a recent manual check-in intact.
+                    return sorted.take(maxEntries)
+                }
+            }
+            val cleaned = sorted.filterNot {
+                it.isAuto() &&
+                    it.label.equals(incoming.label, ignoreCase = true) &&
+                    (nowMs - it.epochMs).coerceAtLeast(0L) < sameSpotWindowMs
+            }
+            return (listOf(incoming) + cleaned).take(maxEntries)
+        }
+
+        private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+            val r = 6_371_000.0
+            val dLat = Math.toRadians(lat2 - lat1)
+            val dLon = Math.toRadians(lon2 - lon1)
+            val a = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+                kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
+                kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+            return r * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
         }
     }
 

@@ -168,9 +168,15 @@ import com.example.data.PendingVideoStage
 import com.example.data.TodayBriefHelper
 import com.example.data.model.CircleEvent
 import com.example.data.model.EventStatus
+import com.example.data.OnThisDayHelper
+import com.example.data.model.DailySongEntry
 import com.example.ui.components.AnnualRecapBanner
 import com.example.ui.components.AnnualRecapSheet
 import com.example.ui.components.BackgroundMusicStrip
+import com.example.ui.components.OnThisDayBanner
+import com.example.ui.components.OnThisDaySheet
+import com.example.ui.components.SongOfTheDayIconButton
+import com.example.ui.components.SongOfTheDaySheet
 import com.example.ui.components.SpotifyTrackCard
 import com.example.ui.components.TodayBriefCard
 import com.example.ui.components.UnifiedReactRespondSheet
@@ -335,6 +341,7 @@ fun FeedScreen(
     onRetryPendingVideo: (localId: String) -> Unit = {},
     onDiscardPendingVideo: (localId: String) -> Unit = {},
     onAddMomentToHighlight: ((MomentItem) -> Unit)? = null,
+    onSaveDailySong: (DailySongEntry?) -> Unit = {},
     onStartDm: (CircleMember) -> Unit
 ) {
     var showComposer by remember { mutableStateOf(false) }
@@ -355,6 +362,32 @@ fun FeedScreen(
     val recapStats = remember(space, showRecapBanner) {
         if (showRecapBanner) AnnualRecapHelper.computeAnnualRecap(space) else null
     }
+    var showOnThisDaySheet by remember { mutableStateOf(false) }
+    var showSongOfTheDaySheet by remember { mutableStateOf(false) }
+    val onThisDaySummary = remember(space.posts, space.events, space.bucketList) {
+        OnThisDayHelper.compute(space)
+    }
+    val todayKey = remember { DailySongEntry.todayKey() }
+    val recentDayKeys = remember { DailySongEntry.recentDayKeys(3) }
+    val recentSongsByDay = remember(space.members, recentDayKeys) {
+        recentDayKeys.mapNotNull { key ->
+            val songs = space.members.mapNotNull { member ->
+                member.parsedDailySongsLastDays(3)
+                    .firstOrNull { it.isForDay(key) }
+                    ?.let { member to it }
+            }
+            if (songs.isEmpty()) null else key to songs
+        }
+    }
+    val todaySongs = remember(recentSongsByDay, todayKey) {
+        recentSongsByDay.firstOrNull { it.first == todayKey }?.second.orEmpty()
+    }
+    val hasMineToday = remember(todaySongs, currentUserId) {
+        todaySongs.any { it.first.userId == currentUserId }
+    }
+    val hasOthersToday = remember(todaySongs, currentUserId) {
+        todaySongs.any { it.first.userId != currentUserId }
+    }
 
     val extColors = LocalKithExtendedColors.current
     val membersById = remember(space.members) { space.members.associateBy { it.userId } }
@@ -365,7 +398,6 @@ fun FeedScreen(
     }
 
     val clipboardManager = LocalClipboardManager.current
-    var selectedMediaFilter by remember { mutableStateOf<PostMediaType?>(null) }
     val eventsById = remember(space.events) { space.events.associateBy { it.id } }
     val allVisiblePosts = remember(space.posts, eventsById, currentUserId) {
         val now = System.currentTimeMillis()
@@ -379,10 +411,7 @@ fun FeedScreen(
             true
         }
     }
-    val filteredPosts = remember(allVisiblePosts, selectedMediaFilter) {
-        if (selectedMediaFilter == null) allVisiblePosts
-        else allVisiblePosts.filter { it.mediaTypeEnum() == selectedMediaFilter }
-    }
+    val filteredPosts = allVisiblePosts
     val visiblePendingVideos = remember(pendingLocalVideos, space.circle.id) {
         pendingLocalVideos.filter { it.circleId.isBlank() || it.circleId == space.circle.id }
     }
@@ -454,6 +483,14 @@ fun FeedScreen(
                         val member = bday.memberUserId?.let { uid -> membersById[uid] }
                         if (member != null) onOpenFriendProfile(member)
                         else onOpenPlansSection("COUNTDOWNS")
+                    },
+                    trailingHeaderAction = {
+                        SongOfTheDayIconButton(
+                            hasMineToday = hasMineToday,
+                            hasOthersToday = hasOthersToday,
+                            songCount = todaySongs.size,
+                            onClick = { showSongOfTheDaySheet = true }
+                        )
                     }
                 )
             }
@@ -593,46 +630,13 @@ fun FeedScreen(
                 )
             }
 
-            // Feed media type filter chips for quick scanning
-            if (allVisiblePosts.isNotEmpty()) {
-                item(key = "feed_media_filter_row") {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("feed_filter_row")
-                    ) {
-                        item(key = "filter_all") {
-                            KithTonalPill(
-                                text = "All",
-                                selected = selectedMediaFilter == null,
-                                onClick = { selectedMediaFilter = null },
-                                modifier = Modifier.testTag("feed_filter_all")
-                            )
-                        }
-                        items(
-                            items = listOf(
-                                PostMediaType.PHOTO to "Photos",
-                                PostMediaType.VIDEO to "Videos",
-                                PostMediaType.VOICE to "Voice",
-                                PostMediaType.MUSIC to "Music",
-                                PostMediaType.NOTE to "Notes"
-                            ),
-                            key = { "filter_${it.first.name}" }
-                        ) { (type, label) ->
-                            val count = allVisiblePosts.count { it.mediaTypeEnum() == type }
-                            if (count > 0 || selectedMediaFilter == type) {
-                                KithTonalPill(
-                                    text = "$label · $count",
-                                    selected = selectedMediaFilter == type,
-                                    onClick = {
-                                        selectedMediaFilter = if (selectedMediaFilter == type) null else type
-                                    },
-                                    modifier = Modifier.testTag("feed_filter_${type.name.lowercase()}")
-                                )
-                            }
-                        }
-                    }
+            // On this day flashback banner (only appears when matching past-year memories exist)
+            if (onThisDaySummary != null) {
+                item(key = "on_this_day_banner_item") {
+                    OnThisDayBanner(
+                        summary = onThisDaySummary,
+                        onOpen = { showOnThisDaySheet = true }
+                    )
                 }
             }
 
@@ -1071,6 +1075,24 @@ fun FeedScreen(
                 onOpenFriendProfile(member)
             },
             onDismiss = { activitySheetTarget = null }
+        )
+    }
+
+    if (showOnThisDaySheet && onThisDaySummary != null) {
+        OnThisDaySheet(
+            summary = onThisDaySummary,
+            onDismiss = { showOnThisDaySheet = false }
+        )
+    }
+
+    if (showSongOfTheDaySheet) {
+        SongOfTheDaySheet(
+            todaySongs = todaySongs,
+            recentSongsByDay = recentSongsByDay,
+            currentUserId = currentUserId,
+            isBusy = isBusy,
+            onSaveSong = onSaveDailySong,
+            onDismiss = { showSongOfTheDaySheet = false }
         )
     }
 

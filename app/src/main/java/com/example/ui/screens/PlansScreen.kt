@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Directions
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -173,7 +174,7 @@ enum class PlansSection(val label: String) {
     DEBTS("Debts"),
     COUNTDOWNS("Countdowns"),
     POLLS("Polls"),
-    BUCKET("List")
+    BUCKET("Bucket list")
 }
 
 private enum class PlansFilter(val label: String) {
@@ -256,7 +257,9 @@ fun PlansScreen(
     prefillEventDraft: PlanDraft? = null,
     onConsumePrefillEventDraft: () -> Unit = {},
     onAddEventCameraRollShot: (CircleEvent, String, Uri) -> Unit = { _, _, _ -> },
-    onDeleteEventCameraRollShot: (String) -> Unit = {}
+    onDeleteEventCameraRollShot: (String) -> Unit = {},
+    onUpdateEventItinerary: (CircleEvent, List<com.example.data.model.TripItineraryStop>) -> Unit = { _, _ -> },
+    onSendOnMyWayPing: (CircleEvent, String?) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -288,6 +291,7 @@ fun PlansScreen(
     var showCreateCountdown by remember { mutableStateOf(false) }
     var showCreateBucketItem by remember { mutableStateOf(false) }
     var cameraRollEvent by remember { mutableStateOf<CircleEvent?>(null) }
+    var itineraryEvent by remember { mutableStateOf<CircleEvent?>(null) }
 
     var editingEvent by remember { mutableStateOf<CircleEvent?>(null) }
     var deletingEvent by remember { mutableStateOf<CircleEvent?>(null) }
@@ -346,7 +350,6 @@ fun PlansScreen(
                     options = PlansSection.entries.map { sec ->
                         val label = when {
                             isFamily && sec == PlansSection.CALENDAR -> "Family"
-                            sec == PlansSection.BUCKET -> "Lists"
                             else -> sec.label
                         }
                         KithTabOption(sec, label)
@@ -482,6 +485,8 @@ fun PlansScreen(
                             onSendExpenseReminder = onSendExpenseReminder,
                             onOpenDebtsHistory = { section = PlansSection.DEBTS },
                             onOpenCameraRoll = { cameraRollEvent = it },
+                            onOpenItinerary = { itineraryEvent = it },
+                            onSendOnMyWayPing = onSendOnMyWayPing,
                             onQuickAddShoppingItem = { itemText ->
                                 onCreateBucketItem(itemText, "Family shopping list", "groceries", null, null)
                             },
@@ -743,6 +748,16 @@ fun PlansScreen(
         )
     }
 
+    itineraryEvent?.let { ev ->
+        val latest = space.events.firstOrNull { it.id == ev.id } ?: ev
+        com.example.ui.components.TripItinerarySheet(
+            event = latest,
+            currentUserId = currentUserId,
+            onSaveStops = { stops -> onUpdateEventItinerary(latest, stops) },
+            onDismiss = { itineraryEvent = null }
+        )
+    }
+
     shareEvent?.let { ev ->
         ShareToChatSheet(
             header = "Share \"${ev.title}\"",
@@ -820,6 +835,8 @@ private fun CalendarSectionContent(
     onSendExpenseReminder: (CircleEvent, String, String, Long, String) -> Unit,
     onOpenDebtsHistory: () -> Unit = {},
     onOpenCameraRoll: (CircleEvent) -> Unit = {},
+    onOpenItinerary: (CircleEvent) -> Unit = {},
+    onSendOnMyWayPing: (CircleEvent, String?) -> Unit = { _, _ -> },
     onQuickAddShoppingItem: (String) -> Unit = {},
     onOpenShoppingList: () -> Unit = {}
 ) {
@@ -1709,7 +1726,9 @@ private fun CalendarSectionContent(
                         cameraRollCount = if (event.canView(currentUserId)) {
                             space.collectionPhotos.count { it.linkedEventId == event.id }
                         } else 0,
-                        onOpenCameraRoll = { onOpenCameraRoll(event) }
+                        onOpenCameraRoll = { onOpenCameraRoll(event) },
+                        onOpenItinerary = { onOpenItinerary(event) },
+                        onSendOnMyWayPing = { eta -> onSendOnMyWayPing(event, eta) }
                     )
                 }
             }
@@ -1727,7 +1746,7 @@ private fun LegendDot(color: Color, label: String) {
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun EventCard(
+internal fun EventCard(
     event: CircleEvent,
     members: List<CircleMember>,
     currentUserId: String,
@@ -1752,7 +1771,9 @@ private fun EventCard(
     onUpdateExpenses: (List<PlanExpense>, String?) -> Unit,
     onSendExpenseReminder: (recipientUid: String, recipientName: String, amountCents: Long, expenseTitle: String) -> Unit,
     cameraRollCount: Int = 0,
-    onOpenCameraRoll: () -> Unit = {}
+    onOpenCameraRoll: () -> Unit = {},
+    onOpenItinerary: () -> Unit = {},
+    onSendOnMyWayPing: (String?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val extColors = LocalKithExtendedColors.current
@@ -1783,20 +1804,26 @@ private fun EventCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = KithIcons.resolveIcon(cat.iconKey),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(cat.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                        }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Icon(
+                            imageVector = KithIcons.resolveIcon(cat.iconKey),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = cat.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     Surface(
                         shape = CircleShape,
@@ -1815,7 +1842,8 @@ private fun EventCard(
                             )
                             Text(
                                 text = if (event.wrappedUp) "Memory" else status.label,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (status == EventStatus.PROPOSED) extColors.amberInk else extColors.sageInk,
                                 maxLines = 1,
                                 softWrap = false
@@ -1837,11 +1865,11 @@ private fun EventCard(
                                     imageVector = Icons.Rounded.Repeat,
                                     contentDescription = rec.label,
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                                 Text(
                                     text = rec.shortLabel,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     maxLines = 1,
                                     softWrap = false
@@ -1863,11 +1891,11 @@ private fun EventCard(
                                     imageVector = Icons.Rounded.Group,
                                     contentDescription = "Selected friends only",
                                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = "For ${event.invitedUids.size} ${if (event.invitedUids.size == 1) "friend" else "friends"}",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "${event.invitedUids.size} invited",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     maxLines = 1,
                                     softWrap = false
@@ -1878,15 +1906,15 @@ private fun EventCard(
                 }
                 if (canManage) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onEdit) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit plan", modifier = Modifier.size(19.dp))
+                        IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit plan", modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = onDelete) {
+                        IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 Icons.Rounded.DeleteOutline,
                                 contentDescription = "Delete plan",
                                 tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1894,7 +1922,11 @@ private fun EventCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text = event.title, style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    text = event.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 if (!event.threadTitle.isNullOrBlank()) {
                     Text(
                         text = event.threadTitle,
@@ -1902,31 +1934,38 @@ private fun EventCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-            }
-
-            if (forecast != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    WeatherBadgePill(forecast = forecast)
-                    Text(
-                        text = forecast.outdoorHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (status == EventStatus.CONFIRMED || event.proposedDateEpochs.isEmpty()) {
+                    val dateMs = event.eventDateEpochMs.takeIf { it > 0L } ?: event.leadingProposedDateEpochMs() ?: 0L
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = formatEventDateTime(dateMs),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = extColors.sageInk
+                        )
+                        if (forecast != null) {
+                            WeatherBadgePill(forecast = forecast)
+                        }
+                    }
+                } else if (forecast != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WeatherBadgePill(forecast = forecast)
+                        Text(
+                            text = forecast.outdoorHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-            }
-
-            if (status == EventStatus.CONFIRMED || event.proposedDateEpochs.isEmpty()) {
-                val dateMs = event.eventDateEpochMs.takeIf { it > 0L } ?: event.leadingProposedDateEpochMs() ?: 0L
-                Text(
-                    text = formatEventDateTime(dateMs),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = extColors.sageInk
-                )
             }
 
             if (event.wrappedUp && (!event.memoryNote.isNullOrBlank() || !event.memoryPhotoB64.isNullOrBlank())) {
@@ -1961,7 +2000,8 @@ private fun EventCard(
                 val leadingEpoch = event.leadingProposedDateEpochMs() ?: event.eventDateEpochMs
 
                 KithSurfaceCard(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    borderColor = Color.Transparent,
                     shape = RoundedCornerShape(18.dp),
                     contentPadding = PaddingValues(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1973,7 +2013,7 @@ private fun EventCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Vote on best date", style = MaterialTheme.typography.labelLarge)
-                            Text("Tap to pick", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            Text("Tap to pick", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
 
                         event.proposedDateEpochs.forEach { optionEpoch ->
@@ -1989,22 +2029,34 @@ private fun EventCard(
                             Surface(
                                 onClick = { onToggleDateVote(optionEpoch) },
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (votedByMe) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                else MaterialTheme.colorScheme.surfaceContainerLowest,
-                                border = BorderStroke(
-                                    0.8.dp,
-                                    if (votedByMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                ),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = if (votedByMe) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)) else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("date_vote_option_${optionEpoch}")
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (fraction > 0f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .padding(0.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(fraction)
+                                                    .matchParentSize()
+                                                    .background(
+                                                        if (votedByMe) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                        else MaterialTheme.colorScheme.surfaceContainerHigh
+                                                    )
+                                            )
+                                        }
+                                    }
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 12.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -2013,21 +2065,19 @@ private fun EventCard(
                                                 Icon(Icons.Rounded.Check, contentDescription = "Voted", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                                 Spacer(modifier = Modifier.width(6.dp))
                                             }
-                                            Text(text = formatEventDateTime(optionEpoch), style = MaterialTheme.typography.labelLarge)
+                                            Text(
+                                                text = formatEventDateTime(optionEpoch),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (votedByMe) FontWeight.SemiBold else FontWeight.Medium
+                                            )
                                         }
                                         Text(
                                             text = "${voters.size}",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (votedByMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    LinearProgressIndicator(
-                                        progress = { fraction },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(5.dp)
-                                            .clip(CircleShape)
-                                    )
                                 }
                             }
                         }
@@ -2063,7 +2113,7 @@ private fun EventCard(
                     )
                 },
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -2078,7 +2128,7 @@ private fun EventCard(
                             Text(
                                 text = event.locationName,
                                 style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             val etaText = if (myCoords != null && event.latitude != null && event.longitude != null) {
@@ -2116,22 +2166,29 @@ private fun EventCard(
             }
 
             if (!event.wrappedUp) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     KithTonalPill(
                         text = "Going (${event.goingUids.size})",
                         selected = myStatus == RsvpStatus.GOING,
                         icon = if (myStatus == RsvpStatus.GOING) Icons.Rounded.Check else null,
-                        onClick = { onRsvp(RsvpStatus.GOING) }
+                        onClick = { onRsvp(RsvpStatus.GOING) },
+                        modifier = Modifier.testTag("event_rsvp_going_${event.id}")
                     )
                     KithTonalPill(
                         text = "Maybe (${event.maybeUids.size})",
                         selected = myStatus == RsvpStatus.MAYBE,
-                        onClick = { onRsvp(RsvpStatus.MAYBE) }
+                        onClick = { onRsvp(RsvpStatus.MAYBE) },
+                        modifier = Modifier.testTag("event_rsvp_maybe_${event.id}")
                     )
                     KithTonalPill(
                         text = "Can't",
                         selected = myStatus == RsvpStatus.DECLINED,
-                        onClick = { onRsvp(RsvpStatus.DECLINED) }
+                        onClick = { onRsvp(RsvpStatus.DECLINED) },
+                        modifier = Modifier.testTag("event_rsvp_declined_${event.id}")
                     )
                 }
             }
@@ -2149,49 +2206,138 @@ private fun EventCard(
             var showMoreTools by remember(event.id) { mutableStateOf(false) }
             HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    KithTonalPill(
-                        text = "List (${event.checklistItems.size})",
-                        icon = Icons.Rounded.Checklist,
-                        onClick = onOpenChecklist
-                    )
-                    if (status == EventStatus.CONFIRMED || event.wrappedUp) {
+            val showOnMyWay = status == EventStatus.CONFIRMED && !event.wrappedUp
+            val liveEta = remember(myCoords, event.latitude, event.longitude, defaultTravelMode) {
+                val elat = event.latitude
+                val elng = event.longitude
+                if (myCoords != null && elat != null && elng != null) {
+                    TravelTimeHelper.formatEta(myCoords.first, myCoords.second, elat, elng, defaultTravelMode)
+                } else null
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showOnMyWay) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = { onSendOnMyWayPing(liveEta) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("event_on_my_way_button_${event.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Directions,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (liveEta != null) "On my way · $liveEta" else "On my way",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { showMoreTools = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("plan_more_actions_${event.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More plan actions",
+                                tint = if (showMoreTools) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        KithTonalPill(
+                            text = "List (${event.checklistItems.size})",
+                            icon = Icons.Rounded.Checklist,
+                            onClick = onOpenChecklist
+                        )
                         KithTonalPill(
                             text = "Album ($cameraRollCount/12)",
                             icon = Icons.Rounded.PhotoCamera,
                             onClick = onOpenCameraRoll,
                             modifier = Modifier.testTag("event_camera_roll_button_${event.id}")
                         )
-                    } else {
-                        KithTonalPill(
-                            text = "Share",
-                            icon = Icons.AutoMirrored.Rounded.Send,
-                            onClick = onShareToChat
-                        )
+                        if (cat == EventCategory.TRIP) {
+                            val stopCount = event.itineraryEntries.size
+                            KithTonalPill(
+                                text = if (stopCount > 0) "Itinerary ($stopCount)" else "Itinerary",
+                                icon = Icons.Rounded.Map,
+                                onClick = onOpenItinerary,
+                                modifier = Modifier.testTag("event_itinerary_button_${event.id}")
+                            )
+                        }
                     }
-                }
-                IconButton(
-                    onClick = { showMoreTools = true },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("plan_more_actions_${event.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "More plan actions",
-                        tint = if (showMoreTools) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            KithTonalPill(
+                                text = "List (${event.checklistItems.size})",
+                                icon = Icons.Rounded.Checklist,
+                                onClick = onOpenChecklist
+                            )
+                            if (event.wrappedUp) {
+                                KithTonalPill(
+                                    text = "Album ($cameraRollCount/12)",
+                                    icon = Icons.Rounded.PhotoCamera,
+                                    onClick = onOpenCameraRoll,
+                                    modifier = Modifier.testTag("event_camera_roll_button_${event.id}")
+                                )
+                            } else {
+                                KithTonalPill(
+                                    text = "Share",
+                                    icon = Icons.AutoMirrored.Rounded.Send,
+                                    onClick = onShareToChat
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { showMoreTools = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("plan_more_actions_${event.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More plan actions",
+                                tint = if (showMoreTools) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 

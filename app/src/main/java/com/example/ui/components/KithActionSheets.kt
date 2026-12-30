@@ -6,6 +6,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -65,7 +68,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -138,20 +143,34 @@ fun <T> FloatingDarkNavBar(
                     val isSelected = item.value == selected
                     val bg by animateColorAsState(
                         targetValue = if (isSelected) ext.navBarActiveBg else Color.Transparent,
-                        animationSpec = tween(if (reducedMotion) 0 else 115),
+                        animationSpec = if (reducedMotion) tween(0) else spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
                         label = "nav_pill_bg"
                     )
                     val tint by animateColorAsState(
                         targetValue = if (isSelected) ext.navBarActiveContent else ext.navBarInactiveContent,
-                        animationSpec = tween(if (reducedMotion) 0 else 115),
+                        animationSpec = if (reducedMotion) tween(0) else spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
                         label = "nav_pill_tint"
+                    )
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1.08f else 1f,
+                        animationSpec = if (reducedMotion) tween(0) else spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "nav_icon_scale"
                     )
                     val interactionSource = remember { MutableInteractionSource() }
 
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .kithPressScale(interactionSource, pressedScale = 0.94f)
+                            .kithPressScale(interactionSource, pressedScale = 0.93f)
                             .clip(CircleShape)
                             .background(bg)
                             .clickable(
@@ -175,12 +194,27 @@ fun <T> FloatingDarkNavBar(
                                 imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                                 contentDescription = item.label,
                                 tint = tint,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
                             )
                             AnimatedVisibility(
                                 visible = isSelected,
-                                enter = if (reducedMotion) fadeIn(tween(0)) else expandHorizontally(tween(140)) + fadeIn(tween(120)),
-                                exit = if (reducedMotion) fadeOut(tween(0)) else shrinkHorizontally(tween(110)) + fadeOut(tween(80))
+                                enter = if (reducedMotion) fadeIn(tween(0)) else expandHorizontally(
+                                    animationSpec = spring<IntSize>(
+                                        dampingRatio = 0.78f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ) + fadeIn(tween(140)),
+                                exit = if (reducedMotion) fadeOut(tween(0)) else shrinkHorizontally(
+                                    animationSpec = spring<IntSize>(
+                                        dampingRatio = 0.9f,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                ) + fadeOut(tween(90))
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Spacer(modifier = Modifier.width(6.dp))

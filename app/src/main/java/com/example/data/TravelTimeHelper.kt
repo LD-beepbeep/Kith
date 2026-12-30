@@ -49,4 +49,11 @@ object TravelTimeHelper {
 
     fun formatDistance(km: Double): String =
         if (km < 1.0) "${(km * 1000).roundToInt()} m" else String.format(java.util.Locale.US, "%.1f km", km)
+
+    fun buildOnMyWayMessage(eventTitle: String, etaText: String?): String =
+        if (!etaText.isNullOrBlank()) "On my way to $eventTitle · ETA $etaText"
+        else "On my way to $eventTitle"
 }
+
+fun buildOnMyWayMessage(eventTitle: String, etaText: String?): String =
+    TravelTimeHelper.buildOnMyWayMessage(eventTitle, etaText)

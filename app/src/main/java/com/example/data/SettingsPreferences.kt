@@ -43,7 +43,8 @@ data class KithUserSettings(
     val customPlanTemplatesRaw: String = "",
     val groupBurstAlerts: Boolean = true,
     val onlyMentionsInGroups: Boolean = false,
-    val showDecemberRecap: Boolean = true
+    val showDecemberRecap: Boolean = true,
+    val lockedChatThreadIds: Set<String> = emptySet()
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -78,6 +79,7 @@ class SettingsPreferences(private val context: Context) {
         val GROUP_BURST_ALERTS = booleanPreferencesKey("group_burst_alerts")
         val ONLY_MENTIONS_IN_GROUPS = booleanPreferencesKey("only_mentions_in_groups")
         val SHOW_DECEMBER_RECAP = booleanPreferencesKey("show_december_recap")
+        val LOCKED_CHAT_IDS = stringPreferencesKey("locked_chat_ids_csv")
     }
 
     val settingsFlow: Flow<KithUserSettings> = context.kithSettingsDataStore.data.map { prefs ->
@@ -111,7 +113,8 @@ class SettingsPreferences(private val context: Context) {
             customPlanTemplatesRaw = prefs[Keys.CUSTOM_PLAN_TEMPLATES_RAW] ?: "",
             groupBurstAlerts = prefs[Keys.GROUP_BURST_ALERTS] ?: true,
             onlyMentionsInGroups = prefs[Keys.ONLY_MENTIONS_IN_GROUPS] ?: false,
-            showDecemberRecap = prefs[Keys.SHOW_DECEMBER_RECAP] ?: true
+            showDecemberRecap = prefs[Keys.SHOW_DECEMBER_RECAP] ?: true,
+            lockedChatThreadIds = decodeList(prefs[Keys.LOCKED_CHAT_IDS]).toSet()
         )
     }
 
@@ -243,6 +246,16 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun setShowDecemberRecap(enabled: Boolean) {
         context.kithSettingsDataStore.edit { it[Keys.SHOW_DECEMBER_RECAP] = enabled }
+    }
+
+    suspend fun setChatLocked(threadId: String, locked: Boolean) {
+        val clean = threadId.trim()
+        if (clean.isBlank()) return
+        context.kithSettingsDataStore.edit { prefs ->
+            val current = decodeList(prefs[Keys.LOCKED_CHAT_IDS]).toMutableSet()
+            if (locked) current.add(clean) else current.remove(clean)
+            prefs[Keys.LOCKED_CHAT_IDS] = encodeList(current.toList().sorted())
+        }
     }
 
     private fun encodeList(items: List<String>): String =

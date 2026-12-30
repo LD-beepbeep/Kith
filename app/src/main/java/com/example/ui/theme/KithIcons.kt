@@ -7,6 +7,7 @@ import androidx.compose.material.icons.rounded.BeachAccess
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ConfirmationNumber
@@ -122,7 +123,7 @@ object KithIcons {
             "leaf", "headphones", "camera", "coffee", "night", "vinyl", "terrain", "radio",
             "spark", "compass", "supper", "film", "hiking", "book", "games", "music",
             "heart", "fire", "laugh", "thumbs", "cheers", "celebrate", "dinner", "concert", "outdoors",
-            "movie", "trip", "hangout", "restaurant", "venue", "holiday", "wishlist",
+            "movie", "trip", "hangout", "other", "restaurant", "venue", "holiday", "wishlist",
             "favorite", "birthday", "festival", "school", "milestone" -> trimmed
             else -> when {
                 trimmed.contains("vinyl", ignoreCase = true) -> "vinyl"
@@ -166,6 +167,7 @@ object KithIcons {
             "festival" -> Icons.Rounded.Festival
             "celebrate", "milestone" -> Icons.Rounded.Celebration
             "hangout" -> Icons.Rounded.Groups
+            "other" -> Icons.Rounded.Category
             else -> Icons.Rounded.Place
         }
     }

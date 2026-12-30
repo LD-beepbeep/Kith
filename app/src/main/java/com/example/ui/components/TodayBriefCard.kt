@@ -64,7 +64,8 @@ fun TodayBriefCard(
     onOpenPlans: (section: String) -> Unit,
     onScrollToPosts: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenFriendBirthday: (UpcomingBirthday) -> Unit = { onOpenPlans("COUNTDOWNS") }
+    onOpenFriendBirthday: (UpcomingBirthday) -> Unit = { onOpenPlans("COUNTDOWNS") },
+    trailingHeaderAction: (@Composable () -> Unit)? = null
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
     val dateHeader = rememberDateHeader()
@@ -117,16 +118,19 @@ fun TodayBriefCard(
                         )
                     }
                 }
-                if (!snapshot.isQuietDay) {
-                    IconButton(
-                        onClick = { expanded = !expanded },
-                        modifier = Modifier.testTag("today_brief_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (expanded) "Collapse today brief" else "Expand today brief",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    trailingHeaderAction?.invoke()
+                    if (!snapshot.isQuietDay) {
+                        IconButton(
+                            onClick = { expanded = !expanded },
+                            modifier = Modifier.testTag("today_brief_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (expanded) "Collapse today brief" else "Expand today brief",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

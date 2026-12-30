@@ -102,10 +102,20 @@ data class CheckInHistoryEntry(
     val epochMs: Long,
     val note: String = ""
 ) {
+    fun isAuto(): Boolean = note.equals(AUTO_CHECKIN_NOTE, ignoreCase = true)
+
+    fun displayNote(): String = when {
+        isAuto() -> "Automatic check-in"
+        note.equals("Checked in nearby", ignoreCase = true) -> ""
+        else -> note
+    }
+
     fun encode(): String = listOf(label, latitude.toString(), longitude.toString(), epochMs.toString(), note)
         .joinToString("\u001F") { it.replace("\u001F", " ").trim() }
 
     companion object {
+        const val AUTO_CHECKIN_NOTE = "Auto check-in"
+
         fun decode(raw: String): CheckInHistoryEntry? {
             val parts = raw.split("\u001F")
             val label = parts.getOrNull(0)?.trim().orEmpty()
@@ -121,6 +131,16 @@ data class CheckInHistoryEntry(
                 note = parts.getOrNull(4).orEmpty().trim()
             )
         }
+    }
+}
+
+fun formatStarRating(value: Number): String {
+    val d = value.toDouble()
+    val rounded = kotlin.math.round(d * 10.0) / 10.0
+    return if (rounded % 1.0 == 0.0) {
+        rounded.toInt().toString()
+    } else {
+        String.format(java.util.Locale.US, "%.1f", rounded)
     }
 }
 
@@ -166,6 +186,308 @@ data class PlanExpense(
     }
 }
 
+data class DailySongEntry(
+    val dayKey: String,
+    val title: String,
+    val artist: String,
+    val spotifyUrl: String = "",
+    val artUrl: String = "",
+    val note: String = ""
+) {
+    fun encode(): String {
+        fun clean(s: String, maxLen: Int) = s.replace("|", " ").replace("\n", " ").trim().take(maxLen)
+        return listOf(
+            clean(dayKey, 16),
+            clean(title, 90),
+            clean(artist, 70),
+            clean(spotifyUrl, 240),
+            clean(artUrl, 240),
+            clean(note, 80)
+        ).joinToString("|")
+    }
+
+    fun isForDay(targetDayKey: String): Boolean = dayKey == targetDayKey && title.isNotBlank()
+
+    companion object {
+        fun todayKey(nowMs: Long = System.currentTimeMillis()): String =
+            dayKeyOffset(daysAgo = 0, nowMs = nowMs)
+
+        fun dayKeyOffset(daysAgo: Int, nowMs: Long = System.currentTimeMillis()): String {
+            val cal = java.util.Calendar.getInstance().apply {
+                timeInMillis = nowMs
+                add(java.util.Calendar.DAY_OF_YEAR, -daysAgo)
+            }
+            return "%04d-%02d-%02d".format(
+                java.util.Locale.US,
+                cal.get(java.util.Calendar.YEAR),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.DAY_OF_MONTH)
+            )
+        }
+
+        fun recentDayKeys(days: Int = 3, nowMs: Long = System.currentTimeMillis()): List<String> =
+            (0 until days.coerceAtLeast(1)).map { dayKeyOffset(it, nowMs) }
+
+        fun daySectionLabel(dayKey: String, nowMs: Long = System.currentTimeMillis()): String {
+            if (dayKey == dayKeyOffset(0, nowMs)) return "Today"
+            if (dayKey == dayKeyOffset(1, nowMs)) return "Yesterday"
+            val parts = dayKey.split("-")
+            if (parts.size == 3) {
+                val year = parts[0].toIntOrNull()
+                val month = parts[1].toIntOrNull()
+                val day = parts[2].toIntOrNull()
+                if (year != null && month != null && day != null && month in 1..12) {
+                    val cal = java.util.Calendar.getInstance().apply {
+                        set(java.util.Calendar.YEAR, year)
+                        set(java.util.Calendar.MONTH, month - 1)
+                        set(java.util.Calendar.DAY_OF_MONTH, day)
+                    }
+                    return java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(cal.time)
+                }
+            }
+            return dayKey
+        }
+
+        fun mergeHistory(
+            existingRaw: List<String>,
+            existingLegacy: String?,
+            newEntry: DailySongEntry?,
+            nowMs: Long = System.currentTimeMillis(),
+            maxDays: Int = 3
+        ): List<String> {
+            val allowedKeys = recentDayKeys(maxDays, nowMs).toSet()
+            val today = dayKeyOffset(0, nowMs)
+            val byDay = linkedMapOf<String, DailySongEntry>()
+            (existingRaw + listOfNotNull(existingLegacy))
+                .mapNotNull { decode(it) }
+                .filter { it.dayKey in allowedKeys && it.title.isNotBlank() }
+                .forEach { byDay.putIfAbsent(it.dayKey, it) }
+            if (newEntry != null && newEntry.title.isNotBlank()) {
+                byDay[newEntry.dayKey] = newEntry
+            } else {
+                byDay.remove(today)
+            }
+            return byDay.values
+                .sortedByDescending { it.dayKey }
+                .take(maxDays.coerceAtLeast(1))
+                .map { it.encode() }
+        }
+
+        fun decode(raw: String?): DailySongEntry? {
+            if (raw.isNullOrBlank()) return null
+            val parts = raw.split("|")
+            if (parts.size < 3) return null
+            val day = parts[0].trim()
+            val title = parts[1].trim()
+            if (day.isBlank() || title.isBlank()) return null
+            return DailySongEntry(
+                dayKey = day,
+                title = title,
+                artist = parts.getOrNull(2).orEmpty().trim(),
+                spotifyUrl = parts.getOrNull(3).orEmpty().trim(),
+                artUrl = parts.getOrNull(4).orEmpty().trim(),
+                note = parts.getOrNull(5).orEmpty().trim()
+            )
+        }
+    }
+}
+
+data class SpinningSyncSnapshot(
+    val spinningTracks: List<String> = emptyList(),
+    val nowSpinningTitle: String? = null,
+    val nowSpinningArtist: String? = null,
+    val nowSpinningUrl: String? = null,
+    val nowSpinningArtUrl: String? = null
+) {
+    val hasAny: Boolean
+        get() = spinningTracks.isNotEmpty() || !nowSpinningTitle.isNullOrBlank()
+
+    fun toFirestoreMap(): Map<String, Any> = buildMap {
+        val cleanTracks = spinningTracks.mapNotNull { SpinningTrackItem.decode(it) }.take(12)
+        if (cleanTracks.isNotEmpty()) {
+            put("spinningTracks", cleanTracks.map { it.encode() })
+            val first = cleanTracks.first()
+            put("nowSpinningTitle", first.title.trim().take(100))
+            if (first.artist.isNotBlank()) put("nowSpinningArtist", first.artist.trim().take(80))
+            if (first.url.isNotBlank()) put("nowSpinningUrl", first.url.trim().take(300))
+            if (first.artUrl.isNotBlank()) put("nowSpinningArtUrl", first.artUrl.trim().take(400))
+        } else if (!nowSpinningTitle.isNullOrBlank()) {
+            put("nowSpinningTitle", nowSpinningTitle.trim().take(100))
+            nowSpinningArtist?.trim()?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtist", it.take(80)) }
+            nowSpinningUrl?.trim()?.takeIf { it.isNotBlank() }?.let { put("nowSpinningUrl", it.take(300)) }
+            nowSpinningArtUrl?.trim()?.takeIf { it.isNotBlank() }?.let { put("nowSpinningArtUrl", it.take(400)) }
+            put(
+                "spinningTracks",
+                listOf(
+                    SpinningTrackItem(
+                        title = nowSpinningTitle.trim().take(100),
+                        artist = nowSpinningArtist.orEmpty().trim().take(80),
+                        url = nowSpinningUrl.orEmpty().trim().take(300),
+                        artUrl = nowSpinningArtUrl.orEmpty().trim().take(400)
+                    ).encode()
+                )
+            )
+        }
+    }
+
+    companion object {
+        fun resolve(account: UserAccount?, existingMembers: List<CircleMember>): SpinningSyncSnapshot {
+            val memberBest = existingMembers
+                .filter { it.parsedSpinningTracks().isNotEmpty() }
+                .maxByOrNull { it.updatedAt?.toDate()?.time ?: 0L }
+
+            val accountTracks = account?.spinningTracks.orEmpty().mapNotNull { SpinningTrackItem.decode(it) }
+            val memberTracks = memberBest?.parsedSpinningTracks().orEmpty()
+
+            val chosenTracks = when {
+                memberTracks.isNotEmpty() && accountTracks.isEmpty() -> memberTracks
+                accountTracks.isNotEmpty() && memberTracks.isEmpty() -> accountTracks
+                memberTracks.isNotEmpty() && accountTracks.isNotEmpty() -> {
+                    val memberUpdatedMs = memberBest?.updatedAt?.toDate()?.time ?: 0L
+                    val accountUpdatedMs = account?.updatedAt?.toDate()?.time ?: 0L
+                    if (memberUpdatedMs > accountUpdatedMs) memberTracks else accountTracks
+                }
+                else -> emptyList()
+            }
+
+            if (chosenTracks.isNotEmpty()) {
+                val first = chosenTracks.first()
+                return SpinningSyncSnapshot(
+                    spinningTracks = chosenTracks.take(12).map { it.encode() },
+                    nowSpinningTitle = first.title.trim().take(100),
+                    nowSpinningArtist = first.artist.trim().takeIf { it.isNotBlank() }?.take(80),
+                    nowSpinningUrl = first.url.trim().takeIf { it.isNotBlank() }?.take(300),
+                    nowSpinningArtUrl = first.artUrl.trim().takeIf { it.isNotBlank() }?.take(400)
+                )
+            }
+
+            val legacyTitle = account?.nowSpinningTitle?.trim()?.takeIf { it.isNotBlank() }
+                ?: memberBest?.nowSpinningTitle?.trim()?.takeIf { it.isNotBlank() }
+            return if (legacyTitle != null) {
+                val useAccount = !account?.nowSpinningTitle.isNullOrBlank()
+                SpinningSyncSnapshot(
+                    nowSpinningTitle = legacyTitle.take(100),
+                    nowSpinningArtist = (if (useAccount) account?.nowSpinningArtist else memberBest?.nowSpinningArtist)?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    nowSpinningUrl = (if (useAccount) account?.nowSpinningUrl else memberBest?.nowSpinningUrl)?.trim()?.takeIf { it.isNotBlank() }?.take(300),
+                    nowSpinningArtUrl = (if (useAccount) account?.nowSpinningArtUrl else memberBest?.nowSpinningArtUrl)?.trim()?.takeIf { it.isNotBlank() }?.take(400)
+                )
+            } else {
+                SpinningSyncSnapshot()
+            }
+        }
+    }
+}
+
+data class PlanBringSlot(
+    val id: String,
+    val label: String,
+    val claimedByUid: String = "",
+    val claimedByName: String = ""
+) {
+    val isClaimed: Boolean get() = claimedByUid.isNotBlank()
+
+    fun encode(): String {
+        fun clean(s: String, maxLen: Int) = s.replace("|", " ").replace("\n", " ").trim().take(maxLen)
+        return listOf(clean(id, 32), clean(label, 60), clean(claimedByUid, 64), clean(claimedByName, 40)).joinToString("|")
+    }
+
+    companion object {
+        fun decode(raw: String): PlanBringSlot? {
+            val parts = raw.split("|")
+            if (parts.size < 2) return null
+            val label = parts[1].trim()
+            if (label.isBlank()) return null
+            return PlanBringSlot(
+                id = parts[0].trim().ifBlank { java.util.UUID.randomUUID().toString().take(8) },
+                label = label,
+                claimedByUid = parts.getOrNull(2).orEmpty().trim(),
+                claimedByName = parts.getOrNull(3).orEmpty().trim()
+            )
+        }
+    }
+}
+
+data class PlanCarpoolRide(
+    val id: String,
+    val driverUid: String,
+    val driverName: String,
+    val departureLabel: String,
+    val totalSeats: Int,
+    val riderUids: List<String> = emptyList()
+) {
+    fun seatsLeft(): Int = (totalSeats - riderUids.size).coerceAtLeast(0)
+
+    fun encode(): String {
+        fun clean(s: String, maxLen: Int) = s.replace("|", " ").replace(",", " ").replace("\n", " ").trim().take(maxLen)
+        return listOf(
+            clean(id, 32),
+            clean(driverUid, 64),
+            clean(driverName, 40),
+            clean(departureLabel, 60),
+            totalSeats.coerceIn(1, 8).toString(),
+            riderUids.distinct().take(8).joinToString(",")
+        ).joinToString("|")
+    }
+
+    companion object {
+        fun decode(raw: String): PlanCarpoolRide? {
+            val parts = raw.split("|")
+            if (parts.size < 5) return null
+            val driverUid = parts[1].trim()
+            if (driverUid.isBlank()) return null
+            val seats = parts[4].toIntOrNull()?.coerceIn(1, 8) ?: return null
+            val riders = parts.getOrNull(5).orEmpty().split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            return PlanCarpoolRide(
+                id = parts[0].trim().ifBlank { java.util.UUID.randomUUID().toString().take(8) },
+                driverUid = driverUid,
+                driverName = parts[2].trim().ifBlank { "Driver" },
+                departureLabel = parts[3].trim(),
+                totalSeats = seats,
+                riderUids = riders
+            )
+        }
+    }
+}
+
+data class TripItineraryStop(
+    val id: String,
+    val dayNumber: Int,
+    val timeLabel: String,
+    val title: String,
+    val locationLabel: String = "",
+    val addedByUid: String = ""
+) {
+    fun encode(): String {
+        fun clean(s: String, maxLen: Int) = s.replace("|", " ").replace("\n", " ").trim().take(maxLen)
+        return listOf(
+            clean(id, 32),
+            dayNumber.coerceIn(1, 30).toString(),
+            clean(timeLabel, 16),
+            clean(title, 60),
+            clean(locationLabel, 80),
+            clean(addedByUid, 64)
+        ).joinToString("|")
+    }
+
+    companion object {
+        fun decode(raw: String): TripItineraryStop? {
+            val parts = raw.split("|")
+            if (parts.size < 4) return null
+            val day = parts[1].toIntOrNull()?.coerceIn(1, 30) ?: return null
+            val title = parts[3].trim()
+            if (title.isBlank()) return null
+            return TripItineraryStop(
+                id = parts[0].trim().ifBlank { java.util.UUID.randomUUID().toString().take(8) },
+                dayNumber = day,
+                timeLabel = parts[2].trim(),
+                title = title,
+                locationLabel = parts.getOrNull(4).orEmpty().trim(),
+                addedByUid = parts.getOrNull(5).orEmpty().trim()
+            )
+        }
+    }
+}
+
 data class DebtBalance(
     val otherUid: String,
     val otherName: String,
@@ -179,7 +501,8 @@ enum class EventCategory(val label: String, val iconKey: String) {
     OUTDOORS("Outdoors", "outdoors"),
     MOVIE("Film", "movie"),
     TRIP("Trip", "trip"),
-    HANGOUT("Hangout", "hangout");
+    HANGOUT("Hangout", "hangout"),
+    OTHER("Other", "other");
 
     companion object {
         fun fromRaw(raw: String?): EventCategory =
@@ -323,6 +646,8 @@ data class CircleMember(
     val nowSpinningUrl: String? = null,
     val nowSpinningArtUrl: String? = null,
     val spinningTracks: List<String> = emptyList(),
+    val dailySongEntry: String? = null,
+    val dailySongHistory: List<String> = emptyList(),
     val locationLabel: String? = null,
     val locationNote: String? = null,
     val latitude: Double? = null,
@@ -347,6 +672,24 @@ data class CircleMember(
 ) {
     fun isFreeNow(nowMs: Long = System.currentTimeMillis()): Boolean =
         (freeUntilEpochMs ?: 0L) > nowMs
+
+    fun parsedDailySong(dayKey: String = DailySongEntry.todayKey()): DailySongEntry? =
+        parsedDailySongsLastDays(days = 7, nowMs = System.currentTimeMillis())
+            .firstOrNull { it.isForDay(dayKey) }
+            ?: DailySongEntry.decode(dailySongEntry)?.takeIf { it.isForDay(dayKey) }
+
+    fun parsedDailySongsLastDays(
+        days: Int = 3,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<DailySongEntry> {
+        val allowed = DailySongEntry.recentDayKeys(days, nowMs).toSet()
+        val byDay = linkedMapOf<String, DailySongEntry>()
+        (dailySongHistory + listOfNotNull(dailySongEntry))
+            .mapNotNull { DailySongEntry.decode(it) }
+            .filter { it.dayKey in allowed && it.title.isNotBlank() }
+            .forEach { byDay.putIfAbsent(it.dayKey, it) }
+        return byDay.values.sortedByDescending { it.dayKey }.take(days.coerceAtLeast(1))
+    }
 
     fun parsedSpinningTracks(): List<SpinningTrackItem> {
         val list = spinningTracks.mapNotNull { SpinningTrackItem.decode(it) }
@@ -766,6 +1109,9 @@ data class CircleEvent(
     val declinedUids: List<String> = emptyList(),
     val checklistItems: List<String> = emptyList(),
     val expenseEntries: List<String> = emptyList(),
+    val bringEntries: List<String> = emptyList(),
+    val carpoolEntries: List<String> = emptyList(),
+    val itineraryEntries: List<String> = emptyList(),
     val recurrenceRule: String = "NONE",
     val wrappedUp: Boolean = false,
     val memoryNote: String? = null,
@@ -784,6 +1130,16 @@ data class CircleEvent(
 
     fun parsedExpenses(): List<PlanExpense> =
         expenseEntries.mapNotNull { PlanExpense.decode(it) }
+
+    fun parsedBringSlots(): List<PlanBringSlot> =
+        bringEntries.mapNotNull { PlanBringSlot.decode(it) }
+
+    fun parsedCarpoolRides(): List<PlanCarpoolRide> =
+        carpoolEntries.mapNotNull { PlanCarpoolRide.decode(it) }
+
+    fun parsedItineraryStops(): List<TripItineraryStop> =
+        itineraryEntries.mapNotNull { TripItineraryStop.decode(it) }
+            .sortedWith(compareBy<TripItineraryStop> { it.dayNumber }.thenBy { it.timeLabel })
 
     fun votesForDate(epochMs: Long): List<String> {
         val prefix = "${epochMs}|"

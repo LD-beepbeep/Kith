@@ -20,6 +20,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -117,6 +118,7 @@ import com.example.data.DeviceContextHelper
 import com.example.data.TravelTimeHelper
 import com.example.data.WeatherForecast
 import com.example.data.model.ChatThread
+import com.example.data.model.CheckInHistoryEntry
 import com.example.data.model.CircleEvent
 import com.example.data.model.CircleMember
 import com.example.data.model.CirclePlace
@@ -1850,33 +1852,91 @@ fun MapScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                val myCoords = remember(space.currentMember) {
+                    val m = space.currentMember
+                    val lat = m?.latitude ?: m?.homeLat
+                    val lng = m?.longitude ?: m?.homeLng
+                    if (lat != null && lng != null) lat to lng else null
+                }
+                val friendCoords = remember(freshFriend) {
+                    val lat = if (freshFriend.locationSharing) freshFriend.latitude else null
+                    val lng = if (freshFriend.locationSharing) freshFriend.longitude else null
+                    if (lat != null && lng != null) lat to lng else null
+                }
+                val etaText = remember(myCoords, friendCoords, freshFriend.userId, currentUserId, defaultTravelMode) {
+                    if (myCoords != null && friendCoords != null && freshFriend.userId != currentUserId) {
+                        TravelTimeHelper.formatEta(
+                            myCoords.first, myCoords.second, friendCoords.first, friendCoords.second, defaultTravelMode
+                        )
+                    } else null
+                }
+                val customLocationNote = remember(freshFriend.locationNote) {
+                    freshFriend.locationNote
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() && !it.equals("Checked in nearby", ignoreCase = true) }
+                }
+
+                // Refined Header
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     FriendAvatarBubble(
                         iconKey = freshFriend.avatarEmoji,
                         photoB64 = freshFriend.avatarPhotoB64,
-                        size = 56.dp,
+                        size = 58.dp,
                         isFreeNow = freshFriend.isFreeNow()
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(freshFriend.displayName, style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            text = if (freshFriend.locationSharing && !freshFriend.locationLabel.isNullOrBlank()) {
-                                "${freshFriend.locationLabel} · ${formatRelativeTime(freshFriend.locationUpdatedAt)}"
-                            } else {
-                                freshFriend.handle
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = freshFriend.displayName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (freshFriend.locationSharing && !freshFriend.locationLabel.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(extColors.sageInk)
+                                )
+                                Text(
+                                    text = freshFriend.locationLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
+                            Text(
+                                text = "Updated ${formatRelativeTime(freshFriend.locationUpdatedAt)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 1
+                            )
+                        } else {
+                            Text(
+                                text = freshFriend.handle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
-                if (freshFriend.isFreeNow() || batteryLabel != null) {
+                // Compact Status Pills (Free / Battery / ETA)
+                if (freshFriend.isFreeNow() || batteryLabel != null || etaText != null) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1889,96 +1949,27 @@ fun MapScreen(
                         if (batteryLabel != null) {
                             BatteryBadgePill(label = batteryLabel)
                         }
-                    }
-                }
-
-                if (!freshFriend.locationNote.isNullOrBlank()) {
-                    Text("\"${freshFriend.locationNote}\"", style = MaterialTheme.typography.bodyLarge)
-                }
-
-                val myCoords = remember(space.currentMember) {
-                    val m = space.currentMember
-                    val lat = m?.latitude ?: m?.homeLat
-                    val lng = m?.longitude ?: m?.homeLng
-                    if (lat != null && lng != null) lat to lng else null
-                }
-                val friendCoords = remember(freshFriend) {
-                    val lat = if (freshFriend.locationSharing) freshFriend.latitude else null
-                    val lng = if (freshFriend.locationSharing) freshFriend.longitude else null
-                    if (lat != null && lng != null) lat to lng else null
-                }
-                if (myCoords != null && friendCoords != null && freshFriend.userId != currentUserId) {
-                    val eta = com.example.data.TravelTimeHelper.formatEta(
-                        myCoords.first, myCoords.second, friendCoords.first, friendCoords.second, defaultTravelMode
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = extColors.sageBg,
-                        modifier = Modifier.padding(top = 2.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Rounded.Directions, contentDescription = null, tint = extColors.sageInk, modifier = Modifier.size(14.dp))
-                            Text(eta, style = MaterialTheme.typography.labelMedium, color = extColors.sageInk)
-                        }
-                    }
-                }
-
-                val history = remember(freshFriend.checkInHistory) {
-                    freshFriend.parsedCheckInHistory().take(5)
-                }
-                if (history.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Recent check-ins", style = MaterialTheme.typography.labelLarge)
-                        history.forEach { entry ->
+                        if (etaText != null) {
                             Surface(
-                                onClick = {
-                                    DeviceContextHelper.openNavigation(
-                                        context,
-                                        entry.latitude,
-                                        entry.longitude,
-                                        entry.label
-                                    )
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.fillMaxWidth()
+                                shape = CircleShape,
+                                color = extColors.sageBg
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = entry.label,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val minsAgo = ((System.currentTimeMillis() - entry.epochMs) / 60_000L).coerceAtLeast(0L)
-                                        val ago = when {
-                                            minsAgo < 2 -> "just now"
-                                            minsAgo < 60 -> "${minsAgo}m ago"
-                                            minsAgo < 1440 -> "${minsAgo / 60}h ago"
-                                            else -> "${minsAgo / 1440}d ago"
-                                        }
-                                        Text(
-                                            text = if (entry.note.isNotBlank()) "$ago · ${entry.note}" else ago,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
                                     Icon(
                                         Icons.Rounded.Directions,
-                                        contentDescription = "Navigate to check-in",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
+                                        contentDescription = null,
+                                        tint = extColors.sageInk,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = etaText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = extColors.sageInk,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -1986,8 +1977,312 @@ fun MapScreen(
                     }
                 }
 
+                // Custom status note card (suppresses generic default "Checked in nearby")
+                if (customLocationNote != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "\"$customLocationNote\"",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
+                // Non-truncating icon-above-label quick-action tiles
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (freshFriend.latitude != null && freshFriend.longitude != null) {
+                        Surface(
+                            onClick = {
+                                DeviceContextHelper.openNavigation(
+                                    context,
+                                    freshFriend.latitude,
+                                    freshFriend.longitude,
+                                    freshFriend.locationLabel ?: freshFriend.displayName
+                                )
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(64.dp)
+                                .testTag("location_sheet_directions_button")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Directions, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Directions",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    if (freshFriend.userId != currentUserId) {
+                        Surface(
+                            onClick = {
+                                selectedFriend = null
+                                onStartDm(freshFriend)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(64.dp)
+                                .testTag("location_sheet_message_button")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Message",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            selectedFriend = null
+                            onOpenFriendProfile(freshFriend)
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(64.dp)
+                            .testTag("location_sheet_profile_button")
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Profile",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                // Unified check-in timeline (always surfaces live automatic check-in at top)
+                val timelineEntries = remember(
+                    freshFriend.checkInHistory,
+                    freshFriend.locationSharing,
+                    freshFriend.locationLabel,
+                    freshFriend.latitude,
+                    freshFriend.longitude,
+                    freshFriend.locationUpdatedAt
+                ) {
+                    val saved = freshFriend.parsedCheckInHistory()
+                    val liveLabel = freshFriend.locationLabel?.trim().orEmpty()
+                    val liveLat = freshFriend.latitude
+                    val liveLng = freshFriend.longitude
+                    val liveEpoch = freshFriend.locationUpdatedAt?.toDate()?.time
+                    val merged = if (freshFriend.locationSharing && liveLabel.isNotBlank() && liveLat != null && liveLng != null && liveEpoch != null) {
+                        val alreadyTop = saved.firstOrNull()?.let { top ->
+                            top.label.equals(liveLabel, ignoreCase = true) &&
+                                kotlin.math.abs(top.epochMs - liveEpoch) < 10 * 60_000L
+                        } == true
+                        if (alreadyTop) saved
+                        else listOf(
+                            CheckInHistoryEntry(
+                                label = liveLabel,
+                                latitude = liveLat,
+                                longitude = liveLng,
+                                epochMs = liveEpoch,
+                                note = CheckInHistoryEntry.AUTO_CHECKIN_NOTE
+                            )
+                        ) + saved
+                    } else {
+                        saved
+                    }
+                    merged.take(5)
+                }
+
+                if (timelineEntries.isNotEmpty()) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("location_checkin_timeline")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Recent check-ins",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${timelineEntries.size} saved",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                timelineEntries.forEachIndexed { idx, entry ->
+                                    val isLatest = idx == 0
+                                    val isAutoEntry = entry.isAuto()
+                                    val cleanNote = entry.displayNote()
+                                    val minsAgo = ((System.currentTimeMillis() - entry.epochMs) / 60_000L).coerceAtLeast(0L)
+                                    val ago = when {
+                                        minsAgo < 2 -> "Just now"
+                                        minsAgo < 60 -> "${minsAgo}m ago"
+                                        minsAgo < 1440 -> "${minsAgo / 60}h ago"
+                                        else -> "${minsAgo / 1440}d ago"
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                DeviceContextHelper.openNavigation(
+                                                    context,
+                                                    entry.latitude,
+                                                    entry.longitude,
+                                                    entry.label
+                                                )
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                                            .testTag("checkin_row_$idx"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        // Timeline indicator
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isLatest) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isAutoEntry) Icons.Rounded.MyLocation else Icons.Rounded.Place,
+                                                contentDescription = null,
+                                                tint = if (isLatest) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = entry.label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (isLatest) FontWeight.SemiBold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = ago,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isLatest) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = if (isAutoEntry) extColors.sageBg
+                                                    else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                                ) {
+                                                    Text(
+                                                        text = if (isAutoEntry) "Auto" else "Check-in",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isAutoEntry) extColors.sageInk
+                                                        else MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                if (!isAutoEntry && cleanNote.isNotBlank()) {
+                                                    Text(
+                                                        text = cleanNote,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Icon(
+                                            Icons.Rounded.Directions,
+                                            contentDescription = "Directions to ${entry.label}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    if (idx < timelineEntries.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 54.dp, end = 14.dp),
+                                            thickness = 0.6.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (showHome) {
-                    KithSurfaceCard(
+                    Surface(
                         onClick = {
                             DeviceContextHelper.openNavigation(
                                 context,
@@ -1996,65 +2291,47 @@ fun MapScreen(
                                 freshFriend.homeAddressLabel.orEmpty()
                             )
                         },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        contentPadding = PaddingValues(12.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Rounded.Home, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Home", style = MaterialTheme.typography.labelLarge)
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Home,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Home", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     text = freshFriend.homeAddressLabel.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Icon(Icons.Rounded.Directions, contentDescription = "Navigate to home")
+                            Icon(
+                                Icons.Rounded.Directions,
+                                contentDescription = "Navigate to home",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KithSecondaryButton(
-                        text = "Profile",
-                        icon = Icons.Rounded.Person,
-                        onClick = {
-                            selectedFriend = null
-                            onOpenFriendProfile(freshFriend)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (freshFriend.userId != currentUserId) {
-                        KithPrimaryButton(
-                            text = "Message",
-                            icon = Icons.AutoMirrored.Rounded.Chat,
-                            onClick = {
-                                selectedFriend = null
-                                onStartDm(freshFriend)
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                if (freshFriend.latitude != null && freshFriend.longitude != null) {
-                    KithSecondaryButton(
-                        text = "Navigate to check-in",
-                        icon = Icons.Rounded.Directions,
-                        onClick = {
-                            DeviceContextHelper.openNavigation(
-                                context,
-                                freshFriend.latitude,
-                                freshFriend.longitude,
-                                freshFriend.locationLabel ?: freshFriend.displayName
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
         }

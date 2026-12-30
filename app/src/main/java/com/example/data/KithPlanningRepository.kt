@@ -11,8 +11,11 @@ import com.example.data.model.EventCategory
 import com.example.data.model.EventStatus
 import com.example.data.model.GroupPoll
 import com.example.data.model.PlaceCategory
+import com.example.data.model.PlanBringSlot
+import com.example.data.model.PlanCarpoolRide
 import com.example.data.model.PlanExpense
 import com.example.data.model.RsvpStatus
+import com.example.data.model.TripItineraryStop
 import com.example.ui.theme.KithIcons
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -471,6 +474,30 @@ class KithPlanningRepository(private val core: KithRepository) {
                 .update(
                     mapOf(
                         "expenseEntries" to encoded,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateEventItinerary(
+        circleId: String,
+        eventId: String,
+        stops: List<TripItineraryStop>
+    ): Result<Unit> {
+        val path = "circles/$circleId/events/$eventId"
+        return try {
+            core.requireUserId()
+            db.collection("circles").document(circleId).collection("events").document(eventId)
+                .update(
+                    mapOf(
+                        "itineraryEntries" to stops.take(60).map { it.encode() },
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()

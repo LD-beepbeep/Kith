@@ -153,6 +153,7 @@ import com.example.data.SpotifyTrackMetadata
 import com.example.data.model.CircleMember
 import com.example.data.model.MomentItem
 import com.example.data.model.MomentMediaType
+import com.example.data.model.formatStarRating
 import com.example.ui.components.Base64Photo
 import com.example.ui.components.CropAspectPreset
 import com.example.ui.components.FriendAvatarBubble
@@ -1059,14 +1060,14 @@ fun MomentViewerDialog(
                     }
                 }
 
-                // High-contrast bottom dock containing reaction strip + views/activity button for both posters and viewers
+                // Sleek translucent bottom dock with unclipped circular reaction buttons + activity/views pill
                 val hasActivity = active.pollVoteEntries.isNotEmpty() ||
                     active.ratingEntries.isNotEmpty() ||
                     active.reactionEntries.isNotEmpty()
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = Color(0xFF1B1B20).copy(alpha = 0.96f),
-                    border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.16f)),
+                    shape = CircleShape,
+                    color = Color(0xFF18181D).copy(alpha = 0.88f),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 2.dp)
@@ -1075,39 +1076,99 @@ fun MomentViewerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         LazyRow(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("story_reaction_strip"),
                             contentPadding = PaddingValues(horizontal = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             items(KithIcons.reactionOptions, key = { it.key }) { reaction ->
                                 val entry = "${reaction.key}|$currentUserId"
                                 val reacted = entry in active.reactionEntries
                                 val count = active.reactionEntries.count { it.startsWith("${reaction.key}|") }
-                                KithTonalPill(
-                                    text = if (count > 0) "${reaction.label} $count" else reaction.label,
-                                    selected = reacted,
-                                    icon = reaction.icon,
-                                    containerColor = if (reacted) MaterialTheme.colorScheme.primary
-                                    else Color.White.copy(alpha = 0.15f),
-                                    contentColor = Color.White,
-                                    onClick = { onToggleReaction(active, reaction.key) },
-                                    modifier = Modifier.testTag("story_reaction_${reaction.key}")
+                                val scale by animateFloatAsState(
+                                    targetValue = if (reacted) 1.1f else 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    ),
+                                    label = "story_reaction_scale_${reaction.key}"
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptics.tap()
+                                            onToggleReaction(active, reaction.key)
+                                        }
+                                        .testTag("story_reaction_${reaction.key}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .graphicsLayer {
+                                                scaleX = scale
+                                                scaleY = scale
+                                            }
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (reacted) MaterialTheme.colorScheme.primary
+                                                else Color.White.copy(alpha = 0.1f)
+                                            )
+                                            .border(
+                                                width = if (reacted) 1.dp else 0.dp,
+                                                color = if (reacted) Color.White.copy(alpha = 0.35f)
+                                                else Color.Transparent,
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = reaction.icon,
+                                            contentDescription = reaction.label,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    if (count > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 3.dp, end = 2.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (reacted) Color.White
+                                                    else MaterialTheme.colorScheme.primary
+                                                )
+                                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = count.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (reacted) MaterialTheme.colorScheme.primary
+                                                else Color.White,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(26.dp)
-                                .background(Color.White.copy(alpha = 0.18f))
+                                .height(24.dp)
+                                .background(Color.White.copy(alpha = 0.16f))
                         )
                         Surface(
                             onClick = {
@@ -1118,20 +1179,18 @@ fun MomentViewerDialog(
                             },
                             enabled = isPoster,
                             shape = CircleShape,
-                            color = if (isPoster) Color.White.copy(alpha = 0.2f)
-                            else Color.White.copy(alpha = 0.1f),
+                            color = if (isPoster) Color.White.copy(alpha = 0.18f)
+                            else Color.White.copy(alpha = 0.08f),
                             border = if (isPoster) {
-                                BorderStroke(0.9.dp, Color.White.copy(alpha = 0.3f))
-                            } else {
-                                null
-                            },
+                                BorderStroke(0.8.dp, Color.White.copy(alpha = 0.24f))
+                            } else null,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .widthIn(min = 56.dp)
+                                .widthIn(min = 54.dp)
                                 .testTag("story_views_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -1449,6 +1508,14 @@ internal fun StoryPollStickerCard(
                 val count = votersByOption[idx]?.size ?: 0
                 val pct = if (totalVotes > 0) ((count * 100f) / totalVotes).roundToInt() else 0
                 val fraction = if (totalVotes > 0) count.toFloat() / totalVotes.toFloat() else 0f
+                val animatedFraction by animateFloatAsState(
+                    targetValue = if (showResults) fraction.coerceIn(0f, 1f) else 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "story_poll_fill_$idx"
+                )
                 val isSelected = selectedOptionIndex == idx
                 Box(
                     modifier = Modifier
@@ -1467,12 +1534,12 @@ internal fun StoryPollStickerCard(
                         .clickable { onSelectOption(idx) }
                         .testTag("story_poll_option_$idx")
                 ) {
-                    if (showResults && fraction > 0f) {
+                    if (animatedFraction > 0f) {
                         Box(modifier = Modifier.matchParentSize()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
-                                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                                    .fillMaxWidth(animatedFraction)
                                     .background(
                                         if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                                         else Color.White.copy(alpha = 0.24f)
@@ -1596,7 +1663,7 @@ internal fun StoryRatingStickerCard(
             }
             if (showResults) {
                 val avgText = if (averageStars != null && ratingCount > 0) {
-                    val formatted = String.format(java.util.Locale.US, "%.1f", averageStars)
+                    val formatted = formatStarRating(averageStars)
                     "$formatted / 5 · $ratingCount rating${if (ratingCount == 1) "" else "s"}"
                 } else {
                     "No ratings yet"
@@ -1751,7 +1818,7 @@ internal fun StoryInsightsSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = if (avgRating != null) "${String.format(java.util.Locale.US, "%.1f", avgRating)}/5" else "No ratings",
+                                text = if (avgRating != null) "${formatStarRating(avgRating)}/5" else "No ratings",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
