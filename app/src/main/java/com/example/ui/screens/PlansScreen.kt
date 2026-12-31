@@ -14,7 +14,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -368,7 +370,7 @@ fun PlansScreen(
             AnimatedContent(
                 targetState = section,
                 transitionSpec = {
-                    val dur = if (reducedMotion) 0 else 130
+                    val dur = if (reducedMotion) 0 else 115
                     fadeIn(tween(dur)) togetherWith fadeOut(tween(dur))
                 },
                 label = "plans_section_transition",
@@ -2022,7 +2024,10 @@ internal fun EventCard(
                             val rawFraction = (voters.size.toFloat() / maxVotes.toFloat()).coerceIn(0f, 1f)
                             val fraction by animateFloatAsState(
                                 targetValue = rawFraction,
-                                animationSpec = tween(if (reducedMotion) 0 else 280),
+                                animationSpec = if (reducedMotion) tween(0) else spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
                                 label = "date_vote_progress"
                             )
 
@@ -2082,20 +2087,22 @@ internal fun EventCard(
                             }
                         }
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             KithSecondaryButton(
                                 text = "Suggest date",
                                 icon = Icons.Rounded.Add,
                                 onClick = onSuggestDate,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.testTag("suggest_date_button")
                             )
                             if (canManage) {
                                 KithPrimaryButton(
                                     text = "Lock top date",
                                     onClick = { onConfirmDate(leadingEpoch) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("lock_winning_date_button")
+                                    modifier = Modifier.testTag("lock_winning_date_button")
                                 )
                             }
                         }

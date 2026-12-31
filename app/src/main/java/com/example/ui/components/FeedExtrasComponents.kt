@@ -413,7 +413,7 @@ fun SongOfTheDaySheet(
                 targetState = selectedDayKey,
                 transitionSpec = {
                     if (reducedMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                    else fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                    else fadeIn(tween(130)) togetherWith fadeOut(tween(90))
                 },
                 label = "sotd_day_content"
             ) { activeDayKey ->

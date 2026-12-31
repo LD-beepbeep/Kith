@@ -114,6 +114,7 @@ import com.example.data.model.StoryHighlightItem
 import com.example.ui.screens.StoryLocationStickerPill
 import com.example.ui.screens.StoryMusicStickerPill
 import com.example.ui.screens.StoryTextStickerPill
+import com.example.ui.theme.LocalKithReducedMotion
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -834,28 +835,37 @@ fun HighlightViewerDialog(
     var hideChrome by remember { mutableStateOf(false) }
     val current = items.getOrNull(index)
     val trackKey = remember(current?.id) { "highlight_track_${current?.id.orEmpty()}" }
-    val expandScale = remember(highlight.id) { Animatable(0.86f) }
-    val expandAlpha = remember(highlight.id) { Animatable(0f) }
+    val reducedMotion = LocalKithReducedMotion.current
+    val expandScale = remember(highlight.id) { Animatable(if (reducedMotion) 1f else 0.92f) }
+    val expandAlpha = remember(highlight.id) { Animatable(if (reducedMotion) 1f else 0f) }
     val animatedDragY by animateFloatAsState(
         targetValue = dragAccumY.coerceAtLeast(0f) * 0.65f,
-        animationSpec = spring(
+        animationSpec = if (reducedMotion) tween(0) else spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = Spring.StiffnessMedium
         ),
         label = "highlight_drag_y"
     )
 
     LaunchedEffect(highlight.id) {
-        expandScale.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = 0.78f,
-                stiffness = Spring.StiffnessMediumLow
+        if (reducedMotion) {
+            expandScale.snapTo(1f)
+        } else {
+            expandScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.80f,
+                    stiffness = Spring.StiffnessMedium
+                )
             )
-        )
+        }
     }
     LaunchedEffect(highlight.id) {
-        expandAlpha.animateTo(targetValue = 1f, animationSpec = tween(160))
+        if (reducedMotion) {
+            expandAlpha.snapTo(1f)
+        } else {
+            expandAlpha.animateTo(targetValue = 1f, animationSpec = tween(120))
+        }
     }
 
     LaunchedEffect(items.size) {
@@ -970,20 +980,24 @@ fun HighlightViewerDialog(
                     AnimatedContent(
                         targetState = index,
                         transitionSpec = {
-                            val dir = if (targetState >= initialState) 1 else -1
-                            (fadeIn(tween(180)) + slideInHorizontally(
-                                animationSpec = spring(
-                                    dampingRatio = 0.85f,
-                                    stiffness = Spring.StiffnessMediumLow
-                                ),
-                                initialOffsetX = { (it * 0.14f * dir).toInt() }
-                            )) togetherWith (fadeOut(tween(120)) + slideOutHorizontally(
-                                animationSpec = spring(
-                                    dampingRatio = 0.9f,
-                                    stiffness = Spring.StiffnessMedium
-                                ),
-                                targetOffsetX = { (-it * 0.10f * dir).toInt() }
-                            ))
+                            if (reducedMotion) {
+                                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                            } else {
+                                val dir = if (targetState >= initialState) 1 else -1
+                                (fadeIn(tween(130)) + slideInHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = 0.86f,
+                                        stiffness = Spring.StiffnessMedium
+                                    ),
+                                    initialOffsetX = { (it * 0.10f * dir).toInt() }
+                                )) togetherWith (fadeOut(tween(90)) + slideOutHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = 0.92f,
+                                        stiffness = 2200f
+                                    ),
+                                    targetOffsetX = { (-it * 0.08f * dir).toInt() }
+                                ))
+                            }
                         },
                         label = "highlight_slide_transition"
                     ) { slideIdx ->

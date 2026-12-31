@@ -1,7 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -125,7 +125,10 @@ fun TieBreakerWheelDialog(
             } else {
                 rotation.animateTo(
                     targetValue = target,
-                    animationSpec = tween(durationMillis = 2400, easing = FastOutSlowInEasing)
+                    animationSpec = tween(
+                        durationMillis = 1900,
+                        easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                    )
                 )
             }
             winnerIndex = picked

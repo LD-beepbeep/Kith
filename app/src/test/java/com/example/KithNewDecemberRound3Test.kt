@@ -597,4 +597,105 @@ class KithNewDecemberRound3Test {
         composeRule.onNodeWithText("Maybe (0)").assertIsDisplayed()
         composeRule.onNodeWithText("Can't").assertIsDisplayed()
     }
+
+    @Test
+    fun `proposed EventCard renders full Suggest date and Lock top date buttons and handles taps`() {
+        val epoch1 = System.currentTimeMillis() + 86_400_000L
+        val epoch2 = epoch1 + 172_800_000L
+        var votedEpoch: Long? = null
+        var suggested = false
+        var confirmedEpoch: Long? = null
+        val proposedEvent = com.example.data.model.CircleEvent(
+            id = "ev_poll",
+            circleId = "c1",
+            creatorId = "me",
+            creatorName = "Lars",
+            title = "Dinner vote",
+            locationName = "Wurmendries 10, Zottegem",
+            status = com.example.data.model.EventStatus.PROPOSED.name,
+            eventDateEpochMs = epoch1,
+            proposedDateEpochs = listOf(epoch1, epoch2),
+            dateVoteEntries = listOf("${epoch1}|me", "${epoch2}|me"),
+            goingUids = listOf("me")
+        )
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.screens.EventCard(
+                    event = proposedEvent,
+                    members = listOf(me, oona),
+                    currentUserId = "me",
+                    canManage = true,
+                    forecast = null,
+                    myCoords = null,
+                    defaultTravelMode = "WALK",
+                    onToggleDateVote = { votedEpoch = it },
+                    onSuggestDate = { suggested = true },
+                    onConfirmDate = { confirmedEpoch = it },
+                    onSyncEventGps = {},
+                    onSyncMyPinHere = {},
+                    onOpenOnCircleMap = {},
+                    onShareToChat = {},
+                    onRsvp = {},
+                    onOpenChecklist = {},
+                    onEdit = {},
+                    onDelete = {},
+                    onWrapUpMemory = {},
+                    onSaveAsTemplate = {},
+                    onDuplicate = {},
+                    onUpdateExpenses = { _, _ -> },
+                    onSendExpenseReminder = { _, _, _, _ -> },
+                    onSendOnMyWayPing = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Vote on best date").assertIsDisplayed()
+        composeRule.onNodeWithTag("date_vote_option_$epoch2").assertIsDisplayed().performClick()
+        assertEquals(epoch2, votedEpoch)
+
+        composeRule.onNodeWithTag("suggest_date_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Suggest date", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(suggested)
+
+        composeRule.onNodeWithTag("lock_winning_date_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Lock top date", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(epoch1, confirmedEpoch)
+    }
+
+    @Test
+    fun `HighlightViewerDialog displays cleanly with reduced motion enabled`() {
+        val highlight = com.example.data.model.StoryHighlight(
+            id = "hl_1",
+            ownerId = "me",
+            name = "Summer"
+        )
+        val item = com.example.data.model.StoryHighlightItem(
+            id = "hli_1",
+            highlightId = "hl_1",
+            mediaType = "NOTE",
+            caption = "Beach day"
+        )
+        composeRule.setContent {
+            KithTheme {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.example.ui.theme.LocalKithReducedMotion provides true
+                ) {
+                    com.example.ui.components.HighlightViewerDialog(
+                        highlight = highlight,
+                        items = listOf(item),
+                        isLoading = false,
+                        canEdit = false,
+                        onEdit = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Summer").assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodes(androidx.compose.ui.test.hasText("Beach day"))
+                .fetchSemanticsNodes().isNotEmpty()
+        )
+    }
 }

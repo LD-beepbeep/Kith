@@ -314,7 +314,7 @@ private fun AppContent(
         AnimatedVisibility(
             visible = showSplash,
             enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(340))
+            exit = fadeOut(tween(180))
         ) {
             KithWarmSplashOverlay()
         }
@@ -418,11 +418,11 @@ private fun KithAuthenticatedRoot(
             } else {
                 val isCircleSwitch = initialState.startsWith("active_") && targetState.startsWith("active_") && initialState != targetState
                 if (isCircleSwitch) {
-                    (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-                        scaleIn(initialScale = 0.96f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f))) togetherWith
-                        fadeOut(tween(150))
+                    (fadeIn(tween(175, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.975f, animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.86f))) togetherWith
+                        fadeOut(tween(105))
                 } else {
-                    fadeIn(tween(220)) togetherWith fadeOut(tween(140))
+                    fadeIn(tween(160)) togetherWith fadeOut(tween(100))
                 }
             }
         },
@@ -956,27 +956,27 @@ private fun KithMainShell(
                                 val movingForward = targetState.ordinal >= initialState.ordinal
                                 val dir = if (movingForward) 1 else -1
                                 (fadeIn(
-                                    animationSpec = tween(175, easing = FastOutSlowInEasing)
+                                    animationSpec = tween(140, easing = FastOutSlowInEasing)
                                 ) + slideInHorizontally(
                                     animationSpec = spring(
-                                        dampingRatio = 0.84f,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    ),
-                                    initialOffsetX = { fullWidth -> (fullWidth * 0.06f * dir).toInt() }
-                                ) + scaleIn(
-                                    initialScale = 0.98f,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.84f,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                )) togetherWith (fadeOut(
-                                    animationSpec = tween(110, easing = FastOutSlowInEasing)
-                                ) + slideOutHorizontally(
-                                    animationSpec = spring(
-                                        dampingRatio = 0.9f,
+                                        dampingRatio = 0.86f,
                                         stiffness = Spring.StiffnessMedium
                                     ),
-                                    targetOffsetX = { fullWidth -> (-fullWidth * 0.04f * dir).toInt() }
+                                    initialOffsetX = { fullWidth -> (fullWidth * 0.045f * dir).toInt() }
+                                ) + scaleIn(
+                                    initialScale = 0.985f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.86f,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )) togetherWith (fadeOut(
+                                    animationSpec = tween(90, easing = FastOutSlowInEasing)
+                                ) + slideOutHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = 0.92f,
+                                        stiffness = 2200f
+                                    ),
+                                    targetOffsetX = { fullWidth -> (-fullWidth * 0.03f * dir).toInt() }
                                 ))
                             }
                         },

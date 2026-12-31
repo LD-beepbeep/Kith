@@ -677,7 +677,7 @@ fun KithTheme(
         }
     }
 
-    val dur = if (reducedMotion) 0 else 260
+    val dur = if (reducedMotion) 0 else 180
     val animPrimary by animateColorAsState(preset.colorScheme.primary, tween(dur), label = "t_primary")
     val animBg by animateColorAsState(preset.colorScheme.background, tween(dur), label = "t_bg")
     val animSurface by animateColorAsState(preset.colorScheme.surface, tween(dur), label = "t_surface")

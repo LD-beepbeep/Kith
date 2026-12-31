@@ -606,7 +606,7 @@ fun PollsTab(
                                     targetValue = rawFraction,
                                     animationSpec = if (reducedMotion) tween(0) else spring(
                                         dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
+                                        stiffness = Spring.StiffnessMedium
                                     ),
                                     label = "poll_bar_fill_$idx"
                                 )

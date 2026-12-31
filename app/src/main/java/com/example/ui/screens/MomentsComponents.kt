@@ -1512,7 +1512,7 @@ internal fun StoryPollStickerCard(
                     targetValue = if (showResults) fraction.coerceIn(0f, 1f) else 0f,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
+                        stiffness = Spring.StiffnessMedium
                     ),
                     label = "story_poll_fill_$idx"
                 )

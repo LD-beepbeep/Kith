@@ -145,7 +145,7 @@ fun <T> FloatingDarkNavBar(
                         targetValue = if (isSelected) ext.navBarActiveBg else Color.Transparent,
                         animationSpec = if (reducedMotion) tween(0) else spring(
                             dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
+                            stiffness = Spring.StiffnessMedium
                         ),
                         label = "nav_pill_bg"
                     )
@@ -153,7 +153,7 @@ fun <T> FloatingDarkNavBar(
                         targetValue = if (isSelected) ext.navBarActiveContent else ext.navBarInactiveContent,
                         animationSpec = if (reducedMotion) tween(0) else spring(
                             dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
+                            stiffness = Spring.StiffnessMedium
                         ),
                         label = "nav_pill_tint"
                     )
@@ -205,16 +205,16 @@ fun <T> FloatingDarkNavBar(
                                 visible = isSelected,
                                 enter = if (reducedMotion) fadeIn(tween(0)) else expandHorizontally(
                                     animationSpec = spring<IntSize>(
-                                        dampingRatio = 0.78f,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                ) + fadeIn(tween(140)),
-                                exit = if (reducedMotion) fadeOut(tween(0)) else shrinkHorizontally(
-                                    animationSpec = spring<IntSize>(
-                                        dampingRatio = 0.9f,
+                                        dampingRatio = 0.82f,
                                         stiffness = Spring.StiffnessMedium
                                     )
-                                ) + fadeOut(tween(90))
+                                ) + fadeIn(tween(110)),
+                                exit = if (reducedMotion) fadeOut(tween(0)) else shrinkHorizontally(
+                                    animationSpec = spring<IntSize>(
+                                        dampingRatio = 0.92f,
+                                        stiffness = 2200f
+                                    )
+                                ) + fadeOut(tween(80))
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Spacer(modifier = Modifier.width(6.dp))

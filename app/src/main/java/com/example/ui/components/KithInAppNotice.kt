@@ -105,19 +105,19 @@ fun KithInAppNoticeOverlay(
             } else {
                 slideInVertically(
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
+                        dampingRatio = 0.82f,
+                        stiffness = Spring.StiffnessMedium
                     ),
                     initialOffsetY = { -it - 24 }
-                ) + fadeIn(tween(180, easing = FastOutSlowInEasing))
+                ) + fadeIn(tween(130, easing = FastOutSlowInEasing))
             },
             exit = if (reducedMotion) {
                 fadeOut(tween(0))
             } else {
                 slideOutVertically(
-                    animationSpec = tween(160, easing = FastOutSlowInEasing),
+                    animationSpec = tween(120, easing = FastOutSlowInEasing),
                     targetOffsetY = { -it - 24 }
-                ) + fadeOut(tween(140))
+                ) + fadeOut(tween(100))
             }
         ) {
             val active = notice ?: return@AnimatedVisibility

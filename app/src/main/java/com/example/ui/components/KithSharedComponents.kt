@@ -974,14 +974,14 @@ fun ZoomablePhotoDialog(
 
     val enterAlpha by animateFloatAsState(
         targetValue = if (entered) 1f else 0f,
-        animationSpec = tween(if (reducedMotion) 0 else 220),
+        animationSpec = tween(if (reducedMotion) 0 else 140),
         label = "zoom_photo_alpha"
     )
     val enterScale by animateFloatAsState(
-        targetValue = if (entered) 1f else 0.92f,
+        targetValue = if (entered) 1f else 0.94f,
         animationSpec = if (reducedMotion) tween(0) else spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = Spring.StiffnessMedium
         ),
         label = "zoom_photo_enter_scale"
     )
@@ -1168,14 +1168,14 @@ fun VideoPlayerDialog(
 
     val enterAlpha by animateFloatAsState(
         targetValue = if (entered) 1f else 0f,
-        animationSpec = tween(if (reducedMotion) 0 else 220),
+        animationSpec = tween(if (reducedMotion) 0 else 140),
         label = "video_dialog_alpha"
     )
     val enterScale by animateFloatAsState(
-        targetValue = if (entered) 1f else 0.93f,
+        targetValue = if (entered) 1f else 0.94f,
         animationSpec = if (reducedMotion) tween(0) else spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = Spring.StiffnessMedium
         ),
         label = "video_dialog_enter_scale"
     )

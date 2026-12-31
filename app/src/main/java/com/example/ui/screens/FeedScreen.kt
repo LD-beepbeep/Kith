@@ -1410,20 +1410,20 @@ private fun FeedPostCard(
             LaunchedEffect(post.id) { mediaEntered = true }
             val mediaEnterAlpha by animateFloatAsState(
                 targetValue = if (mediaEntered) 1f else 0f,
-                animationSpec = tween(if (mediaReducedMotion) 0 else 280),
+                animationSpec = tween(if (mediaReducedMotion) 0 else 170),
                 label = "feed_media_alpha"
             )
             val mediaEnterScale by animateFloatAsState(
-                targetValue = if (mediaEntered) 1f else 0.96f,
+                targetValue = if (mediaEntered) 1f else 0.975f,
                 animationSpec = if (mediaReducedMotion) tween(0) else spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+                    stiffness = Spring.StiffnessMedium
                 ),
                 label = "feed_media_scale"
             )
             val mediaEnterOffset by animateFloatAsState(
-                targetValue = if (mediaEntered) 0f else 18f,
-                animationSpec = tween(if (mediaReducedMotion) 0 else 280),
+                targetValue = if (mediaEntered) 0f else 10f,
+                animationSpec = tween(if (mediaReducedMotion) 0 else 170),
                 label = "feed_media_offset"
             )
 
