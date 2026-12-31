@@ -642,7 +642,9 @@ fun ChatsScreen(
         var desc by remember { mutableStateOf("") }
         var iconKey by remember { mutableStateOf("hangout") }
         var coverB64 by remember { mutableStateOf<String?>(null) }
-        var includeAllMembers by remember { mutableStateOf(false) }
+        var includeAllMembers by remember(space.circle.id, space.circle.shareExistingInfoWithNewMembers) {
+            mutableStateOf(space.circle.shareExistingInfoWithNewMembers)
+        }
         var selectedUids by remember { mutableStateOf(otherMembers.map { it.userId }.toSet()) }
         var pendingGroupCropUri by remember { mutableStateOf<Uri?>(null) }
 

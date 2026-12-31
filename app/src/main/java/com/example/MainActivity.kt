@@ -1856,6 +1856,8 @@ private fun KithMainShell(
                 viewModel.removeCircleMember(space, targetUid)
             },
             onGenerateInviteCode = { onCreated -> viewModel.generateFreshInviteCode(space, onCreated) },
+            onSetShareExistingInfo = { share -> viewModel.updateShareExistingInfo(space, share) },
+            onSyncExistingInfoNow = { viewModel.syncExistingCircleInfoNow(space) },
             onDeleteCircle = {
                 viewModel.deleteCircle(
                     space = space,

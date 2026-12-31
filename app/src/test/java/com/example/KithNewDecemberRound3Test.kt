@@ -698,4 +698,64 @@ class KithNewDecemberRound3Test {
                 .fetchSemanticsNodes().isNotEmpty()
         )
     }
+
+    @Test
+    fun `Circle defaults shareExistingInfoWithNewMembers to true`() {
+        val defaultCircle = Circle(id = "c_def", name = "Porch")
+        assertTrue(defaultCircle.shareExistingInfoWithNewMembers)
+    }
+
+    @Test
+    fun `SettingsSheet shows Share existing circle info toggle defaulting on next to invite code for admins`() {
+        var toggledValue: Boolean? = null
+        var synced = false
+        val adminCircle = Circle(
+            id = "c1",
+            name = "Crew",
+            ownerId = "me",
+            adminUids = listOf("me"),
+            memberUids = listOf("me", "u2"),
+            inviteCode = "KITH-1234",
+            shareExistingInfoWithNewMembers = true
+        )
+        val space = makeSpace().copy(circle = adminCircle)
+        composeRule.setContent {
+            KithTheme {
+                com.example.ui.screens.SettingsSheet(
+                    space = space,
+                    currentUserId = "me",
+                    settings = com.example.data.KithUserSettings(),
+                    isBusy = false,
+                    onSetThemeId = {},
+                    onSetNavBarStyle = {},
+                    onSetShareBattery = {},
+                    onSetDefaultGhostLocation = {},
+                    onSetShowCalendarBusy = {},
+                    onSetShowPersonalCalendar = {},
+                    onSetShareNowSpinning = {},
+                    onSetMediaDataSaver = {},
+                    onSetNotificationToggle = { _, _ -> },
+                    onSaveHomeSettings = { _, _, _, _ -> },
+                    onPrepareCoverPhoto = { _, _ -> },
+                    onUpdateCircleIdentity = { _, _, _ -> },
+                    onToggleCircleAdmin = { _, _ -> },
+                    onRemoveCircleMember = {},
+                    onGenerateInviteCode = {},
+                    onSetShareExistingInfo = { toggledValue = it },
+                    onSyncExistingInfoNow = { synced = true },
+                    onDeleteCircle = {},
+                    onOpenFriendProfile = {},
+                    onOpenCircleManager = {},
+                    onSignOut = {},
+                    onDismiss = {},
+                    initialExpandCircle = true
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("share_existing_info_switch").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(false, toggledValue)
+        composeRule.onNodeWithTag("sync_existing_info_button").performScrollTo().assertIsDisplayed().performClick()
+        assertTrue(synced)
+    }
 }

@@ -177,6 +177,8 @@ fun SettingsSheet(
     onToggleCircleAdmin: (targetUid: String, makeAdmin: Boolean) -> Unit,
     onRemoveCircleMember: (targetUid: String) -> Unit,
     onGenerateInviteCode: ((String) -> Unit) -> Unit,
+    onSetShareExistingInfo: (Boolean) -> Unit = {},
+    onSyncExistingInfoNow: () -> Unit = {},
     onDeleteCircle: () -> Unit,
     onOpenFriendProfile: (CircleMember) -> Unit,
     onOpenCircleManager: () -> Unit,
@@ -592,6 +594,68 @@ fun SettingsSheet(
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("share_invite_code_button")
+                                    )
+                                }
+                                HorizontalDivider(
+                                    color = ext.amberInk.copy(alpha = 0.16f),
+                                    thickness = 0.8.dp
+                                )
+                                if (isAdmin) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = !isBusy) {
+                                                onSetShareExistingInfo(!space.circle.shareExistingInfoWithNewMembers)
+                                            }
+                                            .padding(vertical = 2.dp)
+                                            .testTag("share_existing_info_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "Share existing circle info",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = ext.amberInk
+                                            )
+                                            Text(
+                                                text = "New members get past polls, posts, stories, plans, and group chats",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ext.amberInk.copy(alpha = 0.82f)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Switch(
+                                            checked = space.circle.shareExistingInfoWithNewMembers,
+                                            onCheckedChange = { onSetShareExistingInfo(it) },
+                                            enabled = !isBusy,
+                                            modifier = Modifier.testTag("share_existing_info_switch")
+                                        )
+                                    }
+                                    if (space.circle.shareExistingInfoWithNewMembers) {
+                                        KithSecondaryButton(
+                                            text = "Share all existing info now",
+                                            icon = Icons.Rounded.Refresh,
+                                            onClick = onSyncExistingInfoNow,
+                                            enabled = !isBusy,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("sync_existing_info_button")
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = if (space.circle.shareExistingInfoWithNewMembers) {
+                                            "Existing circle info is shared with new members."
+                                        } else {
+                                            "Only new items are shared with future members."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ext.amberInk.copy(alpha = 0.85f),
+                                        modifier = Modifier.testTag("share_existing_info_status")
                                     )
                                 }
                             }

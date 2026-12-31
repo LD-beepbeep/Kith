@@ -64,6 +64,11 @@ service cloud.firestore {
                request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.adminUids));
     }
 
+    function sharesExistingInfo(circleId) {
+      return exists(/databases/$(database)/documents/circles/$(circleId)) &&
+             get(/databases/$(database)/documents/circles/$(circleId)).data.get('shareExistingInfoWithNewMembers', true) == true;
+    }
+
     function isGroupScoped(data) {
       return 'threadId' in data && data.threadId is string && data.threadId.size() > 0;
     }
@@ -158,6 +163,7 @@ service cloud.firestore {
              isNonEmptyStringList(data.memberUids, 50) &&
              isValidInviteCode(data.inviteCode) &&
              (!('circleType' in data) || (data.circleType is string && data.circleType in ['FRIENDS', 'FAMILY'])) &&
+             (!('shareExistingInfoWithNewMembers' in data) || data.shareExistingInfoWithNewMembers is bool) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -633,7 +639,7 @@ service cloud.firestore {
                          // Owner or admin edits circle identity, invites, admins, or removes members
                          ((existing().ownerId == request.auth.uid ||
                            ('adminUids' in existing() && request.auth.uid in existing().adminUids)) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'coverPhotoB64', 'circleType', 'inviteCode', 'adminUids', 'memberUids', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'coverPhotoB64', 'circleType', 'shareExistingInfoWithNewMembers', 'inviteCode', 'adminUids', 'memberUids', 'updatedAt'])) ||
                          // Member leaves voluntarily (cannot remove owner)
                          (request.auth.uid in existing().memberUids &&
                           !(request.auth.uid in incoming().memberUids) &&
@@ -743,9 +749,10 @@ service cloud.firestore {
                            incoming().createdAt == existing().createdAt &&
                            (
                              (existing().authorId == request.auth.uid &&
-                              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'updatedAt'])) ||
+                              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'memberUids', 'updatedAt'])) ||
                              ((request.auth.uid in existing().memberUids || isCircleMember(circleId)) &&
-                              incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'updatedAt']))
+                              incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'memberUids', 'updatedAt']) &&
+                              canSyncMemberUids(incoming().diff(existing()).affectedKeys(), 'authorId', circleId))
                            );
           allow delete: if isSignedIn() && isValidId(circleId) && isValidId(postId) && isValidId(commentId) &&
                            existing().authorId == request.auth.uid;
@@ -779,8 +786,16 @@ service cloud.firestore {
       // 2e. Group Chat Spaces & Direct Messages (fixes non-existent DM get -> PERMISSION_DENIED!)
       match /threads/{threadId} {
         allow get: if isSignedIn() && isValidId(circleId) && isValidId(threadId) &&
-                      (resource == null || request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+                      (resource == null ||
+                       request.auth.uid in existing().memberUids ||
+                       (existing().threadType == 'GROUP' &&
+                        isCircleMember(circleId) &&
+                        (existing().get('includeAllMembers', false) == true || sharesExistingInfo(circleId))));
+        allow list: if isSignedIn() && (
+                       request.auth.uid in existing().memberUids ||
+                       (existing().threadType == 'GROUP' &&
+                        isCircleMember(circleId) &&
+                        (existing().get('includeAllMembers', false) == true || sharesExistingInfo(circleId))));
         allow create: if isSignedIn() && isValidId(circleId) && isValidId(threadId) &&
                          isValidThread(incoming()) &&
                          incoming().circleId == circleId &&
@@ -797,11 +812,12 @@ service cloud.firestore {
                            (request.auth.uid in existing().memberUids &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'emoji', 'coverPhotoB64', 'pinnedMessageIds', 'readReceiptEntries', 'typingEntries', 'memberUids', 'includeAllMembers', 'lastMessageText', 'lastSenderName', 'lastMessageAt', 'updatedAt'])) ||
                            (isCircleMember(circleId) &&
-                            'includeAllMembers' in existing() &&
-                            existing().includeAllMembers == true &&
+                            existing().threadType == 'GROUP' &&
+                            (existing().get('includeAllMembers', false) == true || sharesExistingInfo(circleId)) &&
                             !(request.auth.uid in existing().memberUids) &&
                             request.auth.uid in incoming().memberUids &&
                             incoming().memberUids.hasAll(existing().memberUids) &&
+                            get(/databases/$(database)/documents/circles/$(circleId)).data.memberUids.hasAll(incoming().memberUids) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
                          );
         allow delete: if isSignedIn() && isValidId(circleId) && isValidId(threadId) &&
@@ -811,8 +827,14 @@ service cloud.firestore {
 
         match /messages/{messageId} {
           allow get: if isSignedIn() && isValidId(circleId) && isValidId(threadId) && isValidId(messageId) &&
-                        (resource == null || request.auth.uid in existing().memberUids);
-          allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+                        (resource == null ||
+                         request.auth.uid in existing().memberUids ||
+                         (exists(/databases/$(database)/documents/circles/$(circleId)/threads/$(threadId)) &&
+                          request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)/threads/$(threadId)).data.memberUids));
+          allow list: if isSignedIn() && (
+                         request.auth.uid in existing().memberUids ||
+                         (exists(/databases/$(database)/documents/circles/$(circleId)/threads/$(threadId)) &&
+                          request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)/threads/$(threadId)).data.memberUids));
           allow create: if isSignedIn() && isValidId(circleId) && isValidId(threadId) && isValidId(messageId) &&
                            isValidMessage(incoming()) &&
                            incoming().threadId == threadId &&
@@ -829,9 +851,14 @@ service cloud.firestore {
                            incoming().createdAt == existing().createdAt &&
                            (
                              (existing().senderId == request.auth.uid &&
-                              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'reactionEntries', 'updatedAt'])) ||
+                              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'reactionEntries', 'memberUids', 'updatedAt'])) ||
                              (request.auth.uid in existing().memberUids &&
-                              incoming().diff(existing()).affectedKeys().hasOnly(['reactionEntries', 'updatedAt']))
+                              incoming().diff(existing()).affectedKeys().hasOnly(['reactionEntries', 'updatedAt'])) ||
+                             (exists(/databases/$(database)/documents/circles/$(circleId)/threads/$(threadId)) &&
+                              request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)/threads/$(threadId)).data.memberUids &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                              incoming().memberUids.hasAll(existing().memberUids) &&
+                              get(/databases/$(database)/documents/circles/$(circleId)/threads/$(threadId)).data.memberUids.hasAll(incoming().memberUids))
                            );
           allow delete: if isSignedIn() && isValidId(circleId) && isValidId(threadId) && isValidId(messageId) &&
                            existing().senderId == request.auth.uid;
@@ -843,7 +870,8 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(circleId) && isValidId(eventId) &&
                       (resource == null || request.auth.uid in existing().memberUids ||
                        (!isAudienceRestricted(existing()) && isCircleMember(circleId)));
-        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids ||
+                       (!isAudienceRestricted(existing()) && isCircleMember(circleId) && sharesExistingInfo(circleId)));
         allow create: if isSignedIn() && isValidId(circleId) && isValidId(eventId) &&
                          isValidEvent(incoming()) &&
                          incoming().circleId == circleId &&
@@ -865,7 +893,8 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(circleId) && isValidId(pollId) &&
                       (resource == null || request.auth.uid in existing().memberUids ||
                        (!isGroupScoped(existing()) && isCircleMember(circleId)));
-        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids ||
+                       (!isGroupScoped(existing()) && isCircleMember(circleId) && sharesExistingInfo(circleId)));
         allow create: if isSignedIn() && isValidId(circleId) && isValidId(pollId) &&
                          isValidPoll(incoming()) &&
                          incoming().circleId == circleId &&
@@ -893,7 +922,8 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(circleId) && isValidId(placeId) &&
                       (resource == null || request.auth.uid in existing().memberUids ||
                        (!isGroupScoped(existing()) && isCircleMember(circleId)));
-        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids ||
+                       (!isGroupScoped(existing()) && isCircleMember(circleId) && sharesExistingInfo(circleId)));
         allow create: if isSignedIn() && isValidId(circleId) && isValidId(placeId) &&
                          isValidPlace(incoming()) &&
                          incoming().circleId == circleId &&
@@ -921,7 +951,8 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(circleId) && isValidId(itemId) &&
                       (resource == null || request.auth.uid in existing().memberUids ||
                        (!isGroupScoped(existing()) && isCircleMember(circleId)));
-        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids ||
+                       (!isGroupScoped(existing()) && isCircleMember(circleId) && sharesExistingInfo(circleId)));
         allow create: if isSignedIn() && isValidId(circleId) && isValidId(itemId) &&
                          isValidBucketItem(incoming()) &&
                          incoming().circleId == circleId &&
@@ -954,7 +985,15 @@ service cloud.firestore {
                            incoming().authorId == request.auth.uid &&
                            request.auth.uid in incoming().memberUids &&
                            isCircleMember(circleId);
-          allow update: if false;
+          allow update: if isSignedIn() && isValidId(circleId) && isValidId(itemId) && isValidId(photoId) &&
+                           isValidBucketPhoto(incoming()) &&
+                           incoming().itemId == existing().itemId &&
+                           incoming().circleId == existing().circleId &&
+                           incoming().authorId == existing().authorId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           isCircleMember(circleId) &&
+                           canSyncMemberUids(incoming().diff(existing()).affectedKeys(), 'authorId', circleId);
           allow delete: if isSignedIn() && isValidId(circleId) && isValidId(itemId) && isValidId(photoId) &&
                            existing().authorId == request.auth.uid;
         }
@@ -965,7 +1004,8 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(circleId) && isValidId(countdownId) &&
                       (resource == null || request.auth.uid in existing().memberUids ||
                        (!isGroupScoped(existing()) && isCircleMember(circleId)));
-        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids ||
+                       (!isGroupScoped(existing()) && isCircleMember(circleId) && sharesExistingInfo(circleId)));
         allow create: if isSignedIn() && isValidId(circleId) && isValidId(countdownId) &&
                          isValidCountdown(incoming()) &&
                          incoming().circleId == circleId &&
@@ -1045,11 +1085,14 @@ service cloud.firestore {
                            isCircleMember(circleId);
           allow update: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) && isValidId(itemId) &&
                            isValidHighlightItem(incoming()) &&
-                           existing().ownerId == request.auth.uid &&
                            incoming().circleId == existing().circleId &&
                            incoming().ownerId == existing().ownerId &&
                            incoming().highlightId == existing().highlightId &&
-                           incoming().createdAt == existing().createdAt;
+                           incoming().createdAt == existing().createdAt &&
+                           (existing().ownerId == request.auth.uid ||
+                            (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             isCircleMember(circleId) &&
+                             canSyncMemberUids(incoming().diff(existing()).affectedKeys(), 'ownerId', circleId)));
           allow delete: if isSignedIn() && isValidId(circleId) && isValidId(highlightId) && isValidId(itemId) &&
                            existing().ownerId == request.auth.uid;
         }

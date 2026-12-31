@@ -461,6 +461,7 @@ class KithViewModel(
     private val locationSyncInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lastBatterySyncedPercent: Int? = null
     private val archivedCircleIds = mutableSetOf<String>()
+    private val syncedHistoryKeyByCircle = mutableMapOf<String, String>()
     private var lastWidgetSnapshot: KithWidgetSnapshot? = null
     private val crossCircleJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
     private val crossBaselineThreads = mutableSetOf<String>()
@@ -653,12 +654,11 @@ class KithViewModel(
                         }
                     }
 
-                    // Gentle one-time background pass: slim older photos, sync circle-wide history, & delete expired 24h moments
+                    // Gentle one-time background pass per circle: slim older photos & delete expired 24h moments
                     if (cid !in archivedCircleIds) {
                         archivedCircleIds += cid
                         optimizeOlderOwnedPosts(space)
                         viewModelScope.launch {
-                            repository.syncCircleWideHistoryForMembers(space.circle)
                             val removed = repository.purgeExpiredMoments(cid, space.moments)
                             if (removed > 0) {
                                 com.example.data.KithDiagnostics.recordEvent("Cleanup", "Deleted $removed expired moments")
@@ -668,6 +668,15 @@ class KithViewModel(
                                 com.example.data.KithDiagnostics.recordEvent("Cleanup", "Deleted $removedPosts expired posts")
                             }
                             repository.purgeStaleDebtReminders(cid, space.circle.isAdmin(currentUserId))
+                        }
+                    }
+
+                    // Re-sync existing circle history whenever roster or share toggle changes
+                    val rosterSyncKey = "${space.circle.memberUids.sorted().joinToString(",")}|${space.circle.shareExistingInfoWithNewMembers}"
+                    if (syncedHistoryKeyByCircle[cid] != rosterSyncKey) {
+                        syncedHistoryKeyByCircle[cid] = rosterSyncKey
+                        viewModelScope.launch {
+                            repository.syncCircleWideHistoryForMembers(space.circle)
                         }
                     }
 
@@ -3360,6 +3369,35 @@ class KithViewModel(
                 .onFailure {
                     _actionMessage.value = it.localizedMessage ?: "Could not create invite code."
                 }
+        }
+    }
+
+    fun updateShareExistingInfo(space: CircleSpaceData, share: Boolean) {
+        launchBusy {
+            repository.updateShareExistingInfo(space.circle, share)
+                .onSuccess {
+                    syncedHistoryKeyByCircle[space.circle.id] =
+                        "${space.circle.memberUids.sorted().joinToString(",")}|$share"
+                    _actionMessage.value = if (share) {
+                        "Sharing existing circle info with new members."
+                    } else {
+                        "Only new items will be shared with future members."
+                    }
+                }
+                .onFailure {
+                    _actionMessage.value = it.localizedMessage ?: "Could not update sharing setting."
+                }
+        }
+    }
+
+    fun syncExistingCircleInfoNow(space: CircleSpaceData) {
+        launchBusy {
+            val count = repository.syncCircleWideHistoryForMembers(space.circle)
+            _actionMessage.value = if (count > 0) {
+                "Synced $count item${if (count == 1) "" else "s"} for everyone in ${space.circle.name}."
+            } else {
+                "Everything is already shared with everyone."
+            }
         }
     }
 

@@ -387,6 +387,7 @@ class KithRepository(
                     "memberUids" to listOf(uid),
                     "inviteCode" to inviteCode,
                     "circleType" to if (circleType.equals("FAMILY", ignoreCase = true)) "FAMILY" else "FRIENDS",
+                    "shareExistingInfoWithNewMembers" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -614,8 +615,13 @@ class KithRepository(
             }
             batch.commit().await()
 
-            // Backfill retroactive access to circle-wide history (never touches private group threads!)
-            backfillCircleWideHistoryForMember(circleId, uid)
+            // Read circle preference (standard YES) after joining so backfill respects admin setting
+            val shareExistingInfo = runCatching {
+                circleRef.get().await().getBoolean("shareExistingInfoWithNewMembers") ?: true
+            }.getOrDefault(true)
+
+            // Backfill retroactive access to circle-wide history & group chats (never touches DMs!)
+            backfillCircleWideHistoryForMember(circleId, uid, shareExistingInfo)
 
             Result.success(circleId)
         } catch (e: CancellationException) {
@@ -626,124 +632,298 @@ class KithRepository(
         }
     }
 
-    suspend fun backfillCircleWideHistoryForMember(circleId: String, memberUid: String) {
+    suspend fun backfillCircleWideHistoryForMember(
+        circleId: String,
+        memberUid: String,
+        shareExistingInfo: Boolean = true
+    ): Int {
         val circleRef = db.collection("circles").document(circleId)
-        val directReadableCollections = listOf("moments", "posts", "collectionPhotos")
-        for (colName in directReadableCollections) {
-            runCatching {
-                val snap = circleRef.collection(colName).get().await()
-                val docsToUpdate = snap.documents.filter { doc ->
-                    val threadId = doc.getString("threadId")
-                    val invitedUids = (doc.get("invitedUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    threadId.isNullOrBlank() && invitedUids.isEmpty() && memberUid !in existingUids
-                }
-                for (chunk in docsToUpdate.chunked(200)) {
-                    val b = db.batch()
-                    chunk.forEach { doc ->
-                        b.update(
-                            doc.reference,
-                            mapOf(
-                                "memberUids" to FieldValue.arrayUnion(memberUid),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
+        var updatedCount = 0
+
+        if (shareExistingInfo) {
+            // 1. Circle-wide media & story collections (allow list permits isCircleMember)
+            val directReadableCollections = listOf("moments", "posts", "collectionPhotos", "highlights")
+            for (colName in directReadableCollections) {
+                runCatching {
+                    val snap = circleRef.collection(colName).get().await()
+                    val docsToUpdate = snap.documents.filter { doc ->
+                        val threadId = doc.getString("threadId")
+                        val invitedUids = (doc.get("invitedUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                        val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                        threadId.isNullOrBlank() && invitedUids.isEmpty() && memberUid !in existingUids
                     }
-                    b.commit().await()
+                    updatedCount += batchAddMemberUid(docsToUpdate, memberUid)
+
+                    if (colName == "posts") {
+                        val publicPosts = snap.documents.filter { doc ->
+                            val tid = doc.getString("threadId")
+                            tid.isNullOrBlank()
+                        }
+                        for (postDoc in publicPosts.take(60)) {
+                            runCatching {
+                                val comments = postDoc.reference.collection("comments").get().await()
+                                val needUpdate = comments.documents.filter { c ->
+                                    val uids = (c.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                                    memberUid !in uids
+                                }
+                                updatedCount += batchAddMemberUid(needUpdate, memberUid)
+                            }
+                        }
+                    } else if (colName == "highlights") {
+                        for (hlDoc in snap.documents.take(40)) {
+                            runCatching {
+                                val items = hlDoc.reference.collection("items").get().await()
+                                val needUpdate = items.documents.filter { it ->
+                                    val uids = (it.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                                    memberUid !in uids
+                                }
+                                updatedCount += batchAddMemberUid(needUpdate, memberUid)
+                            }
+                        }
+                    }
                 }
             }
         }
-        // Auto-add newly joined member to any group chat marked includeAllMembers = true
+
+        // 2. Group chats (NEVER DMs!). When sharing existing info is ON, join all GROUP chats;
+        //    otherwise join only those explicitly marked includeAllMembers = true.
         runCatching {
-            val allThreads = circleRef.collection("threads")
-                .whereEqualTo("includeAllMembers", true)
-                .get()
-                .await()
-            val allMemberThreadIds = allThreads.documents.map { it.id }.toSet()
-            val threadsToJoin = allThreads.documents.filter { doc ->
+            val threadQuery = if (shareExistingInfo) {
+                circleRef.collection("threads")
+                    .whereEqualTo("threadType", ChatThreadType.GROUP.name)
+            } else {
+                circleRef.collection("threads")
+                    .whereEqualTo("threadType", ChatThreadType.GROUP.name)
+                    .whereEqualTo("includeAllMembers", true)
+            }
+            val groupThreads = threadQuery.get().await()
+            val joinedThreadIds = groupThreads.documents.map { it.id }.toSet()
+            val threadsToJoin = groupThreads.documents.filter { doc ->
                 val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
                 memberUid !in existingUids
             }
-            for (chunk in threadsToJoin.chunked(200)) {
-                val b = db.batch()
-                chunk.forEach { doc ->
-                    b.update(
-                        doc.reference,
-                        mapOf(
-                            "memberUids" to FieldValue.arrayUnion(memberUid),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
+            updatedCount += batchAddMemberUid(threadsToJoin, memberUid)
+
+            // Backfill messages inside every group thread the member now belongs to
+            for (threadDoc in groupThreads.documents.take(40)) {
+                runCatching {
+                    val msgs = threadDoc.reference.collection("messages").limit(200L).get().await()
+                    val msgsToUpdate = msgs.documents.filter { msg ->
+                        val existingUids = (msg.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                        memberUid !in existingUids
+                    }
+                    updatedCount += batchAddMemberUid(msgsToUpdate, memberUid)
                 }
-                b.commit().await()
             }
-            // Share plans linked to all-member groups with the newly joined member
-            if (allMemberThreadIds.isNotEmpty()) {
-                for (planCol in listOf("events", "polls", "bucketList", "countdowns")) {
+
+            if (shareExistingInfo || joinedThreadIds.isNotEmpty()) {
+                // Best-effort sync on planning collections; skips safely if mixed restricted docs exist
+                for (planCol in listOf("events", "polls", "places", "bucketList", "countdowns")) {
                     runCatching {
                         val snap = circleRef.collection(planCol).get().await()
                         val docs = snap.documents.filter { doc ->
                             val tid = doc.getString("threadId")
+                            val invitedUids = (doc.get("invitedUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
                             val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                            tid != null && tid in allMemberThreadIds && memberUid !in existingUids
+                            val isCircleWide = tid.isNullOrBlank() && invitedUids.isEmpty()
+                            val inSharedGroup = tid != null && tid in joinedThreadIds
+                            ((shareExistingInfo && isCircleWide) || inSharedGroup) && memberUid !in existingUids
                         }
-                        for (chunk in docs.chunked(200)) {
-                            val b = db.batch()
-                            chunk.forEach { doc ->
-                                b.update(
-                                    doc.reference,
-                                    mapOf(
-                                        "memberUids" to FieldValue.arrayUnion(memberUid),
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                )
+                        updatedCount += batchAddMemberUid(docs, memberUid)
+                    }
+                }
+            }
+        }
+        return updatedCount
+    }
+
+    private suspend fun batchAddMemberUid(
+        docs: List<com.google.firebase.firestore.DocumentSnapshot>,
+        memberUid: String
+    ): Int {
+        var count = 0
+        for (chunk in docs.chunked(200)) {
+            val b = db.batch()
+            chunk.forEach { doc ->
+                b.update(
+                    doc.reference,
+                    mapOf(
+                        "memberUids" to FieldValue.arrayUnion(memberUid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            b.commit().await()
+            count += chunk.size
+        }
+        return count
+    }
+
+    private suspend fun batchSetMemberUids(
+        docs: List<com.google.firebase.firestore.DocumentSnapshot>,
+        targetUids: List<String>
+    ): Int {
+        var count = 0
+        for (chunk in docs.chunked(150)) {
+            val b = db.batch()
+            chunk.forEach { doc ->
+                b.update(
+                    doc.reference,
+                    mapOf(
+                        "memberUids" to targetUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            b.commit().await()
+            count += chunk.size
+        }
+        return count
+    }
+
+    /**
+     * Run by existing circle members when opening a circle, when a new member joins, or when
+     * an admin taps "Sync existing info now" so new members receive access to all circle-wide
+     * historical polls, events, places, bucket list items, countdowns, posts, comments, stories,
+     * collection photos, highlights, group chats, and group messages (never DMs or invitedUids events).
+     */
+    suspend fun syncCircleWideHistoryForMembers(circle: Circle): Int {
+        val uid = auth.currentUser?.uid ?: return 0
+        if (uid !in circle.memberUids) return 0
+        val shareAll = circle.shareExistingInfoWithNewMembers
+        val targetUids = circle.memberUids.distinct().take(50)
+        val targetSet = targetUids.toSet()
+        val circleRef = db.collection("circles").document(circle.id)
+        var syncedCount = 0
+
+        if (shareAll) {
+            // 1. Circle-wide plans, polls, spots, bucket list, countdowns
+            val audienceScopedCollections = listOf("events", "polls", "places", "bucketList", "countdowns")
+            for (colName in audienceScopedCollections) {
+                runCatching {
+                    val snap = circleRef.collection(colName)
+                        .whereArrayContains("memberUids", uid)
+                        .limit(150L)
+                        .get()
+                        .await()
+                    val docsToUpdate = snap.documents.filter { doc ->
+                        val threadId = doc.getString("threadId")
+                        val invitedUids = (doc.get("invitedUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                        val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+                        threadId.isNullOrBlank() && invitedUids.isEmpty() && !existingUids.containsAll(targetSet)
+                    }
+                    syncedCount += batchSetMemberUids(docsToUpdate, targetUids)
+
+                    if (colName == "bucketList") {
+                        snap.documents.filter { it.getString("threadId").isNullOrBlank() }.take(40).forEach { itemDoc ->
+                            runCatching {
+                                val photos = itemDoc.reference.collection("photos").get().await()
+                                val need = photos.documents.filter { p ->
+                                    val existing = (p.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+                                    !existing.containsAll(targetSet)
+                                }
+                                syncedCount += batchSetMemberUids(need, targetUids)
                             }
-                            b.commit().await()
+                        }
+                    }
+                }
+            }
+
+            // 2. Circle-wide stories, posts (+ comments), collection photos, highlights (+ items)
+            for (colName in listOf("moments", "posts", "collectionPhotos", "highlights")) {
+                runCatching {
+                    val snap = circleRef.collection(colName)
+                        .limit(150L)
+                        .get()
+                        .await()
+                    val docsToUpdate = snap.documents.filter { doc ->
+                        val threadId = doc.getString("threadId")
+                        val invitedUids = (doc.get("invitedUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                        val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+                        threadId.isNullOrBlank() && invitedUids.isEmpty() && !existingUids.containsAll(targetSet)
+                    }
+                    syncedCount += batchSetMemberUids(docsToUpdate, targetUids)
+
+                    if (colName == "posts") {
+                        snap.documents.filter { it.getString("threadId").isNullOrBlank() }.take(60).forEach { postDoc ->
+                            runCatching {
+                                val comments = postDoc.reference.collection("comments").get().await()
+                                val need = comments.documents.filter { c ->
+                                    val existing = (c.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+                                    !existing.containsAll(targetSet)
+                                }
+                                syncedCount += batchSetMemberUids(need, targetUids)
+                            }
+                        }
+                    } else if (colName == "highlights") {
+                        snap.documents.take(40).forEach { hlDoc ->
+                            runCatching {
+                                val items = hlDoc.reference.collection("items").get().await()
+                                val need = items.documents.filter { it ->
+                                    val existing = (it.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+                                    !existing.containsAll(targetSet)
+                                }
+                                syncedCount += batchSetMemberUids(need, targetUids)
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    /**
-     * Run by existing circle members when opening a circle so newly joined members receive
-     * access to all circle-wide historical plans, polls, spots, shared list items, and countdowns
-     * without ever touching private group chats or friend-targeted plans (invitedUids).
-     */
-    suspend fun syncCircleWideHistoryForMembers(circle: Circle) {
-        val uid = auth.currentUser?.uid ?: return
-        if (uid !in circle.memberUids) return
-        val targetSet = circle.memberUids.toSet()
-        val circleRef = db.collection("circles").document(circle.id)
-        val audienceScopedCollections = listOf("events", "polls", "places", "bucketList", "countdowns")
-        for (colName in audienceScopedCollections) {
-            runCatching {
-                val snap = circleRef.collection(colName)
-                    .whereArrayContains("memberUids", uid)
-                    .limit(120L)
-                    .get()
-                    .await()
-                val docsToUpdate = snap.documents.filter { doc ->
-                    val threadId = doc.getString("threadId")
-                    val invitedUids = (doc.get("invitedUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
-                    threadId.isNullOrBlank() && invitedUids.isEmpty() && !existingUids.containsAll(targetSet)
-                }
-                for (chunk in docsToUpdate.chunked(150)) {
-                    val b = db.batch()
-                    chunk.forEach { doc ->
-                        b.update(
-                            doc.reference,
-                            mapOf(
-                                "memberUids" to circle.memberUids.take(50),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
+        // 3. GROUP threads (+ their messages) — NEVER DMs!
+        runCatching {
+            val threadQuery = if (shareAll) {
+                circleRef.collection("threads")
+                    .whereEqualTo("threadType", ChatThreadType.GROUP.name)
+            } else {
+                circleRef.collection("threads")
+                    .whereEqualTo("threadType", ChatThreadType.GROUP.name)
+                    .whereEqualTo("includeAllMembers", true)
+            }
+            val groupThreads = threadQuery.get().await()
+            val threadsToUpdate = groupThreads.documents.filter { doc ->
+                val existingUids = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+                !existingUids.containsAll(targetSet)
+            }
+            syncedCount += batchSetMemberUids(threadsToUpdate, targetUids)
+
+            groupThreads.documents.take(40).forEach { threadDoc ->
+                runCatching {
+                    val msgs = threadDoc.reference.collection("messages").limit(200L).get().await()
+                    val need = msgs.documents.filter { m ->
+                        val existing = (m.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+                        !existing.containsAll(targetSet)
                     }
-                    b.commit().await()
+                    syncedCount += batchSetMemberUids(need, targetUids)
                 }
             }
+        }
+
+        return syncedCount
+    }
+
+    suspend fun updateShareExistingInfo(circle: Circle, share: Boolean): Result<Unit> {
+        val path = "circles/${circle.id}"
+        return try {
+            val uid = requireUserId()
+            require(circle.isAdmin(uid)) { "Only circle admins can change this setting." }
+            db.collection("circles").document(circle.id)
+                .update(
+                    mapOf(
+                        "shareExistingInfoWithNewMembers" to share,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            if (share) {
+                syncCircleWideHistoryForMembers(circle.copy(shareExistingInfoWithNewMembers = true))
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
         }
     }
 

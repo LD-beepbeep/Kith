@@ -601,6 +601,7 @@ data class Circle(
     val memberUids: List<String> = emptyList(),
     val inviteCode: String = "",
     val circleType: String = "FRIENDS",
+    val shareExistingInfoWithNewMembers: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

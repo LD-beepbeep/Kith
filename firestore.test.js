@@ -1472,6 +1472,226 @@ test("Member dailySongHistory allows 0-3 bounded entries, blocks oversize/4th en
   await assertFails(bobToAlice.update({ dailySongHistory: [d1], updatedAt: nowPast() }));
 });
 
+test("shareExistingInfoWithNewMembers defaults true, shares existing GROUP chats/messages/comments/photos/items safely, keeps DMs private, and lets only admins toggle it", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const ts = nowPast();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("circles").doc(CIRCLE_ID).set({
+      name: "Sunday Porch",
+      description: "Close friends",
+      ownerId: ALICE_UID,
+      adminUids: [ALICE_UID],
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_legacy").set({
+      circleId: CIRCLE_ID,
+      threadType: "GROUP",
+      creatorId: ALICE_UID,
+      title: "Legacy Hangout",
+      emoji: "hangout",
+      includeAllMembers: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "Hey",
+      lastSenderName: "Alice",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_legacy").collection("messages").doc("msg_1").set({
+      threadId: "grp_legacy",
+      circleId: CIRCLE_ID,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderEmoji: "leaf",
+      text: "Welcome earlier message!",
+      messageType: "TEXT",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("threads").doc("dm_alice_bob").set({
+      circleId: CIRCLE_ID,
+      threadType: "DM",
+      creatorId: ALICE_UID,
+      title: "Alice & Bob",
+      emoji: "chat",
+      memberUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "Secret DM",
+      lastSenderName: "Alice",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("posts").doc("post_1").set({
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      mediaType: "NOTE",
+      caption: "Old post",
+      likedByUids: [],
+      commentCount: 1,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("posts").doc("post_1").collection("comments").doc("c_1").set({
+      postId: "post_1",
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorEmoji: "leaf",
+      text: "Old comment",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("bucketList").doc("b_1").set({
+      circleId: CIRCLE_ID,
+      creatorId: ALICE_UID,
+      creatorName: "Alice",
+      title: "Road trip",
+      description: "Coastline",
+      categoryKey: "trip",
+      voteUids: [],
+      completed: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("bucketList").doc("b_1").collection("photos").doc("bp_1").set({
+      itemId: "b_1",
+      circleId: CIRCLE_ID,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      caption: "Coast",
+      photoB64: "data:image/jpeg;base64,AAAAAAAAAAAA",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("highlights").doc("hl_1").set({
+      circleId: CIRCLE_ID,
+      ownerId: ALICE_UID,
+      name: "Summer",
+      itemCount: 1,
+      momentIds: ["m_1"],
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("circles").doc(CIRCLE_ID).collection("highlights").doc("hl_1").collection("items").doc("hli_1").set({
+      highlightId: "hl_1",
+      circleId: CIRCLE_ID,
+      ownerId: ALICE_UID,
+      mediaType: "NOTE",
+      caption: "Warm evening",
+      savedAtEpochMs: Date.now() - 5000,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // 1. Default ON: Carol can list & join legacy GROUP chat (never DM!)
+  await assertSucceeds(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("threads")
+      .where("threadType", "==", "GROUP").get()
+  );
+  await assertFails(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("threads").doc("dm_alice_bob").get()
+  );
+  await assertFails(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("threads").doc("dm_alice_bob").update({
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      updatedAt: nowPast(),
+    })
+  );
+  await assertSucceeds(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_legacy").update({
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      updatedAt: nowPast(),
+    })
+  );
+
+  // 2. Now that Carol joined grp_legacy, she can read & backfill its historical messages
+  await assertSucceeds(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_legacy").collection("messages").get()
+  );
+  await assertSucceeds(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_legacy").collection("messages").doc("msg_1").update({
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      updatedAt: nowPast(),
+    })
+  );
+
+  // 3. Carol can backfill memberUids on post comments, bucket photos, and highlight items
+  await assertSucceeds(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("posts").doc("post_1").collection("comments").doc("c_1").update({
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      updatedAt: nowPast(),
+    })
+  );
+  await assertSucceeds(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("bucketList").doc("b_1").collection("photos").doc("bp_1").update({
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      updatedAt: nowPast(),
+    })
+  );
+  await assertSucceeds(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("highlights").doc("hl_1").collection("items").doc("hli_1").update({
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      updatedAt: nowPast(),
+    })
+  );
+
+  // 4. Non-admin Bob CANNOT flip shareExistingInfoWithNewMembers; admin Alice CAN
+  await assertFails(
+    bobDb.collection("circles").doc(CIRCLE_ID).update({
+      shareExistingInfoWithNewMembers: false,
+      updatedAt: nowPast(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("circles").doc(CIRCLE_ID).update({
+      shareExistingInfoWithNewMembers: false,
+      updatedAt: nowPast(),
+    })
+  );
+
+  // 5. With sharing OFF, Carol cannot list/join a separate non-includeAllMembers GROUP chat
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_private").set({
+      circleId: CIRCLE_ID,
+      threadType: "GROUP",
+      creatorId: ALICE_UID,
+      title: "Private Subgroup",
+      emoji: "hangout",
+      includeAllMembers: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "Shh",
+      lastSenderName: "Alice",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+  await assertFails(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("threads")
+      .where("threadType", "==", "GROUP").get()
+  );
+  await assertFails(
+    carolDb.collection("circles").doc(CIRCLE_ID).collection("threads").doc("grp_private").update({
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      updatedAt: nowPast(),
+    })
+  );
+});
+
 
 
 
